@@ -106,6 +106,8 @@ describe('Bán lẻ tại quầy (e2e)', () => {
     expect(await prisma.customer.count({ where: { isWalkIn: true } })).toBe(1);
     expect(a.warehouses.some((w) => w.id === WH)).toBe(true);
     cash = a.accounts.find((x) => x.type === 'TIEN_MAT')!.id;
+    // Quầy cần số tài khoản và mã BIN để hiện VietQR khi thu chuyển khoản.
+    expect(Object.keys(a.accounts[0])).toEqual(expect.arrayContaining(['bankBin', 'accountNumber', 'accountHolder', 'bankName']));
   });
 
   it('một lần bán: đơn hoàn thành, trừ kho, phiếu thu đủ tiền, khách lẻ không nợ, sổ cái đủ doanh thu', async () => {

@@ -3,13 +3,21 @@ import { ApiService, upsertById } from '../../core/api/api.service';
 import { CashVoucher, PriceListItem, SalesOrder, StockLevel } from '../../core/models/domain.models';
 import { DataStore } from '../../core/services/data-store.service';
 import { AuthService } from '../../core/services/auth.service';
+import { QrAccount } from '../../shared/vietqr/vietqr.component';
 import { CartLine } from './retail.rules';
+
+export interface RetailAccount extends QrAccount {
+  id: string;
+  name: string;
+  type: 'TIEN_MAT' | 'NGAN_HANG';
+  isDefault: boolean;
+}
 
 export interface RetailConfig {
   customer: { id: string; code: string; name: string };
   priceItems: PriceListItem[];
   warehouses: { id: string; name: string }[];
-  accounts: { id: string; name: string; type: 'TIEN_MAT' | 'NGAN_HANG'; isDefault: boolean }[];
+  accounts: RetailAccount[];
 }
 
 export interface RetailSale {

@@ -5,7 +5,11 @@ import { formatVnd } from '../format.util';
 import { bankNameOf, transferNote, vietQrPayload } from './vietqr';
 
 /** A bank account that can receive a VietQR transfer. */
-export const qrReady = (a: CashAccount) => a.type === 'NGAN_HANG' && a.isActive !== false && !!a.bankBin && !!a.accountNumber;
+export const qrReady = (a: Pick<CashAccount, 'type' | 'isActive' | 'bankBin' | 'accountNumber'>) =>
+  a.type === 'NGAN_HANG' && a.isActive !== false && !!a.bankBin && !!a.accountNumber;
+
+/** The fields the QR and its caption read. */
+export type QrAccount = Pick<CashAccount, 'bankBin' | 'bankName' | 'accountNumber' | 'accountHolder'>;
 
 // Mã VietQR chuyển khoản kèm ngân hàng, số tài khoản, chủ tài khoản, số tiền và nội dung — quét bằng app ngân hàng
 // nào cũng điền sẵn. Dùng được trên màn hình và trên bản in (ảnh PNG).
@@ -36,7 +40,7 @@ export const qrReady = (a: CashAccount) => a.type === 'NGAN_HANG' && a.isActive 
   `,
 })
 export class VietQrComponent {
-  readonly account = input.required<CashAccount>();
+  readonly account = input.required<QrAccount>();
   readonly amount = input<number | null | undefined>(null);
   readonly note = input('');
   readonly size = input(132);

@@ -674,6 +674,16 @@
     font-size: 8pt;
   }
 
+  .pd-qr {
+    margin-top: 3mm;
+    font-size: 8pt;
+  }
+
+  .pd-qr .vq {
+    flex-direction: column;
+    text-align: center;
+  }
+
   .pd-sign {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 2mm;

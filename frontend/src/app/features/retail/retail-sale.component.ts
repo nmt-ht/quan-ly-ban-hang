@@ -11,8 +11,13 @@ import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { ProductPickerComponent } from '../../shared/product-picker/product-picker.component';
 import { MoneyInputDirective } from '../../shared/money-input.directive';
 import { formatVnd } from '../../shared/format.util';
+import { isoDay } from '../../shared/period';
+import { vndInWords } from '../../shared/vnd-words';
+import { PrintDocumentComponent } from '../../shared/print/print-document.component';
+import { PrintMenuComponent } from '../../shared/print/print-menu.component';
+import { VietQrComponent, qrReady } from '../../shared/vietqr/vietqr.component';
 import { priceFor } from '../sales-orders/sales-order.rules';
-import { CartLine, addToCart, cartTotals, change, payIssue } from './retail.rules';
+import { CartLine, RetailReceipt, addToCart, cartTotals, change, payIssue, receiptOf, retailTransferNote } from './retail.rules';
 import { RetailConfig, RetailService } from './retail.service';
 
 const KEEP_WAREHOUSE = 'nt.retail.warehouseId';
@@ -21,11 +26,13 @@ const KEEP_ACCOUNT = 'nt.retail.accountId';
 /**
  * Bán lẻ tại quầy: chọn hàng vào giỏ, chọn quỹ nhận tiền, Thanh toán (F9). Máy chủ lập đơn cho khách lẻ, xuất kho và lập
  * phiếu thu trong một lần; kho và quỹ của quầy được nhớ trên máy này cho lần bán sau.
+ * Giấy in (K80 hoặc A5): phiếu tạm tính của giỏ đang bán, kèm mã VietQR khi thu vào tài khoản ngân hàng, và phiếu bán lẻ
+ * của lần bán vừa xong.
  */
 @Component({
   selector: 'app-retail-sale',
   standalone: true,
-  imports: [FormsModule, RouterLink, NavIconComponent, ProductPickerComponent, MoneyInputDirective],
+  imports: [FormsModule, RouterLink, NavIconComponent, ProductPickerComponent, MoneyInputDirective, PrintDocumentComponent, PrintMenuComponent, VietQrComponent],
   templateUrl: './retail-sale.component.html',
   styleUrls: ['../../shared/voucher/voucher.scss', './retail-sale.component.scss'],
 })
@@ -52,6 +59,7 @@ export class RetailSaleComponent implements HasUnsavedChanges {
   readonly canPrice = this.auth.can('order.update_price');
   readonly canDiscount = this.auth.can('order.discount');
   readonly canSeeOrder = this.auth.can('order.view');
+  readonly cashier = this.auth.user()?.name ?? '';
 
   readonly productOptions = computed(() =>
     this.data.products().filter((p) => p.isActive && p.isSellable).sort((a, b) => a.name.localeCompare(b.name, 'vi')),
@@ -67,6 +75,19 @@ export class RetailSaleComponent implements HasUnsavedChanges {
   readonly isCash = computed(() => this.account()?.type === 'TIEN_MAT');
   readonly totals = computed(() => cartTotals(this.cart(), this.orderDiscount() ?? 0));
   readonly change = computed(() => change(this.isCash() ? this.tendered() : null, this.totals().total));
+  /** The bank account the customer can transfer to by scanning, when the chosen quỹ is one with a BIN and number. */
+  readonly qrAccount = computed(() => {
+    const a = this.account();
+    return a && qrReady(a) ? a : null;
+  });
+  readonly transferNote = signal(retailTransferNote(new Date()));
+  /** The sale just paid, kept for "In phiếu" until the next one. */
+  readonly lastSale = signal<RetailReceipt | null>(null);
+  /** Which paper the print-only document shows: the cart (tạm tính) unless the last sale is being printed. */
+  readonly printing = signal<'draft' | 'sale'>('draft');
+  readonly draft = computed(() => (this.cart().length ? this.receipt() : null));
+  readonly paper = computed(() => (this.printing() === 'sale' ? this.lastSale() : this.draft()));
+
   readonly issue = computed(() =>
     payIssue({ cart: this.cart(), warehouseId: this.warehouseId(), accountId: this.accountId(), tendered: this.isCash() ? this.tendered() : null, total: this.totals().total }),
   );
@@ -145,7 +166,16 @@ export class RetailSaleComponent implements HasUnsavedChanges {
     localStorage.setItem(KEEP_ACCOUNT, id);
   }
 
+  private receipt(code?: string, date = isoDay(new Date())): RetailReceipt {
+    return receiptOf({
+      cart: this.cart(), orderDiscount: this.orderDiscount() ?? 0, accountName: this.account()?.name ?? '',
+      tendered: this.isCash() ? this.tendered() : null, note: this.note(), date, code,
+      describe: (l) => ({ name: this.product(l.productId)?.name ?? '', unit: this.unitLabel(l) }),
+    });
+  }
+
   clear(): void {
+    this.transferNote.set(retailTransferNote(new Date()));
     this.cart.set([]);
     this.orderDiscount.set(null);
     this.tendered.set(null);
@@ -156,6 +186,8 @@ export class RetailSaleComponent implements HasUnsavedChanges {
   vnd(n: number): string {
     return formatVnd(n);
   }
+
+  readonly words = vndInWords;
 
   async pay(): Promise<void> {
     this.attempted.set(true);
@@ -168,6 +200,7 @@ export class RetailSaleComponent implements HasUnsavedChanges {
         warehouseId: this.warehouseId(), accountId: this.accountId(), discountAmount: this.orderDiscount() ?? 0, amount: total,
         note: this.note().trim(), lines: this.cart(),
       }, (id) => this.product(id)?.baseUnit ?? '');
+      this.lastSale.set(this.receipt(res.order.code, res.order.orderDate));
       this.toast.success(`Đã bán ${res.order.code} · thu ${formatVnd(total)}${back > 0 ? ` · trả lại khách ${formatVnd(back)}` : ''}`);
       this.clear();
     } catch (e) {

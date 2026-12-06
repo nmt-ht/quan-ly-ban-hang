@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Product } from '../../core/models/domain.models';
-import { CartLine, addToCart, cartTotals, change, payIssue } from './retail.rules';
+import { CartLine, addToCart, cartTotals, change, payIssue, receiptOf, retailTransferNote } from './retail.rules';
 
 const product = (over: Partial<Product> = {}): Product => ({
   id: 'p1', code: 'VT0001', name: 'Hàng', type: 'VAT_TU', baseUnit: 'Cái', minStock: 0, vatRate: 10, warrantyMonths: 0,
@@ -44,5 +44,23 @@ describe('retail rules', () => {
     expect(payIssue({ ...base, accountId: '' })).toBe('Chọn quỹ nhận tiền');
     expect(payIssue({ ...base, tendered: 100_000 })).toBe('Khách đưa chưa đủ tiền');
     expect(payIssue(base)).toBeNull();
+  });
+
+  it('builds the till receipt from the cart: line amounts after line discount, change for cash', () => {
+    const r = receiptOf({
+      cart: [line({ quantity: 3, discountAmount: 10_000 }), line({ key: 'k2', productId: 'p2', unitPrice: 50_000, vatRate: 5 })],
+      orderDiscount: 20_000,
+      describe: (l) => ({ name: l.productId === 'p1' ? 'Hàng một' : 'Hàng hai', unit: 'Cái' }),
+      accountName: 'Tiền mặt', tendered: 500_000, note: '  ', date: '2026-12-06', code: 'DH0000001',
+    });
+    expect(r.lines.map((l) => [l.name, l.amount, l.discount])).toEqual([['Hàng một', 290_000, 10_000], ['Hàng hai', 50_000, 0]]);
+    expect(r.total).toBe(cartTotals([line({ quantity: 3, discountAmount: 10_000 }), line({ key: 'k2', productId: 'p2', unitPrice: 50_000, vatRate: 5 })], 20_000).total);
+    expect(r.back).toBe(500_000 - r.total);
+    expect(r.note).toBe('');
+    expect(receiptOf({ ...r, cart: [line()], orderDiscount: 0, describe: () => ({ name: 'x', unit: '' }), tendered: null }).back).toBe(0);
+  });
+
+  it('suggests a transfer note from the date and time', () => {
+    expect(retailTransferNote(new Date(2026, 11, 6, 9, 5))).toBe('BL 0612 0905');
   });
 });

@@ -40,6 +40,57 @@ export function change(tendered: number | null, total: number): { back: number; 
   return { back: Math.max(0, tendered - total), short: Math.max(0, total - tendered) };
 }
 
+export interface ReceiptLine {
+  name: string;
+  unit: string;
+  quantity: number;
+  unitPrice: number;
+  discount: number;
+  amount: number;
+}
+
+/** What the till paper shows: a phiếu tạm tính (no code yet) or the phiếu bán lẻ of a sale just paid. */
+export interface RetailReceipt {
+  code?: string;
+  date: string;
+  lines: ReceiptLine[];
+  goods: number;
+  discount: number;
+  vat: number;
+  total: number;
+  accountName: string;
+  /** Tiền mặt: what the customer handed over; null for a transfer or when nobody typed it. */
+  tendered: number | null;
+  back: number;
+  note: string;
+}
+
+export function receiptOf(o: {
+  cart: CartLine[];
+  orderDiscount: number;
+  describe: (l: CartLine) => { name: string; unit: string };
+  accountName: string;
+  tendered: number | null;
+  note: string;
+  date: string;
+  code?: string;
+}): RetailReceipt {
+  const t = cartTotals(o.cart, o.orderDiscount);
+  const lines = o.cart.map((l, i) => ({
+    ...o.describe(l), quantity: l.quantity, unitPrice: l.unitPrice, discount: t.lines[i].lineDiscount, amount: t.lines[i].gross - t.lines[i].lineDiscount,
+  }));
+  return {
+    code: o.code, date: o.date, lines, goods: t.goods, discount: t.discount, vat: t.vat, total: t.total,
+    accountName: o.accountName, tendered: o.tendered, back: change(o.tendered, t.total).back, note: o.note.trim(),
+  };
+}
+
+/** Nội dung chuyển khoản gợi ý cho mã VietQR ở quầy, khi đơn chưa có số: "BL" + ngày giờ, đủ để đối chiếu sao kê. */
+export function retailTransferNote(now: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `BL ${p(now.getDate())}${p(now.getMonth() + 1)} ${p(now.getHours())}${p(now.getMinutes())}`;
+}
+
 /** Điều đầu tiên còn thiếu để thanh toán, hoặc null khi đã đủ. */
 export function payIssue(o: { cart: CartLine[]; warehouseId: string; accountId: string; tendered: number | null; total: number }): string | null {
   if (!o.cart.length) return 'Chọn hàng để bắt đầu bán';

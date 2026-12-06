@@ -685,6 +685,10 @@ Kho only).
 - Đơn giá and chiết khấu are inputs only for `order.update_price` / `order.discount`; otherwise plain numbers.
 - Sticky action bar: hint (first missing thing, else "Bấm Thanh toán hoặc phím F9") · Xoá giỏ hàng · primary "Thanh toán <tổng>".
   F9 pays. The result is one toast ("Đã bán DH… · thu … · trả lại khách …"); the cart clears, kho and quỹ stay (kept per browser).
+- Quỹ is a bank account with BIN + số TK: the payment card shows the VietQR (amount = Khách phải trả, nội dung "BL ddMM HHmm")
+  under the totals; without BIN a muted line says to fill it in at Quỹ tiền.
+- Paper (K80 by default, A5): "In tạm tính" prints the cart as PHIẾU TẠM TÍNH (with the VietQR for a bank quỹ); after a sale
+  "In phiếu DH…" prints PHIẾU BÁN LẺ (đã thu, khách đưa, tiền thừa; no QR) until the next sale. No signatures on either.
 
 ## Detail pages
 - Header (title, code + copy, type/status badges, Sửa) then `role=tablist`

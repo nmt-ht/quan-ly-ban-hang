@@ -77,7 +77,10 @@ export class RetailService {
         : null,
       this.prisma.warehouse.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
       this.prisma.cashAccount.findMany({
-        where: { isActive: true }, select: { id: true, name: true, type: true, isDefault: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        // Thông tin chuyển khoản: quầy hiện mã VietQR cho khách quét khi thu vào tài khoản ngân hàng.
+        where: { isActive: true },
+        select: { id: true, name: true, type: true, isDefault: true, bankName: true, bankBin: true, accountNumber: true, accountHolder: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       }),
     ]);
     // Bảng giá riêng của khách lẻ (nếu gán): màn quầy tính giá giống máy chủ mà không cần quyền xem bảng giá.
