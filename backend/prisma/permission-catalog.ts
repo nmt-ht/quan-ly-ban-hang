@@ -115,6 +115,7 @@ export const PERMISSION_MODULES: { key: string; permissions: { code: string; lab
     { code: 'order.discount', label: 'Chiết khấu ngoài khuyến mãi' },
     { code: 'order.below_min_price', label: 'Bán dưới giá tối thiểu' },
     { code: 'order.return', label: 'Nhận hàng trả lại, giảm giá hàng bán' },
+    { code: 'order.retail', label: 'Bán lẻ tại quầy' },
   ]},
   { key: 'quote', permissions: [
     { code: 'quote.view', label: 'Xem báo giá' },

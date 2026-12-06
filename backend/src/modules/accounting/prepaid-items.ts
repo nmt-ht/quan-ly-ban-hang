@@ -63,12 +63,14 @@ export class PrepaidItemsService {
 
   async create(dto: PrepaidItemDto, user: AuthUser) {
     return this.prisma.$transaction(async (tx) => {
-      const code = await this.sequences.nextCode('CC', tx);
       const funding = dto.fundingAccount || '153';
+      const expenseAccount = dto.expenseAccount || '642';
+      await this.ledger.assertPostable(tx, [expenseAccount, funding]);
+      const code = await this.sequences.nextCode('CC', tx);
       const item = await tx.prepaidItem.create({
         data: {
           code, name: dto.name, cost: dto.cost, startDate: fromDay(dto.startDate)!, allocationMonths: dto.allocationMonths,
-          expenseAccount: dto.expenseAccount || '642', fundingAccount: funding, note: dto.note ?? null, createdById: user.id,
+          expenseAccount, fundingAccount: funding, note: dto.note ?? null, createdById: user.id,
         },
       });
       // Ghi nhận vào chi phí trả trước: Nợ 242 / Có TK đối ứng.

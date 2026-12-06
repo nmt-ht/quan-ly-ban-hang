@@ -1,0 +1,159 @@
+<div class="voucher retail">
+  <header class="voucher-bar">
+    <h1>Bán lẻ tại quầy</h1>
+    @if (config(); as c) {
+      <span class="subtitle">Bán cho <span class="num">{{ c.customer.code }}</span> {{ c.customer.name }} · thu đủ tiền, xuất kho ngay</span>
+    }
+  </header>
+
+  @if (loadError(); as err) {
+    <div class="card empty-state">
+      <h3>Chưa mở được quầy bán lẻ</h3>
+      <p>{{ err }}</p>
+    </div>
+  } @else if (!config()) {
+    <p class="subtitle" role="status">Đang mở quầy bán lẻ…</p>
+  } @else {
+    @let c = config()!;
+    @let t = totals();
+    <div class="retail-layout">
+      <section class="card voucher-grid-card" aria-label="Giỏ hàng">
+        <div class="retail-pick">
+          <app-product-picker
+            [products]="productOptions()"
+            [stock]="stock()"
+            [value]="pickValue()"
+            (valueChange)="add($event)"
+            placeholder="Chọn hàng vào giỏ: mã, mã đối chiếu hoặc tên"
+            ariaLabel="Thêm hàng vào giỏ"
+          />
+        </div>
+
+        @if (cart().length) {
+          <div class="voucher-grid-scroll">
+            <table class="data-table voucher-grid retail-grid">
+              <thead>
+                <tr>
+                  <th scope="col" class="c-idx">#</th>
+                  <th scope="col" class="c-product">Hàng hoá</th>
+                  <th scope="col" class="c-unit">ĐVT</th>
+                  <th scope="col" class="c-num">Số lượng</th>
+                  <th scope="col" class="c-num">Đơn giá</th>
+                  <th scope="col" class="c-num">Chiết khấu</th>
+                  <th scope="col" class="c-num">Thành tiền</th>
+                  <th scope="col" class="c-act"><span class="visually-hidden">Bỏ khỏi giỏ</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (l of cart(); track l.key; let i = $index) {
+                  @let p = product(l.productId);
+                  @let s = lineStock(l);
+                  <tr>
+                    <td class="c-idx num">{{ i + 1 }}</td>
+                    <td class="c-product wrap">
+                      <span class="num retail-code">{{ p?.code }}</span> {{ p?.name }}
+                    </td>
+                    <td class="c-unit">
+                      @if (units(l.productId).length > 1) {
+                        <select [ngModel]="l.unitName" (ngModelChange)="setUnit(i, $event)" [attr.aria-label]="'Đơn vị dòng ' + (i + 1)">
+                          @for (u of units(l.productId); track u.value) { <option [value]="u.value">{{ u.label }}</option> }
+                        </select>
+                      } @else { {{ unitLabel(l) }} }
+                    </td>
+                    <td class="c-num">
+                      <input type="number" min="0" step="any" class="num-input" [ngModel]="l.quantity" (ngModelChange)="patch(i, { quantity: +$event || 0 })"
+                        [attr.aria-label]="'Số lượng dòng ' + (i + 1)" [attr.aria-invalid]="attempted() && !(l.quantity > 0) ? 'true' : null" />
+                      @if (s) {
+                        <span class="retail-stock num" [class.text-warning]="s.short > 0">
+                          Tồn {{ s.available.toLocaleString('vi-VN') }}@if (s.short > 0) { · thiếu {{ s.short.toLocaleString('vi-VN') }} }
+                        </span>
+                      }
+                    </td>
+                    <td class="c-num">
+                      @if (canPrice) {
+                        <input type="text" appMoney [ngModel]="l.unitPrice" (ngModelChange)="patch(i, { unitPrice: $event ?? 0 })" [attr.aria-label]="'Đơn giá dòng ' + (i + 1)" />
+                      } @else { <span class="num">{{ l.unitPrice.toLocaleString('vi-VN') }}</span> }
+                    </td>
+                    <td class="c-num">
+                      @if (canDiscount) {
+                        <input type="text" appMoney [ngModel]="l.discountAmount || null" (ngModelChange)="patch(i, { discountAmount: $event ?? 0 })" [attr.aria-label]="'Chiết khấu dòng ' + (i + 1)" />
+                      } @else { <span class="num">{{ l.discountAmount ? l.discountAmount.toLocaleString('vi-VN') : '—' }}</span> }
+                    </td>
+                    <td class="c-num num">{{ (t.lines[i].gross - t.lines[i].lineDiscount).toLocaleString('vi-VN') }}</td>
+                    <td class="c-act">
+                      <button type="button" class="icon-action danger-action" (click)="remove(i)" [attr.aria-label]="'Bỏ dòng ' + (i + 1) + ' khỏi giỏ'" title="Bỏ khỏi giỏ">
+                        <app-nav-icon name="trash" />
+                      </button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        } @else {
+          <p class="retail-empty">Giỏ hàng trống. Chọn hàng ở ô phía trên; chọn lại một mặt hàng đã có thì số lượng tự cộng thêm.</p>
+        }
+      </section>
+
+      <aside class="card retail-pay" aria-label="Thanh toán">
+        <div class="field">
+          <label for="rt-warehouse">Kho bán</label>
+          <select id="rt-warehouse" [ngModel]="warehouseId()" (ngModelChange)="setWarehouse($event)" [attr.aria-invalid]="attempted() && !warehouseId() ? 'true' : null">
+            <option value="">— Chọn kho —</option>
+            @for (w of c.warehouses; track w.id) { <option [value]="w.id">{{ w.name }}</option> }
+          </select>
+        </div>
+        <div class="field">
+          <label for="rt-account">Quỹ nhận tiền</label>
+          <select id="rt-account" [ngModel]="accountId()" (ngModelChange)="setAccount($event)" [attr.aria-invalid]="attempted() && !accountId() ? 'true' : null">
+            <option value="">— Chọn quỹ —</option>
+            @for (a of c.accounts; track a.id) { <option [value]="a.id">{{ a.name }}</option> }
+          </select>
+        </div>
+        @if (canDiscount) {
+          <div class="field">
+            <label for="rt-discount">Chiết khấu cả đơn</label>
+            <input id="rt-discount" type="text" appMoney [ngModel]="orderDiscount()" (ngModelChange)="orderDiscount.set($event)" />
+          </div>
+        }
+
+        <dl class="grid-totals retail-totals">
+          <div><dt>Tiền hàng</dt><dd class="num">{{ vnd(t.goods) }}</dd></div>
+          @if (t.discount) { <div><dt>Chiết khấu</dt><dd class="num">−{{ vnd(t.discount) }}</dd></div> }
+          <div><dt>Thuế GTGT</dt><dd class="num">{{ vnd(t.vat) }}</dd></div>
+          <div class="grand"><dt>Khách phải trả</dt><dd class="num retail-grand">{{ vnd(t.total) }}</dd></div>
+        </dl>
+
+        @if (isCash()) {
+          <div class="field">
+            <label for="rt-tendered">Khách đưa</label>
+            <input id="rt-tendered" type="text" appMoney [ngModel]="tendered()" (ngModelChange)="tendered.set($event)"
+              [attr.aria-invalid]="attempted() && change().short > 0 ? 'true' : null" aria-describedby="rt-change" />
+            <p id="rt-change" class="retail-change num" [class.text-danger]="change().short > 0" role="status">
+              @if (change().short > 0) { Còn thiếu {{ vnd(change().short) }} }
+              @else if (change().back > 0) { Tiền thừa trả khách {{ vnd(change().back) }} }
+              @else if (tendered() != null) { Đưa vừa đủ }
+            </p>
+          </div>
+        }
+        <div class="field">
+          <label for="rt-note">Ghi chú</label>
+          <input id="rt-note" type="text" maxlength="1000" [ngModel]="note()" (ngModelChange)="note.set($event)" />
+        </div>
+      </aside>
+    </div>
+
+    <footer class="voucher-actions">
+      <p class="actions-hint" [class.text-danger]="attempted() && issue()" role="status">
+        {{ issue() ?? 'Bấm Thanh toán hoặc phím F9' }}
+        @if (canSeeOrder) { · <a routerLink="/don-hang">Xem chứng từ đã bán</a> }
+      </p>
+      <div class="toolbar">
+        <button type="button" class="btn" (click)="clear()" [disabled]="!cart().length || busy()">Xoá giỏ hàng</button>
+        <button type="button" class="btn btn-primary" (click)="pay()" [disabled]="busy() || (attempted() && !!issue())">
+          <app-nav-icon name="check" />{{ busy() ? 'Đang thanh toán…' : 'Thanh toán ' + vnd(t.total) }}
+        </button>
+      </div>
+    </footer>
+  }
+</div>

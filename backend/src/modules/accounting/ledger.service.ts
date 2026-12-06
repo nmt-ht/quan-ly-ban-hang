@@ -44,6 +44,19 @@ export class LedgerService {
   }
 
   /** Ghi một bút toán cân Nợ = Có. Trả về id bút toán. */
+  /** TK tồn tại, là TK chi tiết và đang dùng. Gọi cả khi lưu chứng từ sẽ ghi sổ về sau (khấu hao, phân bổ). */
+  async assertPostable(tx: Prisma.TransactionClient, accountCodes: string[], allowInactive = false): Promise<void> {
+    const codes = [...new Set(accountCodes)];
+    const accts = await tx.account.findMany({ where: { code: { in: codes } }, select: { code: true, isDetail: true, isActive: true } });
+    const byCode = new Map(accts.map((a) => [a.code, a]));
+    for (const c of codes) {
+      const a = byCode.get(c);
+      if (!a) throw new BadRequestException(`Tài khoản ${c} không tồn tại.`);
+      if (!a.isDetail) throw new BadRequestException(`Tài khoản ${c} là TK tổng hợp, không ghi trực tiếp.`);
+      if (!a.isActive && !allowInactive) throw new BadRequestException(`Tài khoản ${c} đã ngừng dùng — không ghi bút toán mới.`);
+    }
+  }
+
   async postEntry(tx: Prisma.TransactionClient, input: PostEntryInput): Promise<string> {
     const day = input.date.slice(0, 10);
     const lines = input.lines
@@ -70,16 +83,8 @@ export class LedgerService {
 
     await assertOpenPeriod(tx, day, 'Ghi sổ');
 
-    const codes = [...new Set(lines.map((l) => l.accountCode))];
-    const accts = await tx.account.findMany({ where: { code: { in: codes } }, select: { code: true, isDetail: true, isActive: true } });
-    const byCode = new Map(accts.map((a) => [a.code, a]));
-    for (const c of codes) {
-      const a = byCode.get(c);
-      if (!a) throw new BadRequestException(`Tài khoản ${c} không tồn tại.`);
-      if (!a.isDetail) throw new BadRequestException(`Tài khoản ${c} là TK tổng hợp, không ghi trực tiếp.`);
-      // Bút toán đảo và kết chuyển vẫn ghi được vào TK đã ngừng dùng (huỷ chứng từ cũ, đưa số dư về 0).
-      if (!a.isActive && !input.isReversal && input.source !== 'CLOSING') throw new BadRequestException(`Tài khoản ${c} đã ngừng dùng — không ghi bút toán mới.`);
-    }
+    // Bút toán đảo và kết chuyển vẫn ghi được vào TK đã ngừng dùng (huỷ chứng từ cũ, đưa số dư về 0).
+    await this.assertPostable(tx, lines.map((l) => l.accountCode), !!input.isReversal || input.source === 'CLOSING');
 
     const code = await this.sequences.nextCode('BT', tx);
     const entry = await tx.journalEntry.create({

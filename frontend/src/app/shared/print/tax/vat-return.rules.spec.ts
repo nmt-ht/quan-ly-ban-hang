@@ -57,8 +57,16 @@ describe('vatReturnLines', () => {
     const vats = by(l, '[31]').value! + by(l, '[33]').value! + otherVat(l);
     expect(by(l, '[27]').value).toBe(values);
     expect(by(l, '[28]').value).toBe(vats);
-    expect(by(l, '[34]').value).toBe(by(l, '[26]').value! + by(l, '[27]').value!);
+    expect(by(l, '[34]').value).toBe(by(l, '[26]').value! + by(l, '[27]').value! + by(l, '[34a]').value!);
     expect(by(l, '[35]').value).toBe(by(l, '[28]').value);
+  });
+
+  it('lists the TT89 rows [32a], [32b], [34a] the app does not track as 0, before [34]', () => {
+    const l = vatReturnLines(summary());
+    const codes = l.map((x) => x.code);
+    expect(codes.indexOf('[32a]')).toBeLessThan(codes.indexOf('[32b]'));
+    expect(codes.indexOf('[34a]')).toBeLessThan(codes.indexOf('[34]'));
+    for (const c of ['[32a]', '[32b]', '[34a]']) expect(by(l, c).value).toBe(0);
   });
 
   it('computes arising tax [36] = [35] − [25]', () => {

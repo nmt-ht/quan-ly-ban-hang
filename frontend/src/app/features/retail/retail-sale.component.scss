@@ -1,0 +1,72 @@
+// Bán lẻ tại quầy: giỏ hàng bên trái, khung thanh toán bên phải; dưới 1100px khung thanh toán xuống dưới giỏ.
+.retail-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22rem;
+  gap: var(--space-xs);
+  align-items: start;
+}
+
+.retail-pick {
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+
+.retail-grid {
+  min-width: 46rem;
+}
+
+.retail-grid .num-input {
+  max-width: 7rem;
+}
+
+.retail-code {
+  color: var(--color-ink-2);
+  font-size: var(--text-xs);
+}
+
+.retail-stock {
+  display: block;
+  margin-top: var(--space-3xs);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.retail-empty {
+  margin: 0;
+  padding: var(--space-lg) var(--space-md);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.retail-pay {
+  position: sticky;
+  top: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+}
+
+.retail-totals {
+  min-width: 0;
+  margin-bottom: var(--space-sm);
+}
+
+.retail-grand {
+  font-size: var(--text-xl);
+}
+
+.retail-change {
+  min-height: 1.25rem;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+}
+
+@media (max-width: 1100px) {
+  .retail-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .retail-pay {
+    position: static;
+  }
+}

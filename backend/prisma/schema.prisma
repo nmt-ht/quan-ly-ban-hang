@@ -699,6 +699,7 @@ model Customer {
   companyTaxCode  String?
   note            String?
   isActive        Boolean      @default(true)
+  isWalkIn        Boolean      @default(false) // "Khách lẻ" dùng chung cho bán lẻ tại quầy; chỉ một dòng (chỉ mục một phần trong migration)
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @default(now()) @updatedAt
 
@@ -767,6 +768,7 @@ model SalesOrder {
   closedDate      DateTime?        @db.Date // "Kết thúc đơn": khách không lấy phần còn lại
   status          SalesOrderStatus @default(CHO_SAN_XUAT)
   saleType        SaleType         @default(TRONG_NUOC)
+  isRetail        Boolean          @default(false) // bán lẻ tại quầy: lập, giao và thu tiền trong một lần
   // Xuất khẩu thu bằng ngoại tệ: mã tiền (USD…) và tỷ giá quy đổi ra VND. Số tiền trên đơn vẫn là VND.
   currency        String?
   exchangeRate    Decimal?

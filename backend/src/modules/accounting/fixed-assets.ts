@@ -59,11 +59,13 @@ export class FixedAssetsService {
 
   async create(dto: FixedAssetDto, user: AuthUser) {
     return this.prisma.$transaction(async (tx) => {
+      const expenseAccount = dto.expenseAccount || '642';
+      await this.ledger.assertPostable(tx, [expenseAccount]);
       const code = await this.sequences.nextCode('TS', tx);
       const a = await tx.fixedAsset.create({
         data: {
           code, name: dto.name, cost: dto.cost, usageStartDate: fromDay(dto.usageStartDate)!,
-          usefulLifeMonths: dto.usefulLifeMonths, expenseAccount: dto.expenseAccount || '642',
+          usefulLifeMonths: dto.usefulLifeMonths, expenseAccount,
           note: dto.note ?? null, createdById: user.id,
         },
       });

@@ -279,9 +279,9 @@ export class AccountingVatComponent {
 
   private readonly printer = inject(PrintService);
   readonly today = isoDay(new Date());
-  readonly returnNote = '(Ban hành theo Thông tư số 80/2021/TT-BTC ngày 29/9/2021 của Bộ Tài chính)';
+  readonly returnNote = '(Ban hành kèm theo Thông tư số 89/2026/TT-BTC ngày 30/6/2026 của Bộ Tài chính)';
   readonly returnIntro = '(Áp dụng đối với người nộp thuế tính thuế theo phương pháp khấu trừ) · Đơn vị tiền: đồng Việt Nam';
-  readonly returnFootnote = 'Số liệu lập từ hoá đơn và sổ kế toán trong kỳ; mức thuế suất 8% và các mức khác gộp ở hai dòng "thuế suất khác" (không có mã số trên mẫu). '
+  readonly returnFootnote = 'Số liệu lập từ hoá đơn và sổ kế toán trong kỳ; mức thuế suất 8% và các mức khác gộp ở hai dòng "thuế suất khác" (không có mã số trên mẫu); [26], [32a], [32b], [34a] phần mềm chưa tách riêng nên để 0. '
     + 'Đây là số liệu hỗ trợ — đối chiếu mẫu tờ khai hiện hành và kê khai trên HTKK/eTax của cơ quan thuế khi nộp.';
   /** Các chỉ tiêu tờ khai đang dựng để in (chỉ có trong lúc in). */
   readonly returnLines = signal<VatReturnLine[] | null>(null);

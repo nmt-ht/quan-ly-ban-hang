@@ -65,7 +65,8 @@ export type NavIconName =
   | 'warehouse'
   | 'bookmark'
   | 'history'
-  | 'folder';
+  | 'folder'
+  | 'store';
 
 // Hand-drawn 24px line icons (stroke = currentColor) — one set for the whole app.
 @Component({
@@ -134,6 +135,12 @@ export type NavIconName =
           <circle cx="9" cy="8" r="3.5" />
           <path d="M2.5 20.5a6.5 6.5 0 0 1 13 0" />
           <path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M21.5 20.5a6.5 6.5 0 0 0-3.5-5.8" />
+        }
+        @case ('store') {
+          <path d="M3 9l1.5-5h15L21 9" />
+          <path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0" />
+          <path d="M5 11.5V20h14v-8.5" />
+          <path d="M10 20v-5h4v5" />
         }
         @case ('receipt') {
           <path d="M5 3h14v18l-2.5-1.6L14 21l-2-1.6L10 21l-2.5-1.6L5 21z" />

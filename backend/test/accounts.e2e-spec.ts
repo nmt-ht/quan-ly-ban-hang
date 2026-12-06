@@ -157,6 +157,17 @@ describe('Hệ thống tài khoản — CRUD (e2e)', () => {
     await manager.post('/api/accounting/journal', entry(1)).expect(400);
   });
 
+  it('TSCĐ / CCDC không lưu với TK chi phí đã ngừng dùng, TK tổng hợp hay TK không tồn tại', async () => {
+    const year = new Date().getFullYear();
+    const asset = (expenseAccount: string) => ({ name: 'Máy thử', cost: 1_200_000, usageStartDate: `${year}-01-10`, usefulLifeMonths: 12, expenseAccount });
+    const item = (expenseAccount: string) => ({ name: 'CCDC thử', cost: 600_000, startDate: `${year}-01-10`, allocationMonths: 6, expenseAccount });
+    for (const code of ['9980', '9970', '9000']) { // 9980 ngừng dùng (bài trên), 9970 TK tổng hợp, 9000 không có
+      await manager.post('/api/accounting/assets', asset(code)).expect(400);
+      await manager.post('/api/accounting/prepaid', item(code)).expect(400);
+    }
+    await manager.post('/api/accounting/assets', asset('642')).expect(201);
+  });
+
   it('không ngừng dùng được TK chuẩn mà phần mềm tự ghi sổ', async () => {
     await manager.patch('/api/accounting/accounts/131/active', { isActive: false }).expect(409);
   });

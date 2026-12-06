@@ -378,37 +378,44 @@ export class SalesService {
   // ---------- đơn hàng ----------
 
   create(input: SalesOrderInput, user: AuthUser) {
-    return this.prisma.$transaction(async (tx) => {
-      const quote = input.quotationId ? await this.openQuotation(tx, input.quotationId, input.customerId) : null;
-      const refs = await this.checkInput(tx, input, user, quote?.lines ?? [], quote?.discountAmount.toNumber() ?? 0);
-      await checkContractLink(tx, input.contractId, 'BAN', input.customerId);
-      const credit = await this.checkCredit(tx, input, user);
-      const lines = lineRows(input.lines);
-      const status = deriveStatus({ status: 'CHO_SAN_XUAT', lines: lines.map(rowToSaleLine), receivedValue: 0 }, [], refs.isTp);
-      const o = await tx.salesOrder.create({
-        data: {
-          ...headerFields(input), code: await this.sequences.nextCode('DH', tx), status, salesRepId: refs.salesRepId, createdById: user.id,
-          tags: { create: [...new Set(input.tagIds)].map((tagId) => ({ tagId })) },
-          lines: { create: lines },
-        },
-      });
-      if (quote) await tx.quotation.update({ where: { id: quote.id }, data: { status: 'DA_CHOT', orderId: o.id } });
-      const saved = await this.order(o.id, tx);
-      const customer = await tx.customer.findUnique({ where: { id: input.customerId }, select: { code: true, name: true } });
-      await this.audit.log(tx, {
-        action: 'sales_order.create', entityType: 'SalesOrder', entityId: o.id, entityCode: o.code,
-        summary: `Lập đơn hàng bán ${o.code} · ${customer?.code} ${customer?.name} · ${lines.length} dòng · ${vnd(saved.totalOrder)}`
-          + (quote ? ` · từ báo giá ${quote.code}` : '') + (input.payNowAccountId ? ' · thu tiền ngay' : '') + credit,
-        related: [...(customer ? [customer.code] : []), ...(quote ? [quote.code] : [])],
-      });
-      if (quote) {
-        await this.audit.log(tx, {
-          action: 'quotation.convert', entityType: 'Quotation', entityId: quote.id, entityCode: quote.code,
-          summary: `Chốt báo giá ${quote.code}: đã lập đơn hàng ${o.code}`, related: [o.code],
-        });
-      }
-      return saved;
+    return this.prisma.$transaction((tx) => this.createIn(tx, input, user));
+  }
+
+  /**
+   * Lập đơn trong transaction của người gọi. Đơn bán lẻ (`retail`) bán hàng có sẵn trong kho, kể cả thành phẩm,
+   * nên vào thẳng Chờ giao hàng và không xét hạn mức công nợ (thu đủ tiền ngay).
+   */
+  async createIn(tx: Tx, input: SalesOrderInput, user: AuthUser, opts: { retail?: boolean } = {}) {
+    const quote = input.quotationId ? await this.openQuotation(tx, input.quotationId, input.customerId) : null;
+    const refs = await this.checkInput(tx, input, user, quote?.lines ?? [], quote?.discountAmount.toNumber() ?? 0);
+    await checkContractLink(tx, input.contractId, 'BAN', input.customerId);
+    const credit = opts.retail ? '' : await this.checkCredit(tx, input, user);
+    const lines = lineRows(input.lines);
+    const status = deriveStatus({ status: 'CHO_SAN_XUAT', lines: lines.map(rowToSaleLine), receivedValue: 0 }, [], opts.retail ? () => false : refs.isTp);
+    const o = await tx.salesOrder.create({
+      data: {
+        ...headerFields(input), code: await this.sequences.nextCode('DH', tx), status, salesRepId: refs.salesRepId, createdById: user.id,
+        isRetail: !!opts.retail,
+        tags: { create: [...new Set(input.tagIds)].map((tagId) => ({ tagId })) },
+        lines: { create: lines },
+      },
     });
+    if (quote) await tx.quotation.update({ where: { id: quote.id }, data: { status: 'DA_CHOT', orderId: o.id } });
+    const saved = await this.order(o.id, tx);
+    const customer = await tx.customer.findUnique({ where: { id: input.customerId }, select: { code: true, name: true } });
+    await this.audit.log(tx, {
+      action: 'sales_order.create', entityType: 'SalesOrder', entityId: o.id, entityCode: o.code,
+      summary: `Lập đơn hàng bán ${o.code} · ${customer?.code} ${customer?.name} · ${lines.length} dòng · ${vnd(saved.totalOrder)}`
+        + (quote ? ` · từ báo giá ${quote.code}` : '') + (input.payNowAccountId ? ' · thu tiền ngay' : '') + credit,
+      related: [...(customer ? [customer.code] : []), ...(quote ? [quote.code] : [])],
+    });
+    if (quote) {
+      await this.audit.log(tx, {
+        action: 'quotation.convert', entityType: 'Quotation', entityId: quote.id, entityCode: quote.code,
+        summary: `Chốt báo giá ${quote.code}: đã lập đơn hàng ${o.code}`, related: [o.code],
+      });
+    }
+    return saved;
   }
 
   /** Before production starts and before any delivery. Draft lệnh sản xuất follow the thành phẩm lines. */
@@ -502,123 +509,126 @@ export class SalesService {
    * a phiếu thu for exactly the newly received value is made, settled against this order.
    */
   deliver(id: string, input: DeliveryInput, user: AuthUser) {
-    return this.prisma.$transaction(async (tx) => {
-      const o = await this.lockedFor(tx, id, user);
-      if (!canDeliver(this.state(o))) throw new BadRequestException('Đơn này không ở trạng thái giao hàng được.');
-      await assertOpenPeriod(tx, input.date, 'Giao hàng');
-      // Hàng của đơn đang trên xe: giao qua chuyến (chốt giao), không giao tay thêm lần nữa.
-      const trip = await activeTripOf(tx, id);
-      if (trip?.status === 'DA_XUAT_KHO') throw new BadRequestException(`Hàng của đơn ${o.code} đang trên chuyến ${trip.code} — chốt giao trên chuyến.`);
-      const types = await this.productTypes(tx, o.lines.map((l) => l.productId));
-      const nums = o.lines.map(saleLine);
-      const before = receivedValueOf(nums, o.discountAmount.toNumber());
+    return this.prisma.$transaction((tx) => this.deliverIn(tx, id, input, user));
+  }
 
-      const byWarehouse = new Map<string, Map<string, number>>();
-      let moved = false;
-      for (const it of input.items) {
-        const line = nums[it.lineIndex];
-        if (!line) throw new BadRequestException(`Dòng ${it.lineIndex + 1} không có trong đơn.`);
-        // More than the dòng still owes is refused, not cut down without a word: the phiếu xuất must match what left.
-        const owed = lineRemaining(line);
-        const qty = round4(it.quantity);
-        if (qty > owed) throw new BadRequestException(`Dòng ${it.lineIndex + 1}: còn phải giao ${owed}, không giao được ${qty}.`);
-        if (qty <= 0) continue;
-        line.receivedQuantity = round4(line.receivedQuantity + qty);
-        moved = true;
-        if (types.get(line.productId) !== 'DICH_VU') {
-          // Hàng hoá always leaves a kho: the one chosen, else the kho on the order line.
-          const warehouseId = it.warehouseId || o.lines[it.lineIndex].warehouseId;
-          if (!warehouseId) throw new BadRequestException(`Dòng ${it.lineIndex + 1}: chọn kho xuất.`);
-          const m = byWarehouse.get(warehouseId) ?? new Map<string, number>();
-          m.set(line.productId, round4((m.get(line.productId) ?? 0) + qty * line.ratioToBase));
-          byWarehouse.set(warehouseId, m);
+  /** Giao hàng trong transaction của người gọi (bán lẻ: lập đơn rồi giao ngay). */
+  async deliverIn(tx: Tx, id: string, input: DeliveryInput, user: AuthUser) {
+    const o = await this.lockedFor(tx, id, user);
+    if (!canDeliver(this.state(o))) throw new BadRequestException('Đơn này không ở trạng thái giao hàng được.');
+    await assertOpenPeriod(tx, input.date, 'Giao hàng');
+    // Hàng của đơn đang trên xe: giao qua chuyến (chốt giao), không giao tay thêm lần nữa.
+    const trip = await activeTripOf(tx, id);
+    if (trip?.status === 'DA_XUAT_KHO') throw new BadRequestException(`Hàng của đơn ${o.code} đang trên chuyến ${trip.code} — chốt giao trên chuyến.`);
+    const types = await this.productTypes(tx, o.lines.map((l) => l.productId));
+    const nums = o.lines.map(saleLine);
+    const before = receivedValueOf(nums, o.discountAmount.toNumber());
+
+    const byWarehouse = new Map<string, Map<string, number>>();
+    let moved = false;
+    for (const it of input.items) {
+      const line = nums[it.lineIndex];
+      if (!line) throw new BadRequestException(`Dòng ${it.lineIndex + 1} không có trong đơn.`);
+      // More than the dòng still owes is refused, not cut down without a word: the phiếu xuất must match what left.
+      const owed = lineRemaining(line);
+      const qty = round4(it.quantity);
+      if (qty > owed) throw new BadRequestException(`Dòng ${it.lineIndex + 1}: còn phải giao ${owed}, không giao được ${qty}.`);
+      if (qty <= 0) continue;
+      line.receivedQuantity = round4(line.receivedQuantity + qty);
+      moved = true;
+      if (types.get(line.productId) !== 'DICH_VU') {
+        // Hàng hoá always leaves a kho: the one chosen, else the kho on the order line.
+        const warehouseId = it.warehouseId || o.lines[it.lineIndex].warehouseId;
+        if (!warehouseId) throw new BadRequestException(`Dòng ${it.lineIndex + 1}: chọn kho xuất.`);
+        const m = byWarehouse.get(warehouseId) ?? new Map<string, number>();
+        m.set(line.productId, round4((m.get(line.productId) ?? 0) + qty * line.ratioToBase));
+        byWarehouse.set(warehouseId, m);
+      }
+    }
+    if (!moved) throw new BadRequestException('Không có số lượng nào để giao — các dòng đã giao đủ hoặc số giao bằng 0.');
+
+    const voucherIds: string[] = [];
+    for (const [warehouseId, m] of byWarehouse) {
+      voucherIds.push(await this.inventory.post(tx, {
+        type: 'XUAT', date: input.date, warehouseId, salesOrderId: o.id,
+        reason: `Xuất kho giao đơn ${o.code}${input.note ? ` — ${input.note}` : ''}`,
+        lines: [...m].map(([productId, quantity]) => ({ productId, quantity })),
+      }, user));
+    }
+    for (const [i, l] of o.lines.entries()) {
+      if (nums[i].receivedQuantity !== l.receivedQuantity.toNumber()) {
+        await tx.salesOrderLine.update({ where: { id: l.id }, data: { receivedQuantity: nums[i].receivedQuantity } });
+      }
+    }
+    await tx.salesOrder.update({ where: { id }, data: { deliveredDate: fromDay(input.date), dueDate: null } });
+    const status = await this.refreshStatus(tx, id);
+
+    const delta = receivedValueOf(nums, o.discountAmount.toNumber()) - before;
+    // One đợt per giao, with what each dòng received — its hoá đơn GTGT is made from these (hàng tặng included).
+    const delivery = await tx.salesOrderDelivery.create({
+      data: {
+        orderId: id, date: fromDay(input.date)!, amount: delta,
+        lines: { create: o.lines.flatMap((l, i) => {
+          const quantity = round4(nums[i].receivedQuantity - l.receivedQuantity.toNumber());
+          return quantity > 0 ? [{ orderLineId: l.id, quantity }] : [];
+        }) },
+      },
+    });
+    const { receipts } = await this.syncPayNow(tx, o, delta, input.date, user, { deliveryId: delivery.id });
+
+    // Kế toán: ghi doanh thu + VAT + giá vốn cho đợt giao (nếu sổ cái đã bật)
+    if (await this.ledger.isLedgerActive(tx, input.date)) {
+      const invLines = o.lines.map((l, i) => ({ ...nums[i], id: l.id, unit: l.unit }));
+      const slices = o.lines
+        .map((l, i) => ({ index: i, before: l.receivedQuantity.toNumber(), quantity: round4(nums[i].receivedQuantity - l.receivedQuantity.toNumber()) }))
+        .filter((s) => s.quantity > 0);
+      const calc = sliceCalc({ lines: invLines, discountAmount: o.discountAmount.toNumber() }, slices);
+      const taxable = calc.reduce((s, c) => s + c.taxable, 0);
+      const vat = calc.reduce((s, c) => s + c.vat, 0);
+      if (taxable + vat > 0) {
+        await this.ledger.postEntry(tx, {
+          date: input.date, source: 'SALES_DELIVERY', refType: 'SalesOrderDelivery', refId: delivery.id, createdById: user.id,
+          description: `Doanh thu đơn ${o.code}`,
+          lines: [
+            { accountCode: '131', debit: taxable + vat, partnerType: 'KHACH_HANG', customerId: o.customerId },
+            { accountCode: '511', credit: taxable },
+            { accountCode: '3331', credit: vat },
+          ],
+        });
+      }
+      if (voucherIds.length) {
+        const costLines = await tx.warehouseVoucherLine.findMany({
+          where: { voucherId: { in: voucherIds } },
+          select: { quantity: true, unitCost: true, product: { select: { type: true } } },
+        });
+        let c155 = 0, c156 = 0;
+        for (const cl of costLines) {
+          const amt = cl.quantity.toNumber() * (cl.unitCost?.toNumber() ?? 0);
+          if (cl.product.type === 'THANH_PHAM') c155 += amt; else c156 += amt;
         }
-      }
-      if (!moved) throw new BadRequestException('Không có số lượng nào để giao — các dòng đã giao đủ hoặc số giao bằng 0.');
-
-      const voucherIds: string[] = [];
-      for (const [warehouseId, m] of byWarehouse) {
-        voucherIds.push(await this.inventory.post(tx, {
-          type: 'XUAT', date: input.date, warehouseId, salesOrderId: o.id,
-          reason: `Xuất kho giao đơn ${o.code}${input.note ? ` — ${input.note}` : ''}`,
-          lines: [...m].map(([productId, quantity]) => ({ productId, quantity })),
-        }, user));
-      }
-      for (const [i, l] of o.lines.entries()) {
-        if (nums[i].receivedQuantity !== l.receivedQuantity.toNumber()) {
-          await tx.salesOrderLine.update({ where: { id: l.id }, data: { receivedQuantity: nums[i].receivedQuantity } });
-        }
-      }
-      await tx.salesOrder.update({ where: { id }, data: { deliveredDate: fromDay(input.date), dueDate: null } });
-      const status = await this.refreshStatus(tx, id);
-
-      const delta = receivedValueOf(nums, o.discountAmount.toNumber()) - before;
-      // One đợt per giao, with what each dòng received — its hoá đơn GTGT is made from these (hàng tặng included).
-      const delivery = await tx.salesOrderDelivery.create({
-        data: {
-          orderId: id, date: fromDay(input.date)!, amount: delta,
-          lines: { create: o.lines.flatMap((l, i) => {
-            const quantity = round4(nums[i].receivedQuantity - l.receivedQuantity.toNumber());
-            return quantity > 0 ? [{ orderLineId: l.id, quantity }] : [];
-          }) },
-        },
-      });
-      const { receipts } = await this.syncPayNow(tx, o, delta, input.date, user, { deliveryId: delivery.id });
-
-      // Kế toán: ghi doanh thu + VAT + giá vốn cho đợt giao (nếu sổ cái đã bật)
-      if (await this.ledger.isLedgerActive(tx, input.date)) {
-        const invLines = o.lines.map((l, i) => ({ ...nums[i], id: l.id, unit: l.unit }));
-        const slices = o.lines
-          .map((l, i) => ({ index: i, before: l.receivedQuantity.toNumber(), quantity: round4(nums[i].receivedQuantity - l.receivedQuantity.toNumber()) }))
-          .filter((s) => s.quantity > 0);
-        const calc = sliceCalc({ lines: invLines, discountAmount: o.discountAmount.toNumber() }, slices);
-        const taxable = calc.reduce((s, c) => s + c.taxable, 0);
-        const vat = calc.reduce((s, c) => s + c.vat, 0);
-        if (taxable + vat > 0) {
+        const r155 = Math.round(c155), r156 = Math.round(c156);
+        if (r155 + r156 > 0) {
           await this.ledger.postEntry(tx, {
             date: input.date, source: 'SALES_DELIVERY', refType: 'SalesOrderDelivery', refId: delivery.id, createdById: user.id,
-            description: `Doanh thu đơn ${o.code}`,
+            description: `Giá vốn đơn ${o.code}`,
             lines: [
-              { accountCode: '131', debit: taxable + vat, partnerType: 'KHACH_HANG', customerId: o.customerId },
-              { accountCode: '511', credit: taxable },
-              { accountCode: '3331', credit: vat },
+              { accountCode: '632', debit: r155 + r156 },
+              { accountCode: '155', credit: r155 },
+              { accountCode: '156', credit: r156 },
             ],
           });
         }
-        if (voucherIds.length) {
-          const costLines = await tx.warehouseVoucherLine.findMany({
-            where: { voucherId: { in: voucherIds } },
-            select: { quantity: true, unitCost: true, product: { select: { type: true } } },
-          });
-          let c155 = 0, c156 = 0;
-          for (const cl of costLines) {
-            const amt = cl.quantity.toNumber() * (cl.unitCost?.toNumber() ?? 0);
-            if (cl.product.type === 'THANH_PHAM') c155 += amt; else c156 += amt;
-          }
-          const r155 = Math.round(c155), r156 = Math.round(c156);
-          if (r155 + r156 > 0) {
-            await this.ledger.postEntry(tx, {
-              date: input.date, source: 'SALES_DELIVERY', refType: 'SalesOrderDelivery', refId: delivery.id, createdById: user.id,
-              description: `Giá vốn đơn ${o.code}`,
-              lines: [
-                { accountCode: '632', debit: r155 + r156 },
-                { accountCode: '155', credit: r155 },
-                { accountCode: '156', credit: r156 },
-              ],
-            });
-          }
-        }
       }
+    }
 
-      await this.audit.log(tx, {
-        action: 'sales_order.deliver', entityType: 'SalesOrder', entityId: id, entityCode: o.code,
-        summary: `Giao hàng đơn ${o.code}: khách nhận ${vnd(delta)} · ${STATUS_LABEL[status]}`
-          + (receipts.length ? ` · thu tiền ngay ${receipts.map((r) => r.code).join(', ')}` : ' · ghi công nợ phải thu')
-          + (input.note ? ` · ${input.note}` : ''),
-        related: [...(await this.inventory.codes(tx, voucherIds)), ...receipts.map((r) => r.code)],
-      });
-      return { order: await this.order(id, tx), receipts };
+    await this.audit.log(tx, {
+      action: 'sales_order.deliver', entityType: 'SalesOrder', entityId: id, entityCode: o.code,
+      summary: `Giao hàng đơn ${o.code}: khách nhận ${vnd(delta)} · ${STATUS_LABEL[status]}`
+        + (receipts.length ? ` · thu tiền ngay ${receipts.map((r) => r.code).join(', ')}` : ' · ghi công nợ phải thu')
+        + (input.note ? ` · ${input.note}` : ''),
+      related: [...(await this.inventory.codes(tx, voucherIds)), ...receipts.map((r) => r.code)],
     });
+    return { order: await this.order(id, tx), receipts };
   }
 
   /**

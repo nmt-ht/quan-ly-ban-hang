@@ -169,6 +169,7 @@ export class ProductionCostsService {
         throw new BadRequestException('Chỉ nhập chi phí cho lệnh đang ở trạng thái Nháp hoặc Đang sản xuất.');
       }
       const day = await documentDay(tx, dto.date, 'Chi phí sản xuất');
+      await this.ledger.assertPostable(tx, ['154', dto.creditAccount]);
       const cost = await tx.productionCost.create({
         data: {
           orderId: order.id, kind: dto.kind, amount: dto.amount, date: fromDay(day)!,

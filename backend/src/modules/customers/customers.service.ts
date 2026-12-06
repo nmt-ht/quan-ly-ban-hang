@@ -112,6 +112,9 @@ export class CustomersService {
   async updateIn(tx: Prisma.TransactionClient, id: string, dto: CustomerDto, source: 'form' | 'excel' = 'form') {
     const old = await tx.customer.findUnique({ where: { id }, include: INCLUDE });
     if (!old) throw new NotFoundException('Không tìm thấy khách hàng');
+    if (old.isWalkIn && (dto.type !== 'LE' || dto.isActive === false)) {
+      throw new BadRequestException(`${old.code} là khách lẻ dùng cho bán tại quầy — giữ loại Khách lẻ và đang theo dõi.`);
+    }
     const before = await this.described(toApi(old));
     await tx.customerTag.deleteMany({ where: { customerId: id } });
     await tx.customerAddress.deleteMany({ where: { customerId: id } });
@@ -151,7 +154,8 @@ export class CustomersService {
 
   /** Ngừng theo dõi is a status change, not a delete: orders and công nợ stay. */
   async setActive(id: string, isActive: boolean) {
-    await this.findOne(id);
+    const current = await this.findOne(id);
+    if (current.isWalkIn && !isActive) throw new BadRequestException(`${current.code} là khách lẻ dùng cho bán tại quầy — không ngừng theo dõi được.`);
     return this.prisma.$transaction(async (tx) => {
       const c = await tx.customer.update({ where: { id }, data: { isActive }, include: INCLUDE });
       await this.audit.log(tx, {

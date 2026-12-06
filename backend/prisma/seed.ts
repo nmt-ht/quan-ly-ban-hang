@@ -13,7 +13,7 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: proc
 
 // Default grants of the 7 built-in roles. Keep identical to the frontend's
 // features/settings/roles-permissions/role.rules.ts (same ids, same codes):
-// CEO 127 · Quản lý 118 · Kế toán 64 · Sale 22 · Thủ kho 19 · NV giao hàng 6 · NV xưởng 5.
+// CEO 128 · Quản lý 119 · Kế toán 64 · Sale 22 · Thủ kho 19 · NV giao hàng 6 · NV xưởng 5.
 const WITHOUT_ADMIN = [
   'user.create', 'user.update', 'user.delete', 'user.reset_password',
   'position.create', 'position.update', 'position.delete', 'position.assign_permission',

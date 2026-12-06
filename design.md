@@ -677,6 +677,15 @@ Kho only).
 - Never show a customer *type* (Lẻ / Sỉ / Dropship) next to a *tag* (Khách quen…) without a label: the type lives in "Loại khách · bảng giá", the tag in "Thẻ đánh dấu", and the chip beside the name says only the payment term.
 - Product choice uses `app-product-picker` (search, VT/SP/DV tag, code, stock).
 
+## Bán lẻ tại quầy (`/ban-le`, since 06/12/2026)
+- One screen, no list: voucher bar (title + "Bán cho KH… Khách lẻ") → two columns from 1100 px: the cart card (a product picker
+  that empties itself after each pick, picking again adds 1; goods grid # · hàng hoá · ĐVT · SL with "Tồn n · thiếu n" under it ·
+  đơn giá · chiết khấu · thành tiền · bỏ) and a sticky payment card (Kho bán, Quỹ nhận tiền, Chiết khấu cả đơn, totals with
+  "Khách phải trả" large, Khách đưa → "Tiền thừa trả khách" / "Còn thiếu" for a cash quỹ, Ghi chú). Narrower: one column.
+- Đơn giá and chiết khấu are inputs only for `order.update_price` / `order.discount`; otherwise plain numbers.
+- Sticky action bar: hint (first missing thing, else "Bấm Thanh toán hoặc phím F9") · Xoá giỏ hàng · primary "Thanh toán <tổng>".
+  F9 pays. The result is one toast ("Đã bán DH… · thu … · trả lại khách …"); the cart clears, kho and quỹ stay (kept per browser).
+
 ## Detail pages
 - Header (title, code + copy, type/status badges, Sửa) then `role=tablist`
   tabs; the tab is kept in `?tab=`. Tabs appear only when they apply to the

@@ -33,6 +33,7 @@ const RULES: [RegExp, string[]][] = [
   [/^\/khach-hang\/them(-moi)?$/, ['customer.create']],
   [/^\/khach-hang\/[^/]+\/sua$/, ['customer.update']],
   [/^\/khach-hang(\/|$)/, ['customer.view']],
+  [/^\/ban-le$/, ['order.retail']],
   [/^\/don-hang\/them(-moi)?$/, ['order.create']],
   [/^\/don-hang\/[^/]+\/sua$/, ['order.update']],
   [/^\/don-hang(\/|$)/, ['order.view']],

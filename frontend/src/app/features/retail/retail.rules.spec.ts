@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { Product } from '../../core/models/domain.models';
+import { CartLine, addToCart, cartTotals, change, payIssue } from './retail.rules';
+
+const product = (over: Partial<Product> = {}): Product => ({
+  id: 'p1', code: 'VT0001', name: 'Hàng', type: 'VAT_TU', baseUnit: 'Cái', minStock: 0, vatRate: 10, warrantyMonths: 0,
+  retailPrice: 100_000, wholesalePrice: 90_000, dropshipPrice: 95_000, unitConversions: [], isSellable: true, isActive: true, ...over,
+});
+const line = (over: Partial<CartLine> = {}): CartLine =>
+  ({ key: 'k', productId: 'p1', unitName: '', quantity: 1, unitPrice: 100_000, discountAmount: 0, vatRate: 10, ...over });
+
+describe('retail rules', () => {
+  it('adds a product at the retail price, and counts up when it is picked again', () => {
+    let cart = addToCart([], product(), [], 'a');
+    expect(cart).toEqual([line({ key: 'a' })]);
+    cart = addToCart(cart, product(), [], 'b');
+    expect(cart).toHaveLength(1);
+    expect(cart[0].quantity).toBe(2);
+  });
+
+  it('takes the walk-in customer price list before the retail price', () => {
+    const cart = addToCart([], product(), [{ productId: 'p1', unitName: '', price: 80_000 }], 'a');
+    expect(cart[0].unitPrice).toBe(80_000);
+  });
+
+  it('totals goods, discounts and VAT as the order does', () => {
+    const t = cartTotals([line({ quantity: 3, discountAmount: 10_000 }), line({ key: 'k2', productId: 'p2', unitPrice: 50_000, vatRate: 5 })], 20_000);
+    expect(t.goods).toBe(350_000);
+    expect(t.discount).toBe(30_000);
+    expect(t.total).toBe(t.goods - t.discount + t.vat);
+  });
+
+  it('gives change back, or says how much is still owed', () => {
+    expect(change(500_000, 330_000)).toEqual({ back: 170_000, short: 0 });
+    expect(change(300_000, 330_000)).toEqual({ back: 0, short: 30_000 });
+    expect(change(null, 330_000)).toEqual({ back: 0, short: 0 });
+  });
+
+  it('names the first thing missing before payment', () => {
+    const base = { cart: [line()], warehouseId: 'w', accountId: 'a', tendered: null, total: 110_000 };
+    expect(payIssue({ ...base, cart: [] })).toBe('Chọn hàng để bắt đầu bán');
+    expect(payIssue({ ...base, cart: [line({ quantity: 0 })] })).toContain('Dòng 1');
+    expect(payIssue({ ...base, warehouseId: '' })).toBe('Chọn kho bán');
+    expect(payIssue({ ...base, accountId: '' })).toBe('Chọn quỹ nhận tiền');
+    expect(payIssue({ ...base, tendered: 100_000 })).toBe('Khách đưa chưa đủ tiền');
+    expect(payIssue(base)).toBeNull();
+  });
+});
