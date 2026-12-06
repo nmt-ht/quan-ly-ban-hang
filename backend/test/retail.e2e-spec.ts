@@ -262,4 +262,60 @@ describe('Bán lẻ tại quầy (e2e)', () => {
     const order = await prisma.salesOrder.findFirstOrThrow({ where: { isRetail: false } });
     await manager.put(`/api/retail-sales/${order.id}/buyer`, { buyer: { name: 'X' } }).expect(400);
   });
+
+  const statuses = (rs: request.Response[]) => rs.map((r) => r.status).sort();
+
+  it('đồng thời: hai quầy cùng bán món chỉ còn một cái khi công ty không cho xuất quá tồn, đúng một lần bán thành công', async () => {
+    const last = (await manager.post('/api/products', { name: 'E2E Món cuối', type: 'VAT_TU', baseUnit: 'Cái', retailPrice: 100_000 }).expect(201)).body.id;
+    await manager.post('/api/warehouse-vouchers', { type: 'NHAP', date: '2019-02-01', warehouseId: WH, lines: [{ productId: last, quantity: 1 }] }).expect(201);
+    await prisma.companyInfo.update({ where: { id: 1 }, data: { allowNegativeStock: false } });
+    const overdraw = { roleId: 'role-manager', permissionCode: 'stock.overdraw' };
+    await prisma.rolePermission.deleteMany({ where: overdraw });
+    try {
+      const counter = await as('quan.ly@ninhtrang.local');
+      const orders = await prisma.salesOrder.count();
+      const body = { warehouseId: WH, accountId: cash, date: '2019-03-06', amount: 110_000, lines: [line(last, 1)] };
+      const rs = await Promise.all([counter.post('/api/retail-sales', body), counter.post('/api/retail-sales', body)]);
+      expect(statuses(rs)).toEqual([201, 400]);
+      expect(rs.find((r) => r.status === 400)!.body.message).toContain('không đủ tồn');
+      expect(await stock(last)).toBe(0);
+      expect(await prisma.salesOrder.count()).toBe(orders + 1);
+    } finally {
+      await prisma.rolePermission.create({ data: overdraw });
+      await prisma.companyInfo.update({ where: { id: 1 }, data: { allowNegativeStock: true } });
+    }
+  });
+
+  const DAY3 = '2019-03-07';
+  const pendingOn = async (date: string) =>
+    ((await manager.get(`/api/einvoice/daily?date=${date}`).expect(200)).body as Daily).items.map((i) => i.deliveryId);
+  const recordBatch = (deliveryIds: string[], number: string) =>
+    manager.post('/api/einvoice/daily/record', { date: DAY3, deliveryIds, templateCode: '1', series: 'C19TAA', number, issueDate: DAY3 });
+
+  it('đồng thời: hai người cùng ghi nhận hoá đơn gộp cho cùng các đơn, chỉ một hoá đơn gộp được ghi', async () => {
+    for (let i = 0; i < 2; i++) await sell({ date: DAY3, amount: 110_000, lines: [line(goods, 1)] }).expect(201);
+    const ids = await pendingOn(DAY3);
+    expect(ids).toHaveLength(2);
+    const rs = await Promise.all([recordBatch(ids, '960'), recordBatch(ids, '961')]);
+    expect(rs.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(rs.find((r) => r.status !== 200)!.status).toBeGreaterThanOrEqual(400);
+    expect(await prisma.eInvoiceBatchItem.count({ where: { deliveryId: { in: ids }, isLive: true } })).toBe(2);
+    expect(await prisma.eInvoiceBatch.count({ where: { date: new Date(`${DAY3}T00:00:00Z`), status: 'ISSUED' } })).toBe(1);
+  });
+
+  it('đồng thời: hoá đơn gộp và hoá đơn lẻ cùng lấy một số, chỉ một bên giữ được số đó', async () => {
+    await sell({ date: DAY3, amount: 110_000, lines: [line(goods, 1)] }).expect(201);
+    const single = (await sell({ date: DAY3, amount: 110_000, lines: [line(goods, 1)], buyer: { name: 'Người mua đua số' } }).expect(201)).body;
+    const ids = await pendingOn(DAY3);
+    expect(ids).toHaveLength(1);
+    const delivery = (await prisma.salesOrderDelivery.findFirstOrThrow({ where: { orderId: single.order.id } })).id;
+    const rs = await Promise.all([
+      recordBatch(ids, '970'),
+      manager.post('/api/einvoice/record', { orderId: single.order.id, deliveryId: delivery, templateCode: '1', series: 'C19TAA', number: '970', issueDate: DAY3 }),
+    ]);
+    expect(statuses(rs)).toEqual([200, 409]);
+    const holders = await prisma.eInvoiceBatch.count({ where: { number: '970', status: 'ISSUED' } })
+      + await prisma.eInvoice.count({ where: { number: '970', status: 'ISSUED' } });
+    expect(holders).toBe(1);
+  });
 });

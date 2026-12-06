@@ -16,6 +16,7 @@ import { vndInWords } from '../../shared/vnd-words';
 import { PrintDocumentComponent } from '../../shared/print/print-document.component';
 import { PrintMenuComponent } from '../../shared/print/print-menu.component';
 import { VietQrComponent, qrReady } from '../../shared/vietqr/vietqr.component';
+import { FrozenColsDirective } from '../../shared/frozen-cols.directive';
 import { priceFor } from '../sales-orders/sales-order.rules';
 import { BuyerForm, buyerFormIssue, buyerLine, cleanBuyer, emptyBuyer } from '../einvoice/invoice-buyer';
 import { CartLine, RetailReceipt, addToCart, cartTotals, change, payIssue, receiptOf, retailTransferNote } from './retail.rules';
@@ -33,7 +34,7 @@ const KEEP_ACCOUNT = 'nt.retail.accountId';
 @Component({
   selector: 'app-retail-sale',
   standalone: true,
-  imports: [FormsModule, RouterLink, NavIconComponent, ProductPickerComponent, MoneyInputDirective, PrintDocumentComponent, PrintMenuComponent, VietQrComponent],
+  imports: [FormsModule, RouterLink, NavIconComponent, ProductPickerComponent, MoneyInputDirective, PrintDocumentComponent, PrintMenuComponent, VietQrComponent, FrozenColsDirective],
   templateUrl: './retail-sale.component.html',
   styleUrls: ['../../shared/voucher/voucher.scss', './retail-sale.component.scss'],
 })

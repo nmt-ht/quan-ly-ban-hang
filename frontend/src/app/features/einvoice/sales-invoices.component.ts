@@ -37,6 +37,7 @@ function savedSeries(): string {
   selector: 'app-sales-invoices',
   standalone: true,
   imports: [DateInputDirective, FormsModule, NavIconComponent, DataTableComponent, PeriodFilterComponent],
+  styles: [`.gn-batches { margin-top: var(--space-lg); }`],
   template: `
     <div class="page-header">
       <div>
@@ -118,7 +119,7 @@ function savedSeries(): string {
           </table>
         </div>
         @if (d.batches.length) {
-          <h2 class="form-section-title">Hoá đơn gộp của ngày</h2>
+          <h2 class="form-section-title gn-batches">Hoá đơn gộp của ngày</h2>
           <div class="rp-surface rp-grid">
             <table class="book-table">
               <thead><tr>
