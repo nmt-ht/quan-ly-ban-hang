@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { invoiceData } from '../sales/invoice.rules.js';
 import {
-  INVOICE_NUMBER, buyerIssue, buyerLabel, buyerOf, canMove, retailBuyerIssue, storedBuyer, invoiceRef, isLive, numberKey, parseInvoiceRef, partnerKey, seriesIssue, toProviderInvoice, vatCode,
+  INVOICE_NUMBER, batchRef, buyerIssue, buyerLabel, mergeInvoices, buyerOf, canMove, retailBuyerIssue, storedBuyer, invoiceRef, isLive, numberKey, parseInvoiceRef, partnerKey, seriesIssue, toProviderInvoice, vatCode,
 } from './einvoice.rules.js';
 
 describe('hoá đơn điện tử: quy tắc', () => {
@@ -99,5 +99,27 @@ describe('hoá đơn điện tử: quy tắc', () => {
     expect(p.total).toBe(d.total);
     expect(p.totalVnd).toBe(d.total);
     expect(p.groups).toEqual([{ vat: '10', taxable: 190_000, vatAmount: 19_000 }, { vat: '8', taxable: 200_000, vatAmount: 16_000 }]);
+  });
+
+  it('hoá đơn gộp theo ngày: cộng dòng cùng hàng, cùng đơn giá; đơn giá khác giữ riêng; thuế bằng tổng các đợt', () => {
+    const goods = (name: string, quantity: number, unitPrice: number, vat: '10' | '8') =>
+      ({ no: 0, nature: 1 as const, name, unit: 'Cái', quantity, unitPrice, amount: quantity * unitPrice, vat });
+    const disc = (amount: number, vat: '10' | '8') => ({ no: 0, nature: 3 as const, name: 'Chiết khấu thương mại', unit: '', quantity: null, unitPrice: null, amount, vat });
+    const a = { lines: [goods('Khung A', 2, 100_000, '10'), disc(-10_000, '10')], groups: [{ vat: '10' as const, taxable: 190_000, vatAmount: 19_000 }], taxable: 190_000, vatAmount: 19_000, total: 209_000 };
+    const b = { lines: [goods('Khung A', 1, 100_000, '10'), goods('Khung A', 1, 90_000, '10'), goods('Móc', 3, 5_001, '8')], groups: [{ vat: '10' as const, taxable: 190_000, vatAmount: 19_000 }, { vat: '8' as const, taxable: 15_003, vatAmount: 1_200 }], taxable: 205_003, vatAmount: 20_200, total: 225_203 };
+    const c = { lines: [goods('Móc', 0.5, 5_001, '8'), disc(-1_000, '8')], groups: [{ vat: '8' as const, taxable: 1_500, vatAmount: 120 }], taxable: 1_500, vatAmount: 120, total: 1_620 };
+    const m = mergeInvoices([a, b, c]);
+    expect(m.lines.map((l) => [l.no, l.name, l.quantity, l.unitPrice, l.amount, l.vat])).toEqual([
+      [1, 'Khung A', 3, 100_000, 300_000, '10'],
+      [2, 'Khung A', 1, 90_000, 90_000, '10'],
+      [3, 'Móc', 3.5, 5_001, 17_503.5, '8'],
+      [4, 'Chiết khấu thương mại (hàng thuế suất 10%)', null, null, -10_000, '10'],
+      [5, 'Chiết khấu thương mại (hàng thuế suất 8%)', null, null, -1_000, '8'],
+    ]);
+    expect(m.groups).toEqual([{ vat: '10', taxable: 380_000, vatAmount: 38_000 }, { vat: '8', taxable: 16_503, vatAmount: 1_320 }]);
+    expect(m.total).toBe(209_000 + 225_203 + 1_620);
+    expect(m.taxable + m.vatAmount).toBe(m.total);
+    expect(a.lines[0].quantity).toBe(2);
+    expect(batchRef('2026-12-06')).toBe('GN20261206');
   });
 });

@@ -3,6 +3,10 @@
 // hoá đơn — they are removed with the đợt they were for.)
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { toDay } from '../../common/text.js';
+import { numberKey } from './einvoice.rules.js';
+
+type Db = Pick<Prisma.TransactionClient, '$queryRaw'>;
 
 const LIVE: { status: { notIn: string[] } } = { status: { notIn: ['FAILED', 'VOID'] } };
 
@@ -24,7 +28,24 @@ export async function releaseDeliveries(tx: Prisma.TransactionClient, orderId: s
       `Đơn ${orderCode} đã xuất hoá đơn điện tử ${label(live)} cho hàng đã giao — không bỏ chốt giao được. Lập hoá đơn điều chỉnh / thay thế, hoặc ghi phiếu trả hàng.`,
     );
   }
+  const batched = await tx.eInvoiceBatchItem.findFirst({ where: { deliveryId: { in: deliveryIds }, isLive: true }, select: { batch: { select: { templateCode: true, series: true, number: true } } } });
+  if (batched) {
+    const b = batched.batch;
+    throw new BadRequestException(`Đơn ${orderCode} nằm trong hoá đơn gộp ${b.templateCode}${b.series} số ${b.number} — gỡ ghi nhận hoá đơn gộp trước khi bỏ chốt giao.`);
+  }
   await tx.eInvoice.deleteMany({ where: { deliveryId: { in: deliveryIds }, status: { in: ['FAILED', 'VOID'] } } });
+  await tx.eInvoiceBatchItem.deleteMany({ where: { deliveryId: { in: deliveryIds }, isLive: false } });
+}
+
+/** A hoá đơn lẻ for a đợt giao (or a whole đơn) is refused while that đợt — or any đợt of the đơn — is in a hoá đơn gộp còn hiệu lực. */
+export async function assertNotBatched(db: Pick<Prisma.TransactionClient, 'eInvoiceBatchItem'>, orderId: string, deliveryId: string | null | undefined): Promise<void> {
+  const hit = await db.eInvoiceBatchItem.findFirst({
+    where: { isLive: true, ...(deliveryId ? { deliveryId } : { orderId }) }, select: { batch: { select: { templateCode: true, series: true, number: true } } },
+  });
+  if (hit) {
+    const b = hit.batch;
+    throw new BadRequestException(`Đã nằm trong hoá đơn gộp ${b.templateCode}${b.series} số ${b.number} — muốn xuất hoá đơn lẻ thì gỡ ghi nhận hoá đơn gộp trước.`);
+  }
 }
 
 /** Before a phiếu trả hàng is huỷ: refused while its hoá đơn điều chỉnh is sent (a huỷ would need another điều chỉnh). */
@@ -33,4 +54,24 @@ export async function assertReturnNotInvoiced(tx: Prisma.TransactionClient, retu
     where: { returnId, ...LIVE }, select: { templateCode: true, series: true, number: true, status: true },
   });
   if (live) throw new BadRequestException(`${returnCode} đã có hoá đơn điều chỉnh ${label(live)} — không huỷ phiếu trả hàng được.`);
+}
+
+/**
+ * Serialises every ghi nhận of one số hoá đơn (lẻ or gộp) until the transaction ends: the two tables have their own unique index,
+ * so the check across them only holds when both paths take this lock first.
+ */
+export async function lockInvoiceNumber(tx: Prisma.TransactionClient, templateCode: string, series: string, number: string): Promise<void> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`einvoice-number|${templateCode}|${series}|${numberKey(number)}`}))::text`;
+}
+
+/** What already holds this số hoá đơn (a hoá đơn lẻ of an đơn, or a hoá đơn gộp), or null. */
+export async function invoiceNumberHolder(db: Db, templateCode: string, series: string, number: string): Promise<string | null> {
+  const key = numberKey(number);
+  const single = await db.$queryRaw<{ code: string }[]>`
+    SELECT o."code" FROM "EInvoice" e JOIN "SalesOrder" o ON o."id" = e."orderId"
+    WHERE e."templateCode" = ${templateCode} AND e."series" = ${series} AND ltrim(e."number", '0') = ${key} AND e."status" NOT IN ('FAILED', 'VOID') LIMIT 1`;
+  if (single.length) return single[0].code;
+  const batch = await db.$queryRaw<{ date: Date }[]>`
+    SELECT "date" FROM "EInvoiceBatch" WHERE "templateCode" = ${templateCode} AND "series" = ${series} AND ltrim("number", '0') = ${key} AND "status" = 'ISSUED' LIMIT 1`;
+  return batch.length ? `hoá đơn gộp ngày ${toDay(batch[0].date)!.split('-').reverse().join('/')}` : null;
 }

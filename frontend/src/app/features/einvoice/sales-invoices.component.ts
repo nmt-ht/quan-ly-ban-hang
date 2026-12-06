@@ -4,13 +4,13 @@ import { Component, TemplateRef, computed, inject, signal, viewChild, effect } f
 import { FormsModule } from '@angular/forms';
 import { errorText } from '../../core/api/api.service';
 import { AuthService } from '../../core/services/auth.service';
-import { OutstandingItem, OutstandingView, RecordImportResult, RecordImportRow, RecordedInvoice } from '../../core/models/einvoice.models';
+import { DailyBatch, DailyView, OutstandingItem, OutstandingView, RecordImportResult, RecordImportRow, RecordedInvoice } from '../../core/models/einvoice.models';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { DataTableColumn, DataTableComponent } from '../../shared/data-table/data-table.component';
 import { SheetRow, downloadWorkbook, exportFileName, readSheet } from '../../shared/excel.util';
 import { formatVnd } from '../../shared/format.util';
 import { PeriodFilterComponent, PeriodValue } from '../../shared/period-filter/period-filter.component';
-import { formatDay, presetRange } from '../../shared/period';
+import { formatDay, isoDay, presetRange } from '../../shared/period';
 import { EXPORT_COLUMNS, EXPORT_NOTES, ImportColumnMap, detectColumns, exportRows, importRows } from './einvoice-file';
 import { EInvoiceService } from './einvoice.service';
 import { blankBuyer, buyerFormIssue, cleanBuyer, emptyBuyer } from './invoice-buyer';
@@ -20,6 +20,8 @@ import { ToastService } from '../../core/services/toast.service';
 const SERIES_KEY = 'einvoice.series';
 const STATUS_LABEL: Record<string, string> = { PENDING: 'Đang chờ', ISSUED: 'Đã ghi nhận', FAILED: 'Lỗi', REPLACED: 'Đã thay thế', VOID: 'Đã gỡ' };
 interface RecForm { item: OutstandingItem; templateCode: '1' | '2'; series: string; number: string; date: string }
+/** Ghi nhận hoá đơn gộp: các đợt giao là đúng danh sách đang hiện (đã xuất Excel) lúc mở form. */
+interface BatchForm { date: string; deliveryIds: string[]; total: number; templateCode: '1' | '2'; series: string; number: string; issueDate: string }
 
 function savedSeries(): string {
   try { return localStorage.getItem(SERIES_KEY) || `C${String(new Date().getFullYear()).slice(2)}TAA`; }
@@ -53,10 +55,95 @@ function savedSeries(): string {
     <div class="detail-tabs" role="tablist">
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'can-lap'" (click)="tab.set('can-lap')">Cần lập hoá đơn @if (outstanding()) { <span class="tab-count num">{{ outstanding()!.items.length }}</span> }</button>
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'da-ghi'" (click)="tab.set('da-ghi'); loadList()">Đã ghi nhận @if (list()) { <span class="tab-count num">{{ list()!.length }}</span> }</button>
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'gop-ngay'" (click)="tab.set('gop-ngay'); loadDaily()">Gộp theo ngày @if (daily()?.items?.length) { <span class="tab-count num">{{ daily()!.items.length }}</span> }</button>
       @if (canRecord()) { <button type="button" role="tab" [attr.aria-selected]="tab() === 'nhap-file'" (click)="tab.set('nhap-file')">Nhập số hoá đơn từ file</button> }
     </div>
 
-    @if (tab() !== 'nhap-file') {
+    @if (tab() === 'gop-ngay') {
+      <div class="filters-bar">
+        <input type="text" appDate aria-label="Ngày bán" [ngModel]="dailyDate()" (ngModelChange)="dailyDate.set($event); loadDaily()" />
+        <button type="button" class="btn" (click)="loadDaily()"><app-nav-icon name="refresh" />Tải lại</button>
+      </div>
+      <p class="rp-notes">Đơn bán lẻ trong ngày mà khách không lấy hoá đơn lẻ được lập chung một hoá đơn "Người mua không lấy hoá đơn" trên cổng. Khách cần hoá đơn riêng thì ghi người mua ở tab Cần lập hoá đơn trước khi gộp.</p>
+
+      @if (batchForm(); as f) {
+        <section class="card section-block" aria-labelledby="gn-rec">
+          <h2 id="gn-rec" class="form-section-title">Ghi nhận hoá đơn gộp ngày {{ formatDay(f.date) }} · {{ f.deliveryIds.length }} đơn · {{ money(f.total) }}</h2>
+          <p class="hint"><strong>Lưu ý:</strong> sau khi ghi nhận, không gỡ riêng một đơn khỏi hoá đơn gộp. Khách đòi hoá đơn lẻ sau đó: gỡ ghi nhận cả hoá đơn gộp (và điều chỉnh trên cổng), rồi gộp lại.</p>
+          <div class="form-grid-3">
+            <div class="field">
+              <label for="gn-tpl">Mẫu số</label>
+              <select id="gn-tpl" [ngModel]="f.templateCode" (ngModelChange)="patchBatch({ templateCode: $event })"><option value="1">1 — Hoá đơn GTGT</option><option value="2">2 — Hoá đơn bán hàng</option></select>
+            </div>
+            <div class="field">
+              <label for="gn-series">Ký hiệu <span class="required-mark">*</span></label>
+              <input id="gn-series" type="text" class="num" maxlength="6" placeholder="C26TAA" [ngModel]="f.series" (ngModelChange)="patchBatch({ series: $event.toUpperCase() })" />
+            </div>
+            <div class="field">
+              <label for="gn-no">Số hoá đơn <span class="required-mark">*</span></label>
+              <input id="gn-no" type="text" class="num" inputmode="numeric" maxlength="8" [ngModel]="f.number" (ngModelChange)="patchBatch({ number: $event })" />
+            </div>
+            <div class="field">
+              <label for="gn-date">Ngày hoá đơn <span class="required-mark">*</span></label>
+              <input id="gn-date" appDate [ngModel]="f.issueDate" (ngModelChange)="patchBatch({ issueDate: $event })" />
+              <span class="hint">Không trước ngày bán {{ formatDay(f.date) }}.</span>
+            </div>
+          </div>
+          <div class="toolbar">
+            <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="saveBatch()">Ghi nhận hoá đơn gộp</button>
+            <button type="button" class="btn" (click)="batchForm.set(null)">Huỷ</button>
+          </div>
+        </section>
+      }
+
+      @if (daily(); as d) {
+        <dl class="list-totals">
+          <div><dt>Đơn chờ gộp</dt><dd class="num" [class.text-warning]="d.items.length > 0">{{ d.items.length }}</dd></div>
+          <div><dt>Giá trị (gồm thuế)</dt><dd class="num">{{ money(d.total) }}</dd></div>
+        </dl>
+        <div class="toolbar">
+          <button type="button" class="btn btn-primary" [disabled]="busy() || !d.items.length" (click)="exportDaily()"><app-nav-icon name="download" />Xuất Excel hoá đơn gộp</button>
+          @if (canRecord()) { <button type="button" class="btn" [disabled]="busy() || !d.items.length || !!batchForm()" (click)="openBatch()">Ghi nhận số hoá đơn gộp</button> }
+        </div>
+        <div class="rp-surface rp-grid">
+          <table class="book-table">
+            <thead><tr><th scope="col">Đơn bán lẻ</th><th scope="col">Giờ bán</th><th scope="col" class="r">Giá trị (gồm thuế)</th></tr></thead>
+            <tbody>
+              @for (i of d.items; track i.deliveryId) {
+                <tr><td class="code">{{ i.orderCode }}</td><td class="num">{{ timeOf(i.at) }}</td><td class="r num">{{ money(i.amount) }}</td></tr>
+              } @empty {
+                <tr><td class="book-none" colspan="3">Không còn đơn bán lẻ nào chờ gộp trong ngày này.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (d.batches.length) {
+          <h2 class="form-section-title">Hoá đơn gộp của ngày</h2>
+          <div class="rp-surface rp-grid">
+            <table class="book-table">
+              <thead><tr>
+                <th scope="col">Hoá đơn</th><th scope="col">Ngày hoá đơn</th><th scope="col" class="r">Số đơn</th><th scope="col" class="r">Giá trị (gồm thuế)</th>
+                <th scope="col">Trạng thái</th><th scope="col"><span class="visually-hidden">Thao tác</span></th>
+              </tr></thead>
+              <tbody>
+                @for (b of d.batches; track b.id) {
+                  <tr>
+                    <td class="code">{{ b.templateCode }}{{ b.series }} · {{ b.number }}</td><td class="num">{{ formatDay(b.issueDate) }}</td>
+                    <td class="r num">{{ b.orderCount }}</td><td class="r num">{{ money(b.total) }}</td>
+                    <td><span class="badge" [class.badge-success]="b.status === 'ISSUED'" [class.badge-muted]="b.status === 'VOID'">{{ statusLabel(b.status) }}</span>@if (b.reason) { <span class="hint"> {{ b.reason }}</span> }</td>
+                    <td class="r">@if (canRecord() && b.status === 'ISSUED') { <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="askVoidBatch(b)">Gỡ ghi nhận</button> }</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      } @else if (!failure()) {
+        <div class="empty-state"><h3>Đang tải…</h3></div>
+      }
+    }
+
+    @if (tab() === 'can-lap' || tab() === 'da-ghi') {
       <div class="filters-bar">
         <input type="search" class="filter-search" placeholder="Tìm số đơn, khách, MST…" aria-label="Tìm hoá đơn" [value]="search()" (input)="search.set($any($event.target).value)" (keyup.enter)="reload()" />
         @if (tab() === 'da-ghi') {
@@ -236,7 +323,10 @@ export class SalesInvoicesComponent {
   readonly canRecord = computed(() => this.auth.can('einvoice.issue'));
   readonly canSetBuyer = computed(() => this.auth.can('einvoice.issue') || this.auth.can('order.retail'));
 
-  readonly tab = signal<'can-lap' | 'da-ghi' | 'nhap-file'>('can-lap');
+  readonly tab = signal<'can-lap' | 'da-ghi' | 'gop-ngay' | 'nhap-file'>('can-lap');
+  readonly dailyDate = signal(isoDay(new Date()));
+  readonly daily = signal<DailyView | null>(null);
+  readonly batchForm = signal<BatchForm | null>(null);
   readonly period = signal<PeriodValue>({ preset: 'last30', range: presetRange('last30') });
   readonly from = computed(() => this.period().range.from ?? '');
   readonly to = computed(() => this.period().range.to ?? '');
@@ -290,7 +380,7 @@ export class SalesInvoicesComponent {
   }
 
   reload() {
-    return this.tab() === 'da-ghi' ? this.loadList() : this.loadOutstanding();
+    return this.tab() === 'da-ghi' ? this.loadList() : this.tab() === 'gop-ngay' ? this.loadDaily() : this.loadOutstanding();
   }
 
   async loadOutstanding() {
@@ -392,7 +482,74 @@ export class SalesInvoicesComponent {
     await this.loadOutstanding();
   }
 
+  async loadDaily() {
+    this.failure.set('');
+    try {
+      this.daily.set(await this.svc.daily(this.dailyDate()));
+      this.batchForm.set(null);
+    } catch (e) { this.failure.set(errorText(e)); }
+  }
+
+  timeOf(at: string): string {
+    return new Date(at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  exportDaily() {
+    const d = this.daily();
+    if (!d?.items.length) return Promise.resolve();
+    return this.run(async () => {
+      const data = await this.svc.dailyExport(d.date, d.items.map((i) => i.deliveryId));
+      await downloadWorkbook(exportFileName(`Hoá đơn gộp ngày ${formatDay(d.date).replaceAll('/', '-')}`), [{
+        name: 'Hoá đơn', columns: EXPORT_COLUMNS, rows: exportRows([{ orderId: '', ...data }]),
+        notes: { ...EXPORT_NOTES, lines: [...EXPORT_NOTES.lines, `Hoá đơn gộp ${d.items.length} đơn bán lẻ ngày ${formatDay(d.date)}: các dòng đã cộng theo mặt hàng, đơn giá và thuế suất; tiền thuế theo thuế suất bằng tổng các đơn. Người mua: "Người mua không lấy hoá đơn".`] },
+      }]);
+      this.toast.success(`Đã xuất hoá đơn gộp ${d.items.length} đơn · ${formatVnd(d.total)}.`);
+    });
+  }
+
+  openBatch() {
+    const d = this.daily();
+    if (!d?.items.length) return;
+    this.batchForm.set({ date: d.date, deliveryIds: d.items.map((i) => i.deliveryId), total: d.total, templateCode: '1', series: savedSeries(), number: '', issueDate: d.date });
+  }
+
+  patchBatch(change: Partial<BatchForm>) {
+    this.batchForm.update((f) => (f ? { ...f, ...change } : f));
+  }
+
+  saveBatch() {
+    const f = this.batchForm();
+    if (!f) return Promise.resolve();
+    return this.run(async () => {
+      const b = await this.svc.dailyRecord({ date: f.date, deliveryIds: f.deliveryIds, templateCode: f.templateCode, series: f.series.trim(), number: f.number.trim(), issueDate: f.issueDate });
+      try { localStorage.setItem(SERIES_KEY, f.series.trim()); } catch { /* không lưu được thì thôi */ }
+      this.toast.success(`Đã ghi nhận hoá đơn gộp ${b.templateCode}${b.series} số ${b.number} cho ${b.orderCount} đơn bán lẻ.`);
+      await Promise.all([this.loadDaily(), this.loadOutstanding()]);
+    });
+  }
+
+  async askVoidBatch(b: Pick<DailyBatch, 'id' | 'templateCode' | 'series' | 'number'>): Promise<boolean> {
+    const done = await this.dialogs.form({
+      title: `Gỡ ghi nhận hoá đơn gộp ${b.templateCode}${b.series} số ${b.number}?`,
+      message: 'Dùng khi nhập nhầm số, hoá đơn đã huỷ trên cổng, hoặc khách đòi hoá đơn lẻ. Các đơn trong hoá đơn gộp trở lại danh sách chờ gộp.',
+      confirmLabel: 'Gỡ ghi nhận', cancelLabel: 'Không gỡ', tone: 'danger',
+      fields: [{ key: 'reason', label: 'Lý do gỡ', type: 'textarea', required: true, placeholder: 'Ví dụ: Khách đòi hoá đơn lẻ cho DH0000123', maxLength: 300 }],
+      run: (v) => {
+        if (v['reason'].length < 3) throw new Error('Lý do gỡ cần ít nhất 3 ký tự.');
+        return this.svc.dailyVoid(b.id, v['reason']);
+      },
+    });
+    if (!done) return false;
+    this.toast.success('Đã gỡ ghi nhận hoá đơn gộp; các đơn trở lại danh sách chờ gộp.');
+    await Promise.all([this.tab() === 'gop-ngay' ? this.loadDaily() : Promise.resolve(), this.loadOutstanding()]);
+    return true;
+  }
+
   async askVoid(r: RecordedInvoice): Promise<void> {
+    if (r.batch) {
+      if (await this.askVoidBatch({ id: r.id, templateCode: r.templateCode, series: r.series, number: r.number ?? '' })) await this.loadList();
+      return;
+    }
     const done = await this.dialogs.form({
       title: `Gỡ ghi nhận hoá đơn ${r.templateCode}${r.series} số ${r.number}?`,
       message: 'Dùng khi nhập nhầm số hoặc hoá đơn đã bị huỷ trên cổng. Đợt giao đó có thể ghi nhận lại.',

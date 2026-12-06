@@ -129,6 +129,7 @@ export class AlertsService {
         date: { gte: day(-INVOICE_LOOKBACK_DAYS), lte: day(-INVOICE_LATE_DAYS) },
         order: { status: { not: 'HUY' }, ...orderVisibleTo(user) }, lines: { some: {} },
         einvoices: { none: { kind: 'ORIGINAL', status: { notIn: ['FAILED', 'VOID'] } } },
+        batchItems: { none: { isLive: true } },
       },
       _count: { _all: true }, _min: { date: true },
     });

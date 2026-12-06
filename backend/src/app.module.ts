@@ -27,6 +27,7 @@ import { CashVouchersModule } from './modules/cash/cash-vouchers.module.js';
 import { CashOpsModule } from './modules/cash/cash-ops.module.js';
 import { MailModule } from './modules/mail/mail.module.js';
 import { EInvoiceModule } from './modules/einvoice/einvoice.module.js';
+import { EInvoiceBatchModule } from './modules/einvoice/einvoice-batch.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
 import { AccountingModule } from './modules/accounting/accounting.module.js';
 import { PricingModule } from './modules/pricing/pricing.module.js';
@@ -75,6 +76,8 @@ import { AllExceptionsFilter } from './common/all-exceptions.filter.js';
     MailModule,
     // Hoá đơn điện tử: phát hành qua nhà cung cấp (MISA meInvoice; Thử nghiệm)
     EInvoiceModule,
+    // Hoá đơn gộp theo ngày cho bán lẻ (khách không lấy hoá đơn lẻ)
+    EInvoiceBatchModule,
   ],
   controllers: [AppController, HealthController],
   providers: [

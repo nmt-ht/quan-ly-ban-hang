@@ -694,6 +694,11 @@ Kho only).
   The buyer is kept on the đơn (`SalesOrder.invoiceBuyer`) and printed on the phiếu as "Người mua lấy hoá đơn".
 - `/hoa-don-ban` Cần lập: a đơn bán lẻ row has "Người mua" beside "Ghi nhận số" (form dialog, all empty = không lấy hoá đơn lẻ);
   without a buyer the Khách hàng cell reads "Khách lẻ · không lấy hoá đơn lẻ". Changing the buyer is refused once a hoá đơn is recorded.
+- `/hoa-don-ban` Gộp theo ngày: date picker + Tải lại (no filters bar), a hint on who lands here (đơn bán lẻ without a buyer), tiles
+  Đơn chờ gộp · Giá trị, primary "Xuất Excel hoá đơn gộp" (one invoice, buyer "Người mua không lấy hoá đơn", ref GNyyyymmdd) and
+  "Ghi nhận số hoá đơn gộp" (inline form: mẫu, ký hiệu, số, ngày). Below, "Hoá đơn gộp của ngày" lists the day's batches with
+  status; an issued one has "Gỡ ghi nhận" (reason required), which puts its đơn back in the list. Batches also show in Đã ghi nhận
+  as "Gộp N đơn bán lẻ ngày …". A đơn in a live batch cannot get a buyer, a single invoice or a cancelled đợt giao.
 
 ## Detail pages
 - Header (title, code + copy, type/status badges, Sửa) then `role=tablist`

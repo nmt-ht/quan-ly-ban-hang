@@ -77,6 +77,48 @@ export interface RecordedInvoice {
   orderId: string;
   orderCode: string;
   customerName: string;
+  /** Hoá đơn gộp theo ngày (bán lẻ): gỡ ghi nhận qua đường của hoá đơn gộp. */
+  batch?: boolean;
+}
+
+/** Một đợt giao bán lẻ chờ vào hoá đơn gộp của ngày. */
+export interface DailyItem {
+  deliveryId: string;
+  orderId: string;
+  orderCode: string;
+  amount: number;
+  at: string;
+}
+
+export interface DailyBatch {
+  id: string;
+  status: 'ISSUED' | 'VOID';
+  templateCode: string;
+  series: string;
+  number: string;
+  date: string;
+  issueDate: string;
+  taxable: number;
+  vat: number;
+  total: number;
+  reason: string | null;
+  orderCount: number;
+}
+
+export interface DailyView {
+  date: string;
+  items: DailyItem[];
+  total: number;
+  batches: DailyBatch[];
+}
+
+export interface DailyRecordInput {
+  date: string;
+  deliveryIds: string[];
+  templateCode: '1' | '2';
+  series: string;
+  number: string;
+  issueDate: string;
 }
 
 export interface RecordInvoiceInput {

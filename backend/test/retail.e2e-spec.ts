@@ -199,6 +199,65 @@ describe('Bán lẻ tại quầy (e2e)', () => {
     expect(res.body.message).toContain('gỡ ghi nhận');
   });
 
+  type Daily = { items: { deliveryId: string; orderId: string; orderCode: string; amount: number }[]; total: number; batches: { id: string; status: string; number: string; orderCount: number }[] };
+  const daily = async () => (await manager.get(`/api/einvoice/daily?date=${DAY}`).expect(200)).body as Daily;
+  let batchId = '';
+  let batchedOrder = '';
+
+  it('gộp theo ngày: chỉ đơn bán lẻ khách không lấy hoá đơn lẻ, dòng cộng theo mặt hàng, thuế bằng tổng các đơn', async () => {
+    const d = await daily();
+    expect(d.items).toHaveLength(2);
+    expect(d.total).toBe(550_000);
+    const exp = (await manager.post('/api/einvoice/daily/export-data', { date: DAY, deliveryIds: d.items.map((i) => i.deliveryId) }).expect(200)).body;
+    expect(exp.ref).toBe('GN20190305');
+    expect(exp.invoice.buyer.name).toBe('Người mua không lấy hoá đơn');
+    expect(exp.invoice.lines.map((l: { name: string; quantity: number }) => [l.name, l.quantity])).toEqual([['E2E Hàng quầy', 3], ['E2E Thành phẩm quầy', 2]]);
+    expect(exp.invoice.groups).toEqual([{ vat: '10', taxable: 500_000, vatAmount: 50_000 }]);
+    expect(exp.invoice.total).toBe(550_000);
+  });
+
+  it('ghi nhận hoá đơn gộp: số không trùng hoá đơn lẻ, ngày không trước ngày bán; xong thì các đơn rời danh sách cần lập và vào bảng kê', async () => {
+    const d = await daily();
+    const ids = d.items.map((i) => i.deliveryId);
+    const rec = (over: object) => manager.post('/api/einvoice/daily/record', { date: DAY, deliveryIds: ids, templateCode: '1', series: 'C19TAA', number: '902', issueDate: DAY, ...over });
+    expect((await rec({ number: '0901' }).expect(409)).body.message).toContain('đã ghi nhận cho');
+    await rec({ issueDate: '2019-03-04' }).expect(400);
+    const b = (await rec({}).expect(200)).body;
+    expect(b).toMatchObject({ status: 'ISSUED', number: '902', orderCount: 2, total: 550_000 });
+    batchId = b.id;
+    batchedOrder = d.items[0].orderId;
+
+    expect((await daily()).items).toHaveLength(0);
+    const out = (await manager.get(`/api/einvoice/outstanding?from=${DAY}&to=${DAY}`).expect(200)).body.items as { deliveryId: string }[];
+    expect(out.some((i) => ids.includes(i.deliveryId))).toBe(false);
+    const vat = (await manager.get('/api/accounting/vat/outputs?from=2019-03-01&to=2019-03-31').expect(200)).body;
+    const row = vat.rows.find((r: { number: string }) => r.number === '902');
+    expect(row).toMatchObject({ buyerName: 'Người mua không lấy hoá đơn', taxable: 500_000, vat: 50_000, orderCode: 'Gộp 2 đơn bán lẻ' });
+    const list = (await manager.get(`/api/einvoice?from=${DAY}&to=${DAY}`).expect(200)).body.rows as { id: string; batch: boolean }[];
+    expect(list.find((r) => r.id === batchId)?.batch).toBe(true);
+  });
+
+  it('đơn đã gộp không xuất / ghi nhận hoá đơn lẻ, không ghi người mua; số của hoá đơn gộp không dùng lại cho hoá đơn lẻ', async () => {
+    const order = await prisma.salesOrder.findUniqueOrThrow({ where: { id: batchedOrder }, include: { deliveries: true } });
+    const res = await manager.post('/api/einvoice/record', { orderId: order.id, deliveryId: order.deliveries[0].id, templateCode: '1', series: 'C19TAA', number: '903', issueDate: DAY }).expect(400);
+    expect(res.body.message).toContain('hoá đơn gộp');
+    await manager.put(`/api/retail-sales/${order.id}/buyer`, { buyer: { name: 'Khách đòi sau' } }).expect(400);
+    const other = (await sell({ amount: 110_000, lines: [line(goods, 1)], buyer: { name: 'Người mua lẻ' } }).expect(201)).body;
+    const item = (await outstandingOf(other.order.id))!;
+    const dup = await manager.post('/api/einvoice/record', { orderId: other.order.id, deliveryId: item.deliveryId, templateCode: '1', series: 'C19TAA', number: '902', issueDate: DAY }).expect(409);
+    expect(dup.body.message).toContain('hoá đơn gộp ngày 05/03/2019');
+  });
+
+  it('gỡ ghi nhận hoá đơn gộp: các đơn trở lại danh sách chờ gộp, số đó ghi nhận lại được', async () => {
+    await manager.post(`/api/einvoice/daily/${batchId}/void`, { reason: 'Nhập nhầm số' }).expect(200);
+    await manager.post(`/api/einvoice/daily/${batchId}/void`, { reason: 'Lần hai' }).expect(400);
+    const d = await daily();
+    expect(d.items).toHaveLength(2);
+    expect(d.batches.find((b) => b.id === batchId)?.status).toBe('VOID');
+    await manager.post('/api/einvoice/daily/record', { date: DAY, deliveryIds: d.items.map((i) => i.deliveryId), templateCode: '1', series: 'C19TAA', number: '902', issueDate: DAY }).expect(200);
+    expect(await prisma.auditLog.count({ where: { action: { in: ['einvoice.batch_record', 'einvoice.batch_void'] } } })).toBe(3);
+  });
+
   it('đơn thường không đổi người mua qua đường bán lẻ', async () => {
     const order = await prisma.salesOrder.findFirstOrThrow({ where: { isRetail: false } });
     await manager.put(`/api/retail-sales/${order.id}/buyer`, { buyer: { name: 'X' } }).expect(400);

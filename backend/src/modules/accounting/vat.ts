@@ -43,11 +43,16 @@ export class VatService {
   /** Bảng kê hoá đơn bán ra: hoá đơn điện tử ĐÃ phát hành trong kỳ (hoá đơn bị thay thế không tính; điều chỉnh giảm ghi số âm). */
   async outputs(fromQ?: string, toQ?: string) {
     const r = range(fromQ, toQ);
-    const invoices = await this.prisma.eInvoice.findMany({
-      where: { status: 'ISSUED', issueDate: { gte: r.gte, lt: r.lt } },
-      include: { order: { select: { code: true } } },
-      orderBy: [{ issueDate: 'asc' }, { createdAt: 'asc' }],
-    });
+    const [invoices, batches] = await Promise.all([
+      this.prisma.eInvoice.findMany({
+        where: { status: 'ISSUED', issueDate: { gte: r.gte, lt: r.lt } },
+        include: { order: { select: { code: true } } },
+        orderBy: [{ issueDate: 'asc' }, { createdAt: 'asc' }],
+      }),
+      this.prisma.eInvoiceBatch.findMany({
+        where: { status: 'ISSUED', issueDate: { gte: r.gte, lt: r.lt } }, include: { _count: { select: { items: true } } }, orderBy: [{ issueDate: 'asc' }, { createdAt: 'asc' }],
+      }),
+    ]);
     const rows = invoices.map((i) => {
       const taxable = num(i.taxable), vat = num(i.vat);
       const buyer = i.buyer as { companyName?: string; name?: string; taxCode?: string } | null;
@@ -58,6 +63,17 @@ export class VatService {
         taxable, vat, total: num(i.total), buckets,
       };
     });
+    // Hoá đơn gộp theo ngày (bán lẻ, người mua không lấy hoá đơn): tiền hàng và thuế theo thuế suất là tổng các đợt giao đã gộp.
+    for (const b of batches) {
+      const groups = (b.groups as unknown as { vat: string; taxable: number; vatAmount: number }[]) ?? [];
+      rows.push({
+        id: b.id, kind: 'ORIGINAL', templateCode: b.templateCode, series: b.series, number: b.number, date: toDay(b.issueDate)!,
+        buyerName: 'Người mua không lấy hoá đơn', buyerTaxCode: '', orderCode: `Gộp ${b._count.items} đơn bán lẻ`,
+        taxable: num(b.taxable), vat: num(b.vat), total: num(b.total),
+        buckets: groups.map((g) => ({ rate: /^\d+$/.test(g.vat) ? Number(g.vat) : -1, taxable: g.taxable, vat: g.vatAmount })).sort((x, y) => x.rate - y.rate),
+      });
+    }
+    rows.sort((a, b) => a.date.localeCompare(b.date));
     const buckets = mergeBuckets(rows.map((x) => x.buckets));
     return { from: r.from, to: r.to, rows, buckets, totals: { taxable: sum(buckets, 'taxable'), vat: sum(buckets, 'vat'), total: rows.reduce((s, x) => s + x.total, 0) } };
   }

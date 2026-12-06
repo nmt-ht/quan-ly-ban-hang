@@ -158,6 +158,9 @@ export class RetailService {
       if (!o.isRetail) throw new BadRequestException(`${o.code} không phải đơn bán lẻ — người mua trên hoá đơn lấy theo khách hàng của đơn.`);
       if (o.status === 'HUY') throw new BadRequestException(`${o.code} đã huỷ.`);
       if (o.einvoices.some((e) => isLive(e.status))) throw new BadRequestException(`${o.code} đã có hoá đơn — gỡ ghi nhận hoá đơn trước khi đổi người mua.`);
+      if (await tx.eInvoiceBatchItem.count({ where: { orderId: id, isLive: true } })) {
+        throw new BadRequestException(`${o.code} đã nằm trong hoá đơn gộp theo ngày — gỡ ghi nhận hoá đơn gộp trước khi ghi người mua.`);
+      }
       await tx.salesOrder.update({ where: { id }, data: { invoiceBuyer: buyer ? (buyer as unknown as Prisma.InputJsonValue) : Prisma.DbNull } });
       await this.audit.log(tx, {
         action: 'order.invoice_buyer', entityType: 'SalesOrder', entityId: id, entityCode: o.code,

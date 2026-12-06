@@ -56,6 +56,7 @@ model User {
   promotions        Promotion[]         @relation("PromotionCreatedBy")
   debtReminders     DebtReminder[]      @relation("DebtReminderCreatedBy")
   einvoices         EInvoice[]          @relation("EInvoiceCreatedBy")
+  einvoiceBatches   EInvoiceBatch[]     @relation("EInvoiceBatchCreatedBy")
   journalEntries    JournalEntry[]      @relation("JournalCreatedBy")
   purchaseBills     PurchaseBill[]      @relation("PurchaseBillCreatedBy")
   fixedAssets       FixedAsset[]        @relation("FixedAssetCreatedBy")
@@ -814,9 +815,10 @@ model SalesOrderDelivery {
   tripId    String?
   createdAt DateTime   @default(now())
 
-  lines     SalesOrderDeliveryLine[]
-  receipts  CashVoucher[]
-  einvoices EInvoice[]
+  lines      SalesOrderDeliveryLine[]
+  receipts   CashVoucher[]
+  einvoices  EInvoice[]
+  batchItems EInvoiceBatchItem[]
 
   @@index([orderId])
 }
@@ -1690,6 +1692,53 @@ model EInvoice {
   @@index([orderId])
   @@index([status, nextPollAt])
   @@index([issueDate])
+}
+
+/**
+ * Hoá đơn gộp theo ngày (bán lẻ): một hoá đơn lập trên cổng của nhà cung cấp cho các đợt giao bán lẻ trong ngày mà khách không lấy
+ * hoá đơn lẻ, người mua "Người mua không lấy hoá đơn". Bảng riêng vì một số hoá đơn ở đây ứng với nhiều đợt giao. Số hoá đơn duy nhất
+ * trong bảng (chỉ mục từng phần khi ISSUED) và xuyên với EInvoice (kiểm tra trong transaction). Gỡ ghi nhận chuyển sang VOID.
+ */
+model EInvoiceBatch {
+  id           String              @id @default(uuid())
+  date         DateTime            @db.Date // ngày bán của các đợt giao được gộp
+  status       String              @default("ISSUED") // ISSUED · VOID
+  templateCode String
+  series       String
+  number       String
+  issueDate    DateTime            @db.Date
+  buyer        Json
+  lines        Json // dòng đã gộp theo mặt hàng, đơn giá và thuế suất (dạng ProviderLine)
+  groups       Json // tiền hàng và thuế theo thuế suất = tổng các đợt (bằng sổ cái)
+  taxable      Decimal
+  vat          Decimal
+  total        Decimal
+  reason       String? // lý do gỡ ghi nhận
+  createdById  String
+  createdBy    User                @relation("EInvoiceBatchCreatedBy", fields: [createdById], references: [id])
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @default(now()) @updatedAt
+  items        EInvoiceBatchItem[]
+
+  @@index([date])
+  @@index([issueDate])
+}
+
+/**
+ * Một đợt giao trong hoá đơn gộp. `isLive` false khi hoá đơn gộp bị gỡ: đợt giao đó gộp lại được (chỉ mục duy nhất từng phần).
+ */
+model EInvoiceBatchItem {
+  id         String             @id @default(uuid())
+  batchId    String
+  batch      EInvoiceBatch      @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  deliveryId String
+  delivery   SalesOrderDelivery @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
+  orderId    String
+  amount     Decimal
+  isLive     Boolean            @default(true)
+
+  @@index([batchId])
+  @@index([deliveryId])
 }
 
 // Kết chuyển lãi lỗ (as MISA): doanh thu, chi phí từ đầu năm đến hết `date` được kết chuyển sang 911 rồi 421. Các bút toán

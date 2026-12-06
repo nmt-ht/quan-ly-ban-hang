@@ -220,3 +220,54 @@ export function toProviderInvoice(
     totalVnd: d.vndTotal ?? d.total,
   };
 }
+
+/** Người mua trên hoá đơn gộp theo ngày của khách lẻ (NĐ 123: người mua không cung cấp thông tin). */
+export const NO_BUYER: Buyer = { companyName: '', name: 'Người mua không lấy hoá đơn', taxCode: '', idNumber: '', address: '', email: '', phone: '' };
+
+/** Tham chiếu của hoá đơn gộp trong file xuất: "GN" + ngày bán. */
+export const batchRef = (date: string) => `GN${date.replaceAll('-', '')}`;
+
+export type InvoiceAmounts = Pick<ProviderInvoice, 'lines' | 'groups' | 'taxable' | 'vatAmount' | 'total'>;
+
+const vatOrder = (v: VatCode | null) => (v === null ? -2 : /^\d+$/.test(v) ? Number(v) : -1);
+const qty = (n: number) => Math.round(n * 10_000) / 10_000;
+
+/**
+ * Hoá đơn gộp theo ngày from the hoá đơn of each đợt giao. Dòng hàng cộng theo tính chất + tên + ĐVT + đơn giá + thuế suất (đơn giá khác
+ * nhau giữ dòng riêng, không chia lại đơn giá); chiết khấu cộng theo thuế suất. Tiền hàng và thuế theo thuế suất là tổng của các đợt, nên
+ * hoá đơn gộp bằng đúng số đã ghi công nợ và sổ cái (thuế không tính lại trên tổng).
+ */
+export function mergeInvoices(invs: InvoiceAmounts[]): InvoiceAmounts {
+  const goods = new Map<string, ProviderLine>();
+  const discounts = new Map<string, ProviderLine>();
+  for (const inv of invs) {
+    for (const l of inv.lines) {
+      if (l.nature === 4) continue;
+      const into = l.nature === 3 ? discounts : goods;
+      const key = l.nature === 3 ? `${l.vat}` : [l.nature, l.name, l.unit, l.unitPrice ?? '', l.vat ?? ''].join('|');
+      const cur = into.get(key);
+      if (cur) {
+        cur.amount += l.amount;
+        if (cur.quantity !== null && l.quantity !== null) cur.quantity = qty(cur.quantity + l.quantity);
+      } else {
+        into.set(key, { ...l });
+      }
+    }
+  }
+  const rates = [...discounts.values()].sort((a, b) => vatOrder(b.vat) - vatOrder(a.vat));
+  for (const d of rates) d.name = rates.length > 1 ? `Chiết khấu thương mại (hàng thuế suất ${d.vat}%)` : 'Chiết khấu thương mại';
+  const lines = [...goods.values(), ...rates].map((l, i) => ({ ...l, no: i + 1 }));
+
+  const groups = new Map<VatCode, { vat: VatCode; taxable: number; vatAmount: number }>();
+  for (const g of invs.flatMap((i) => i.groups)) {
+    const cur = groups.get(g.vat) ?? { vat: g.vat, taxable: 0, vatAmount: 0 };
+    cur.taxable += g.taxable;
+    cur.vatAmount += g.vatAmount;
+    groups.set(g.vat, cur);
+  }
+  const sum = (k: 'taxable' | 'vatAmount' | 'total') => invs.reduce((s, i) => s + i[k], 0);
+  return {
+    lines, groups: [...groups.values()].sort((a, b) => vatOrder(b.vat) - vatOrder(a.vat)),
+    taxable: sum('taxable'), vatAmount: sum('vatAmount'), total: sum('total'),
+  };
+}

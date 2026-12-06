@@ -20,9 +20,10 @@ import { lockOrderFor, orderVisibleTo } from '../sales/order-access.js';
 import { foreignCurrency, receivedValueOf } from '../sales/sales-order.rules.js';
 import { InvoiceLine, InvoiceOrder, LineSlice, deliverySlices, invoiceData, receivedSlices } from '../sales/invoice.rules.js';
 import {
-  EINVOICE_PROVIDERS, EXTERNAL_PROVIDER, EInvoiceStatus, INVOICE_NUMBER, ProviderInvoice, SERIES, type Buyer, buyerIssue, buyerLabel, buyerOf, canMove, storedBuyer, invoiceRef, isLive,
+  EINVOICE_PROVIDERS, EXTERNAL_PROVIDER, EInvoiceStatus, INVOICE_NUMBER, ProviderInvoice, SERIES, NO_BUYER, type Buyer, buyerIssue, buyerLabel, buyerOf, canMove, storedBuyer, invoiceRef, isLive,
   numberKey, parseInvoiceRef, partnerKey, seriesIssue, toProviderInvoice,
 } from './einvoice.rules.js';
+import { assertNotBatched, invoiceNumberHolder, lockInvoiceNumber } from './einvoice-guards.js';
 import { FakeProvider } from './providers/fake.provider.js';
 import { EInvoiceProvider, ProviderResult, ProviderUnreachableError } from './providers/provider.js';
 
@@ -296,6 +297,7 @@ export class EInvoiceService {
       const o = await this.orderFor(tx, dto.orderId, user);
       if (dto.updatedAt && new Date(dto.updatedAt).getTime() !== o.updatedAt.getTime())
         throw new ConflictException(`${o.code} vừa được người khác lưu — tải lại rồi xuất hoá đơn.`);
+      await assertNotBatched(tx, o.id, dto.deliveryId);
       const same = await tx.eInvoice.findMany({ where: { orderId: o.id, kind: 'ORIGINAL' }, select: { deliveryId: true, status: true, number: true } });
       const live = same.filter((x) => isLive(x.status));
       if (live.some((x) => x.deliveryId === (dto.deliveryId ?? null)))
@@ -436,7 +438,9 @@ export class EInvoiceService {
         OR: [{ deliveries: { some: { date: { gte, lte } } } }, { deliveredDate: { gte, lte } }],
       },
       include: {
-        lines: true, deliveries: { include: { lines: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+        lines: true,
+        // An đợt in a hoá đơn gộp còn hiệu lực is invoiced.
+        deliveries: { include: { lines: true, batchItems: { where: { isLive: true }, select: { id: true } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
         customer: { select: { name: true, companyName: true, companyTaxCode: true, personalTaxCode: true } },
         einvoices: { where: { kind: 'ORIGINAL' }, select: { deliveryId: true, status: true } },
       },
@@ -461,7 +465,7 @@ export class EInvoiceService {
       if (bySlice) {
         for (const [i, d] of o.deliveries.entries()) {
           const date = toDay(d.date)!;
-          if (!d.lines.length || date < q.from || date > q.to || live.some((e) => e.deliveryId === d.id)) continue;
+          if (!d.lines.length || date < q.from || date > q.to || live.some((e) => e.deliveryId === d.id) || d.batchItems.length) continue;
           items.push({ ref: invoiceRef(o.code, i + 1), orderId: o.id, orderCode: o.code, deliveryId: d.id, date, customerName: name, taxCode, amount: d.amount.toNumber(), ...tag });
         }
       } else if (receivedSlices(io).length && !live.length) {
@@ -510,11 +514,10 @@ export class EInvoiceService {
       if (live.some((x) => x.deliveryId === (dto.deliveryId ?? null)))
         throw new ConflictException(dto.deliveryId ? 'Đợt giao này đã có hoá đơn điện tử.' : `${o.code} đã có hoá đơn điện tử.`);
       if (!dto.deliveryId && live.length) throw new ConflictException(`${o.code} đã có hoá đơn theo đợt — không ghi nhận thêm hoá đơn cả đơn.`);
-      const taken = await tx.$queryRaw<{ code: string | null }[]>`
-        SELECT o."code" FROM "EInvoice" e JOIN "SalesOrder" o ON o."id" = e."orderId"
-        WHERE e."templateCode" = ${dto.templateCode} AND e."series" = ${dto.series} AND ltrim(e."number", '0') = ${numberKey(number)}
-          AND e."status" NOT IN ('FAILED', 'VOID') LIMIT 1`;
-      if (taken.length) throw new ConflictException(`Hoá đơn ${dto.templateCode}${dto.series} số ${number} đã ghi nhận cho ${taken[0].code}.`);
+      await assertNotBatched(tx, o.id, dto.deliveryId);
+      await lockInvoiceNumber(tx, dto.templateCode, dto.series, number);
+      const holder = await invoiceNumberHolder(tx, dto.templateCode, dto.series, number);
+      if (holder) throw new ConflictException(`Hoá đơn ${dto.templateCode}${dto.series} số ${number} đã ghi nhận cho ${holder}.`);
       const attempt = same.filter((x) => x.deliveryId === (dto.deliveryId ?? null)).length + 1;
       const key = partnerKey(o.code, { deliveryId: dto.deliveryId }, 'ORIGINAL', attempt).replace(/-O(\d+)$/, '-X$1');
       const b = await this.build(o, dto.deliveryId, { templateCode: dto.templateCode, series: dto.series }, key, { lenient: true, issueDate: dto.issueDate });
@@ -621,16 +624,27 @@ export class EInvoiceService {
       orderBy: [{ issueDate: 'desc' }, { createdAt: 'desc' }],
       take: 500,
     });
+    // Hoá đơn gộp theo ngày (bán lẻ) share the list; they have only ISSUED / VOID.
+    const batches = !q.status || q.status === 'ISSUED' || q.status === 'VOID'
+      ? await this.prisma.eInvoiceBatch.findMany({
+        where: { issueDate: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) }, ...(q.status ? { status: q.status } : {}) },
+        include: { _count: { select: { items: true } } }, orderBy: [{ issueDate: 'desc' }, { createdAt: 'desc' }], take: 200,
+      })
+      : [];
     const search = (q.search ?? '').trim().toLowerCase();
+    const singles = rows.map(({ order, ...r }) => {
+      // The buyer as it went on the hoá đơn (a đơn bán lẻ names its own), not the customer record as it is today.
+      const b = storedBuyer(r.buyer);
+      return { ...einvoiceToApi(r), orderCode: order.code, customerName: b ? buyerLabel(b) : order.customer.companyName?.trim() || order.customer.name, batch: false };
+    });
+    const merged = batches.map((b) => ({
+      id: b.id, kind: 'ORIGINAL', status: b.status, provider: EXTERNAL_PROVIDER, templateCode: b.templateCode, series: b.series, number: b.number,
+      issueDate: toDay(b.issueDate)!, taxable: b.taxable.toNumber(), vat: b.vat.toNumber(), total: b.total.toNumber(), reason: b.reason ?? undefined,
+      orderId: '', orderCode: `Gộp ${b._count.items} đơn bán lẻ ngày ${toDay(b.date)!.split('-').reverse().join('/')}`, customerName: NO_BUYER.name, batch: true,
+    }));
     return {
       from, to,
-      rows: rows
-        .map(({ order, ...r }) => {
-          // The buyer as it went on the hoá đơn (a đơn bán lẻ names its own), not the customer record as it is today.
-          const b = storedBuyer(r.buyer);
-          return { ...einvoiceToApi(r), orderCode: order.code, customerName: b ? buyerLabel(b) : order.customer.companyName?.trim() || order.customer.name };
-        })
-        .filter((r) => !search || `${r.orderCode} ${r.customerName} ${r.number ?? ''} ${r.series}`.toLowerCase().includes(search)),
+      rows: [...singles, ...merged].filter((r) => !search || `${r.orderCode} ${r.customerName} ${r.number ?? ''} ${r.series}`.toLowerCase().includes(search)),
     };
   }
 }

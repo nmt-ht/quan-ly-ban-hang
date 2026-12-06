@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { ApiService } from '../../core/api/api.service';
 import {
-  BuyerView, ExportDatum, OutstandingView, RecordImportResult, RecordImportRow, RecordInvoiceInput, RecordedInvoice,
+  BuyerView, DailyBatch, DailyRecordInput, DailyView, ExportDatum, OutstandingView, RecordImportResult, RecordImportRow, RecordInvoiceInput, RecordedInvoice,
 } from '../../core/models/einvoice.models';
 import { BuyerForm } from './invoice-buyer';
 
@@ -38,6 +38,23 @@ export class EInvoiceService {
   /** Người mua lấy hoá đơn của một đơn bán lẻ; null = khách không lấy hoá đơn lẻ. */
   setRetailBuyer(orderId: string, buyer: BuyerForm | null) {
     return this.api.put<{ id: string; invoiceBuyer: BuyerView | null }>(`/retail-sales/${orderId}/buyer`, { buyer });
+  }
+
+  /** Hoá đơn gộp theo ngày (bán lẻ). */
+  daily(date: string) {
+    return this.api.get<DailyView>(`/einvoice/daily?date=${date}`);
+  }
+
+  dailyExport(date: string, deliveryIds: string[]) {
+    return this.api.post<Omit<ExportDatum, 'orderId'>>('/einvoice/daily/export-data', { date, deliveryIds });
+  }
+
+  dailyRecord(dto: DailyRecordInput) {
+    return this.api.post<DailyBatch>('/einvoice/daily/record', dto);
+  }
+
+  dailyVoid(id: string, reason: string) {
+    return this.api.post<DailyBatch>(`/einvoice/daily/${id}/void`, { reason });
   }
 
   voidRecord(id: string, reason: string) {
