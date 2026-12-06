@@ -168,7 +168,18 @@ async function main() {
   }
 
   // Hệ thống tài khoản TT133
-  for (const [code, name, parentCode, kind, normalSide, isDetail] of CHART) {
+  const skipped = new Set<string>();
+  for (const [code, name, chartParent, kind, normalSide, isDetail] of CHART) {
+    // Không ghi đè TK người dùng tự thêm trùng số hiệu với TK chuẩn mới.
+    const mine = await prisma.account.findUnique({ where: { code }, select: { isSystem: true } });
+    if (mine && !mine.isSystem) {
+      console.warn(`Bỏ qua TK ${code}: đã có tài khoản người dùng tự thêm trùng số hiệu.`);
+      skipped.add(code);
+      continue;
+    }
+    // TK cha bị bỏ qua là TK người dùng (có thể là TK chi tiết): không gắn TK chuẩn vào dưới nó.
+    const parentCode = chartParent && skipped.has(chartParent) ? null : chartParent;
+    if (parentCode !== chartParent) console.warn(`TK ${code}: không gắn vào TK cha ${chartParent} (tài khoản người dùng tự thêm).`);
     await prisma.account.upsert({
       where: { code },
       update: { name, parentCode: parentCode ?? null, kind, normalSide, isDetail, isSystem: true },

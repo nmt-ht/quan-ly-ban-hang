@@ -21,7 +21,7 @@ const isOther = (r: number) => r !== 0 && r !== 5 && r !== 10;
 
 /**
  * Các chỉ tiêu tờ khai thuế GTGT mẫu 01/GTGT từ số liệu tổng hợp trong kỳ.
- * Thuế suất 8% và các mức khác gộp vào dòng "thuế suất khác" ([32a]/[33a]); hàng bán ra không chịu thuế ([26])
+ * Thuế suất 8% và các mức khác gộp vào dòng "thuế suất khác" (không mã số: mẫu không có chỉ tiêu riêng); hàng bán ra không chịu thuế ([26])
  * app không theo dõi riêng nên để 0. Số chỉ tiêu theo mẫu công khai — đối chiếu mẫu hiện hành khi nộp.
  */
 export function vatReturnLines(s: VatSummaryView): VatReturnLine[] {
@@ -57,8 +57,8 @@ export function vatReturnLines(s: VatSummaryView): VatReturnLine[] {
     { code: '[31]', label: 'Thuế GTGT (thuế suất 5%)', value: vat5 },
     { code: '[32]', label: 'HHDV bán ra chịu thuế suất 10% (giá trị)', value: val10 },
     { code: '[33]', label: 'Thuế GTGT (thuế suất 10%)', value: vat10 },
-    { code: '[32a]', label: 'HHDV bán ra chịu thuế suất khác (giá trị)', value: valOther },
-    { code: '[33a]', label: 'Thuế GTGT (thuế suất khác)', value: vatOther },
+    { label: 'HHDV bán ra chịu thuế suất khác, vd. 8% (giá trị) — không có mã số trên mẫu', value: valOther },
+    { label: 'Thuế GTGT (thuế suất khác) — không có mã số trên mẫu', value: vatOther },
     { code: '[34]', label: 'Tổng doanh thu HHDV bán ra', value: totalRevenue, bold: true },
     { code: '[35]', label: 'Tổng thuế GTGT của HHDV bán ra', value: outputVat, bold: true },
 

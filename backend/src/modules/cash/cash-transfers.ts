@@ -65,7 +65,7 @@ export class CashTransfersService {
   /** Bảo đảm TK 113 và hai loại thu chi hệ thống có mặt (cơ sở dữ liệu cũ chưa chạy seed mới). */
   private async ensureSystemData(tx: Prisma.TransactionClient) {
     await tx.account.upsert({
-      where: { code: '113' }, update: {}, create: { code: '113', name: 'Tiền đang chuyển', kind: 'TAI_SAN', normalSide: 'NO', isDetail: true },
+      where: { code: '113' }, update: {}, create: { code: '113', name: 'Tiền đang chuyển', kind: 'TAI_SAN', normalSide: 'NO', isDetail: true, isSystem: true },
     });
     const cats = [
       { code: 'CHI_NOIBO', name: TRANSFER_OUT_CATEGORY, kind: 'CHI' as const, sortOrder: 6 },

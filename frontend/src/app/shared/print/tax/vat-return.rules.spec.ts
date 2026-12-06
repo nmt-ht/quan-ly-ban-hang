@@ -28,6 +28,8 @@ const summary = (over: Partial<VatSummaryView> = {}): VatSummaryView => ({
 });
 
 const by = (lines: VatReturnLine[], code: string) => lines.find((l) => l.code === code)!;
+const otherValue = (lines: VatReturnLine[]) => lines.find((l) => !l.code && l.label.startsWith('HHDV bán ra chịu thuế suất khác'))!.value!;
+const otherVat = (lines: VatReturnLine[]) => lines.find((l) => !l.code && l.label.startsWith('Thuế GTGT (thuế suất khác)'))!.value!;
 
 describe('vatReturnLines', () => {
   it('maps carry-forward, purchases and deductible input', () => {
@@ -38,21 +40,21 @@ describe('vatReturnLines', () => {
     expect(by(l, '[25]').value).toBe(280);
   });
 
-  it('splits sales by rate and folds 8%/other into [32a]/[33a]', () => {
+  it('splits sales by rate and folds 8%/other into the uncoded "other rate" lines', () => {
     const l = vatReturnLines(summary());
     expect(by(l, '[29]').value).toBe(1000); // 0%
     expect(by(l, '[30]').value).toBe(2000); // 5%
     expect(by(l, '[31]').value).toBe(100);
     expect(by(l, '[32]').value).toBe(3000); // 10%
     expect(by(l, '[33]').value).toBe(300);
-    expect(by(l, '[32a]').value).toBe(500); // 8% folded into "other"
-    expect(by(l, '[33a]').value).toBe(40);
+    expect(otherValue(l)).toBe(500); // 8% folded into "other"
+    expect(otherVat(l)).toBe(40);
   });
 
   it('keeps the value and VAT breakdowns consistent with the totals', () => {
     const l = vatReturnLines(summary());
-    const values = by(l, '[29]').value! + by(l, '[30]').value! + by(l, '[32]').value! + by(l, '[32a]').value!;
-    const vats = by(l, '[31]').value! + by(l, '[33]').value! + by(l, '[33a]').value!;
+    const values = by(l, '[29]').value! + by(l, '[30]').value! + by(l, '[32]').value! + otherValue(l);
+    const vats = by(l, '[31]').value! + by(l, '[33]').value! + otherVat(l);
     expect(by(l, '[27]').value).toBe(values);
     expect(by(l, '[28]').value).toBe(vats);
     expect(by(l, '[34]').value).toBe(by(l, '[26]').value! + by(l, '[27]').value!);

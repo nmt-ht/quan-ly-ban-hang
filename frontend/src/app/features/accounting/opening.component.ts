@@ -5,11 +5,7 @@ import { AccountingService } from '../../core/services/accounting.service';
 import { AuthService } from '../../core/services/auth.service';
 import { errorText } from '../../core/api/api.service';
 import { OpeningRow } from '../../core/models/domain.models';
-
-const KIND: Record<string, string> = {
-  TAI_SAN: 'Tài sản', NO_PHAI_TRA: 'Nợ phải trả', VON_CSH: 'Vốn CSH', DOANH_THU: 'Doanh thu', CHI_PHI: 'Chi phí', KQKD: 'Xác định KQKD',
-};
-const KIND_ORDER = ['TAI_SAN', 'NO_PHAI_TRA', 'VON_CSH', 'DOANH_THU', 'CHI_PHI', 'KQKD'] as const;
+import { ACCOUNT_KIND_LABEL as KIND, ACCOUNT_KIND_ORDER as KIND_ORDER } from './account-kinds';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { formatVnd } from '../../shared/format.util';
 import { MoneyInputDirective } from '../../shared/money-input.directive';

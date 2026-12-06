@@ -41,7 +41,7 @@ const RETURN_SIGNER: PrintSigner[] = [
         </tbody>
       </table>
       <p class="pd-note">
-        Số liệu lập từ hoá đơn và sổ kế toán trong kỳ; mức thuế suất 8% và các mức khác gộp ở chỉ tiêu [32a]/[33a].
+        Số liệu lập từ hoá đơn và sổ kế toán trong kỳ; mức thuế suất 8% và các mức khác gộp ở hai dòng "thuế suất khác" (không có mã số trên mẫu).
         Đây là số liệu hỗ trợ — đối chiếu mẫu tờ khai hiện hành và kê khai trên HTKK/eTax của cơ quan thuế khi nộp.
       </p>
     </app-print-document>

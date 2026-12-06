@@ -7,14 +7,9 @@ import { errorText } from '../../core/api/api.service';
 import { Account, AccountKind } from '../../core/models/domain.models';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { ConfirmService, DialogField } from '../../shared/confirm/confirm.service';
+import { ACCOUNT_KIND_LABEL as KIND, ACCOUNT_KIND_ORDER as KIND_ORDER } from './account-kinds';
 import { foldVi } from '../../shared/format.util';
 import { ToastService } from '../../core/services/toast.service';
-
-const KIND: Record<string, string> = {
-  TAI_SAN: 'Tài sản', NO_PHAI_TRA: 'Nợ phải trả', VON_CSH: 'Vốn CSH', DOANH_THU: 'Doanh thu', CHI_PHI: 'Chi phí', KQKD: 'Xác định KQKD',
-};
-/** Thứ tự loại tài khoản như bảng cân đối / bảng hệ thống TK TT133. */
-const KIND_ORDER = ['TAI_SAN', 'NO_PHAI_TRA', 'VON_CSH', 'DOANH_THU', 'CHI_PHI', 'KQKD'] as const;
 
 /** /ke-toan/tai-khoan — hệ thống tài khoản (TT133). */
 @Component({
@@ -152,7 +147,7 @@ export class AccountingChartComponent {
       name: v['name'],
       kind: v['kind'] as AccountKind,
       normalSide: v['normalSide'] === 'CO' ? 'CO' : 'NO',
-      parentCode: v['parentCode'] || undefined,
+      parentCode: v['parentCode'] || null,
       isDetail: v['isDetail'] !== 'false',
     };
   }
@@ -185,7 +180,7 @@ export class AccountingChartComponent {
     const off = a.isActive;
     const ok = await this.dialogs.ask({
       title: `${off ? 'Ngừng dùng' : 'Dùng lại'} tài khoản ${a.code}?`,
-      message: off ? 'Tài khoản vẫn còn trong sổ sách, chỉ không hiện ở các ô chọn tài khoản khi lập chứng từ.' : 'Tài khoản hiện lại ở các ô chọn khi lập chứng từ.',
+      message: off ? 'Tài khoản vẫn còn trong sổ sách nhưng không ghi được bút toán mới. Chỉ ngừng dùng được tài khoản đã hết số dư.' : 'Tài khoản hiện lại ở các ô chọn khi lập chứng từ.',
       confirmLabel: off ? 'Ngừng dùng' : 'Dùng lại', cancelLabel: 'Không', tone: off ? 'danger' : 'primary',
     });
     if (!ok) return;

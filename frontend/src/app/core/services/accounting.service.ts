@@ -23,7 +23,7 @@ export interface PrepaidItemInput { name: string; cost: number; startDate: strin
 
 export interface FixedAssetInput { name: string; cost: number; usageStartDate: string; usefulLifeMonths: number; expenseAccount?: string; note?: string }
 
-export interface AccountInput { code?: string; name: string; kind: AccountKind; normalSide: 'NO' | 'CO'; parentCode?: string; isDetail: boolean }
+export interface AccountInput { code?: string; name: string; kind: AccountKind; normalSide: 'NO' | 'CO'; parentCode?: string | null; isDetail: boolean }
 
 export interface ManualEntryInput {
   date: string;

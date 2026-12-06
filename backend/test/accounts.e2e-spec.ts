@@ -123,6 +123,51 @@ describe('Hệ thống tài khoản — CRUD (e2e)', () => {
     expect(await find('9998')).toBeUndefined();
   });
 
+  it('giữ TK cha khi PATCH không gửi parentCode, gỡ khi gửi null; chặn vòng lặp', async () => {
+    await manager.post('/api/accounting/accounts', { code: '9970', name: 'Cha', kind: 'TAI_SAN', normalSide: 'NO', isDetail: false }).expect(201);
+    await manager.post('/api/accounting/accounts', { code: '9971', name: 'Con', kind: 'TAI_SAN', normalSide: 'NO', parentCode: '9970', isDetail: false }).expect(201);
+    await manager.patch('/api/accounting/accounts/9971', { name: 'Con 2' }).expect(200);
+    expect((await prisma.account.findUnique({ where: { code: '9971' } }))?.parentCode).toBe('9970');
+    await manager.patch('/api/accounting/accounts/9970', { name: 'Cha', parentCode: '9971' }).expect(409); // vòng lặp
+    await manager.patch('/api/accounting/accounts/9970', { name: 'Cha', isDetail: true }).expect(409); // còn TK con
+    await manager.patch('/api/accounting/accounts/9971', { name: 'Con 2', parentCode: null }).expect(200);
+    expect((await prisma.account.findUnique({ where: { code: '9971' } }))?.parentCode).toBeNull();
+  });
+
+  it('không xoá TK đang là TK mặc định của loại thu chi', async () => {
+    await manager.post('/api/accounting/accounts', { code: '9979', name: 'TK mặc định', kind: 'CHI_PHI', normalSide: 'NO', isDetail: true }).expect(201);
+    await prisma.cashCategory.update({ where: { code: 'CHI_NOIBO' }, data: { defaultAccountCode: '9979' } });
+    await manager.del('/api/accounting/accounts/9979').expect(409);
+    await prisma.cashCategory.update({ where: { code: 'CHI_NOIBO' }, data: { defaultAccountCode: '113' } });
+    await manager.del('/api/accounting/accounts/9979').expect(204);
+  });
+
+  it('TK đã có phát sinh: không đổi cấu trúc, không xoá; TK ngừng dùng không ghi sổ được nữa', async () => {
+    const year = new Date().getFullYear();
+    await manager.post('/api/accounting/settings', { ledgerStartDate: `${year}-01-01` }).expect(201);
+    await manager.post('/api/accounting/accounts', { code: '9980', name: 'TK dùng', kind: 'CHI_PHI', normalSide: 'NO', isDetail: true }).expect(201);
+    const entry = (n: number) => ({ date: `${year}-01-05`, description: 'thử', lines: [{ accountCode: '9980', debit: n, credit: 0 }, { accountCode: '111', debit: 0, credit: n }] });
+    await manager.post('/api/accounting/journal', entry(1000)).expect(201);
+    await manager.patch('/api/accounting/accounts/9980', { name: 'TK dùng', isDetail: false }).expect(409);
+    await manager.patch('/api/accounting/accounts/9980', { name: 'TK dùng', kind: 'DOANH_THU' }).expect(409);
+    await manager.del('/api/accounting/accounts/9980').expect(409);
+    await manager.patch('/api/accounting/accounts/9980/active', { isActive: false }).expect(409); // còn số dư
+    await manager.post('/api/accounting/journal', { ...entry(0), lines: [{ accountCode: '111', debit: 1000, credit: 0 }, { accountCode: '9980', debit: 0, credit: 1000 }] }).expect(201);
+    await manager.patch('/api/accounting/accounts/9980/active', { isActive: false }).expect(200);
+    await manager.post('/api/accounting/journal', entry(1)).expect(400);
+  });
+
+  it('không ngừng dùng được TK chuẩn mà phần mềm tự ghi sổ', async () => {
+    await manager.patch('/api/accounting/accounts/131/active', { isActive: false }).expect(409);
+  });
+
+  it('không đổi cấp TK đang là TK mặc định của chứng từ', async () => {
+    await manager.post('/api/accounting/accounts', { code: '9978', name: 'TK mặc định 2', kind: 'CHI_PHI', normalSide: 'NO', isDetail: true }).expect(201);
+    await prisma.cashCategory.update({ where: { code: 'CHI_NOIBO' }, data: { defaultAccountCode: '9978' } });
+    await manager.patch('/api/accounting/accounts/9978', { name: 'TK mặc định 2', isDetail: false }).expect(409);
+    await prisma.cashCategory.update({ where: { code: 'CHI_NOIBO' }, data: { defaultAccountCode: '113' } });
+  });
+
   it('không xoá được tài khoản chuẩn', async () => {
     await manager.del('/api/accounting/accounts/111').expect(409);
     expect(await find('111')).toBeDefined();

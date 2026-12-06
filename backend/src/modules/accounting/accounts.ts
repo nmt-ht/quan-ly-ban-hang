@@ -1,7 +1,7 @@
 import {
   Body, ConflictException, Controller, Delete, Get, HttpCode, HttpStatus, Injectable, NotFoundException, Param, Patch, Post, UseGuards,
 } from '@nestjs/common';
-import { AccountKind, NormalSide } from '@prisma/client';
+import { AccountKind, NormalSide, Prisma } from '@prisma/client';
 import { IsBoolean, IsIn, IsOptional, Matches } from 'class-validator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
@@ -10,9 +10,15 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { Text } from '../../common/dto.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { diff } from '../../audit/audit.diff.js';
+import { fromDay } from '../../common/text.js';
 
 const KINDS: AccountKind[] = ['TAI_SAN', 'NO_PHAI_TRA', 'VON_CSH', 'DOANH_THU', 'CHI_PHI', 'KQKD'];
 const SIDES: NormalSide[] = ['NO', 'CO'];
+/** TK chuẩn mà phần mềm tự ghi sổ (bán hàng, mua hàng, kho, lương, thuế, kết chuyển): không cho ngừng dùng. */
+const AUTO_POSTED = new Set([
+  '111', '112', '113', '131', '133', '154', '155', '156', '214', '242', '331', '3331', '3334', '3335', '334',
+  '3382', '3383', '3384', '3385', '421', '511', '5213', '632', '642', '821', '911',
+]);
 const ACCOUNT_FIELDS = { name: 'Tên', kind: 'Loại', normalSide: 'Dư thường', parentCode: 'TK cha', isDetail: 'Chi tiết' };
 
 export class CreateAccountDto {
@@ -20,7 +26,7 @@ export class CreateAccountDto {
   @Text(200) name!: string;
   @IsIn(KINDS) kind!: AccountKind;
   @IsIn(SIDES) normalSide!: NormalSide;
-  @IsOptional() @Matches(/^\d{3,6}$/, { message: 'TK cha là 3–6 chữ số.' }) parentCode?: string;
+  @IsOptional() @Matches(/^\d{3,6}$/, { message: 'TK cha là 3–6 chữ số.' }) parentCode?: string | null;
   @IsBoolean() isDetail!: boolean;
 }
 
@@ -28,7 +34,8 @@ export class UpdateAccountDto {
   @Text(200) name!: string;
   @IsOptional() @IsIn(KINDS) kind?: AccountKind;
   @IsOptional() @IsIn(SIDES) normalSide?: NormalSide;
-  @IsOptional() @Matches(/^\d{3,6}$/) parentCode?: string;
+  /** Bỏ trống = giữ nguyên TK cha; null = gỡ TK cha. */
+  @IsOptional() @Matches(/^\d{3,6}$/) parentCode?: string | null;
   @IsOptional() @IsBoolean() isDetail?: boolean;
 }
 
@@ -44,11 +51,29 @@ export class AccountsService {
     private readonly audit: AuditService,
   ) {}
 
+  /** Số chỗ đang dùng số hiệu TK làm TK mặc định (không có khoá ngoại nên phải đếm tay). */
+  private async defaultRefs(db: Prisma.TransactionClient, code: string): Promise<number> {
+    const counts = await Promise.all([
+      db.purchaseBillLine.count({ where: { accountCode: code } }),
+      db.cashCategory.count({ where: { defaultAccountCode: code } }),
+      db.fixedAsset.count({ where: { expenseAccount: code } }),
+      db.prepaidItem.count({ where: { OR: [{ expenseAccount: code }, { fundingAccount: code }] } }),
+      db.productionCost.count({ where: { creditAccount: code } }),
+    ]);
+    return counts.reduce((s, n) => s + n, 0);
+  }
+
   private async requireParent(parentCode: string, selfCode?: string): Promise<void> {
     if (parentCode === selfCode) throw new ConflictException('Tài khoản không thể là tài khoản cha của chính nó.');
     const parent = await this.prisma.account.findUnique({ where: { code: parentCode }, select: { isDetail: true } });
     if (!parent) throw new ConflictException(`Không có tài khoản cha ${parentCode}.`);
     if (parent.isDetail) throw new ConflictException(`TK ${parentCode} là tài khoản chi tiết — không thể làm tài khoản cha. Chọn một tài khoản tổng hợp.`);
+    // Tối đa 20 bước để không treo nếu dữ liệu cũ đã có vòng lặp.
+    for (let up = parentCode, hops = 0; selfCode && up && hops < 20; hops++) {
+      const row = await this.prisma.account.findUnique({ where: { code: up }, select: { parentCode: true } });
+      up = row?.parentCode ?? '';
+      if (up === selfCode) throw new ConflictException('Tài khoản cha này nằm dưới tài khoản đang sửa — sẽ tạo vòng lặp.');
+    }
   }
 
   async create(dto: CreateAccountDto) {
@@ -76,10 +101,23 @@ export class AccountsService {
           name: dto.name,
           kind: dto.kind ?? before.kind,
           normalSide: dto.normalSide ?? before.normalSide,
-          parentCode: dto.parentCode ?? null,
+          parentCode: dto.parentCode === undefined ? before.parentCode : dto.parentCode,
           isDetail: dto.isDetail ?? before.isDetail,
         };
-    if (!before.isSystem && data.parentCode) await this.requireParent(data.parentCode, code);
+    if (!before.isSystem) {
+      const d = data as { kind: AccountKind; normalSide: NormalSide; parentCode: string | null; isDetail: boolean };
+      const [lines, opening, children, refs] = await Promise.all([
+        this.prisma.journalLine.count({ where: { accountCode: code } }),
+        this.prisma.openingBalance.count({ where: { accountCode: code } }),
+        this.prisma.account.count({ where: { parentCode: code } }),
+        this.defaultRefs(this.prisma, code),
+      ]);
+      if ((lines || opening || refs) && (d.kind !== before.kind || d.normalSide !== before.normalSide || d.isDetail !== before.isDetail)) {
+        throw new ConflictException('Tài khoản đã có phát sinh, số dư đầu kỳ hoặc đang là TK mặc định của chứng từ — chỉ đổi được tên và TK cha, không đổi loại / dư thường / cấp tài khoản.');
+      }
+      if (d.isDetail && children) throw new ConflictException('Tài khoản còn tài khoản con — phải là tài khoản tổng hợp.');
+      if (d.parentCode) await this.requireParent(d.parentCode, code);
+    }
     return this.prisma.$transaction(async (tx) => {
       const a = await tx.account.update({ where: { code }, data });
       await this.audit.log(tx, {
@@ -90,9 +128,27 @@ export class AccountsService {
     });
   }
 
+  /** Số dư hiện tại (Nợ − Có): số dư đầu kỳ của năm gần nhất đã nhập + phát sinh từ đầu năm đó. */
+  private async balance(code: string): Promise<number> {
+    const open = await this.prisma.openingBalance.findFirst({ where: { accountCode: code }, orderBy: { period: 'desc' } });
+    const since = open ? fromDay(`${open.period}-01-01`)! : undefined;
+    const moves = await this.prisma.journalLine.aggregate({
+      where: { accountCode: code, ...(since ? { entry: { date: { gte: since } } } : {}) },
+      _sum: { debit: true, credit: true },
+    });
+    const n = (d: Prisma.Decimal | null | undefined) => (d ? d.toNumber() : 0);
+    return Math.round((open ? n(open.debit) - n(open.credit) : 0) + n(moves._sum.debit) - n(moves._sum.credit));
+  }
+
   async setActive(code: string, isActive: boolean) {
-    const before = await this.prisma.account.findUnique({ where: { code }, select: { code: true, name: true } });
+    const before = await this.prisma.account.findUnique({ where: { code }, select: { code: true, name: true, isSystem: true } });
     if (!before) throw new NotFoundException('Không tìm thấy tài khoản.');
+    if (!isActive) {
+      if (before.isSystem && AUTO_POSTED.has(code)) {
+        throw new ConflictException(`TK ${code} được phần mềm tự ghi sổ (bán hàng, mua hàng, lương, thuế, kết chuyển) — không ngừng dùng được.`);
+      }
+      if ((await this.balance(code)) !== 0) throw new ConflictException(`TK ${code} còn số dư — đưa số dư về 0 trước khi ngừng dùng.`);
+    }
     return this.prisma.$transaction(async (tx) => {
       const a = await tx.account.update({ where: { code }, data: { isActive } });
       await this.audit.log(tx, {
@@ -108,15 +164,17 @@ export class AccountsService {
     const acc = await this.prisma.account.findUnique({ where: { code }, select: { code: true, name: true, isSystem: true } });
     if (!acc) throw new NotFoundException('Không tìm thấy tài khoản.');
     if (acc.isSystem) throw new ConflictException('Tài khoản chuẩn (theo TT133) không xoá được — chọn Ngừng dùng nếu không dùng.');
-    const [lines, opening, children] = await Promise.all([
-      this.prisma.journalLine.count({ where: { accountCode: code } }),
-      this.prisma.openingBalance.count({ where: { accountCode: code } }),
-      this.prisma.account.count({ where: { parentCode: code } }),
-    ]);
-    if (lines) throw new ConflictException('Tài khoản đã có phát sinh bút toán — chọn Ngừng dùng thay vì xoá.');
-    if (opening) throw new ConflictException('Tài khoản đã có số dư đầu kỳ — xoá số dư trước, hoặc chọn Ngừng dùng.');
-    if (children) throw new ConflictException('Tài khoản còn tài khoản con — xoá tài khoản con trước.');
     await this.prisma.$transaction(async (tx) => {
+      const [lines, opening, children, refs] = await Promise.all([
+        tx.journalLine.count({ where: { accountCode: code } }),
+        tx.openingBalance.count({ where: { accountCode: code } }),
+        tx.account.count({ where: { parentCode: code } }),
+        this.defaultRefs(tx, code),
+      ]);
+      if (lines) throw new ConflictException('Tài khoản đã có phát sinh bút toán — chọn Ngừng dùng thay vì xoá.');
+      if (opening) throw new ConflictException('Tài khoản đã có số dư đầu kỳ — xoá số dư trước, hoặc chọn Ngừng dùng.');
+      if (children) throw new ConflictException('Tài khoản còn tài khoản con — xoá tài khoản con trước.');
+      if (refs) throw new ConflictException('Tài khoản đang được dùng làm TK mặc định (hoá đơn mua, loại thu chi, tài sản cố định, chi phí chờ phân bổ hoặc chi phí sản xuất) — chọn Ngừng dùng thay vì xoá.');
       await tx.account.delete({ where: { code } });
       await this.audit.log(tx, { action: 'account.delete', entityType: 'Account', entityId: code, entityCode: code, summary: `Xoá tài khoản ${code} — ${acc.name} (chưa phát sinh)` });
     });
