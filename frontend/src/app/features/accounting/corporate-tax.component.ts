@@ -6,9 +6,13 @@ import { RouterLink } from '@angular/router';
 import { AccountingService } from '../../core/services/accounting.service';
 import { AuthService } from '../../core/services/auth.service';
 import { errorText } from '../../core/api/api.service';
-import { CitOverview, CitPeriod, CitPreview } from '../../core/models/cit.models';
+import { CitAssessmentRow, CitOverview, CitPeriod, CitPreview } from '../../core/models/cit.models';
 import { formatVnd } from '../../shared/format.util';
-import { formatDay } from '../../shared/period';
+import { formatDay, isoDay } from '../../shared/period';
+import { PrintService } from '../../shared/print/print.service';
+import { TaxReturnPrintComponent } from '../../shared/print/tax/tax-return-print.component';
+import { TaxReturnLine } from '../../shared/print/tax/tax-return-line';
+import { citReturnLines } from '../../shared/print/tax/cit-return.rules';
 import { MoneyInputDirective } from '../../shared/money-input.directive';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { ToastService } from '../../core/services/toast.service';
@@ -22,8 +26,9 @@ const PERIODS: { value: CitPeriod; label: string }[] = [
 @Component({
   selector: 'app-accounting-corporate-tax',
   standalone: true,
-  imports: [FormsModule, RouterLink, MoneyInputDirective, NavIconComponent],
+  imports: [FormsModule, RouterLink, MoneyInputDirective, NavIconComponent, TaxReturnPrintComponent],
   template: `
+   <div class="screen-only">
     <div class="page-header">
       <div>
         <h1>Thuế thu nhập doanh nghiệp</h1>
@@ -135,6 +140,7 @@ const PERIODS: { value: CitPeriod; label: string }[] = [
                   <td class="r num" [class.amt-neg]="a.taxBooked < 0">{{ money(a.taxBooked) }}</td>
                   <td>{{ a.reversedAt ? 'Đã huỷ' : 'Đang hiệu lực' }}</td>
                   <td class="r">
+                    @if (a.period === 'Y' && !a.reversedAt) { <button type="button" class="btn" [disabled]="printBusy()" (click)="printReturn(a)"><app-nav-icon name="printer" />In tờ khai 03/TNDN</button> }
                     @if (a.canReverse && canReverse) { <button type="button" class="btn btn-danger-ghost" [disabled]="busy()" (click)="reverse(a.id, a.label)">Huỷ</button> }
                   </td>
                 </tr>
@@ -146,6 +152,12 @@ const PERIODS: { value: CitPeriod; label: string }[] = [
     } @else if (!failure()) {
       <p class="subtitle">Đang tải…</p>
     }
+   </div>
+
+   @if (returnLines(); as lines) {
+     <app-tax-return-print formNo="03/TNDN" [formNote]="returnNote" title="TỜ KHAI QUYẾT TOÁN THUẾ THU NHẬP DOANH NGHIỆP"
+       [intro]="returnIntro" [note]="returnFootnote" [lines]="lines" [sub]="'Kỳ tính thuế: Năm ' + year() + ' (từ 01/01/' + year() + ' đến 31/12/' + year() + ')'" [date]="today" />
+   }
   `,
 })
 export class AccountingCorporateTaxComponent {
@@ -178,6 +190,26 @@ export class AccountingCorporateTaxComponent {
     return from < 0 ? [] : PERIODS.slice(from);
   });
   private timer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly printer = inject(PrintService);
+  readonly today = isoDay(new Date());
+  readonly returnNote = '(Ban hành kèm theo Thông tư số 89/2026/TT-BTC ngày 30/6/2026 của Bộ Tài chính)';
+  readonly returnIntro = '(Áp dụng đối với phương pháp doanh thu - chi phí) · Đơn vị tiền: đồng Việt Nam';
+  readonly returnFootnote = 'Số liệu lấy từ lần quyết toán năm đã ghi nhận: điều chỉnh tăng ở [B4], điều chỉnh giảm ở [C2], lỗ chuyển ở [C3a]; '
+    + 'số đã tạm nộp [E] là thuế đã tạm tính các quý, kế toán đối chiếu với số thực nộp. Đây là số liệu hỗ trợ — lập các phụ lục '
+    + '03-1A, 03-2A… và kê khai trên HTKK/eTax của cơ quan thuế khi nộp.';
+  /** Các chỉ tiêu tờ khai đang dựng để in (chỉ có trong lúc in). */
+  readonly returnLines = signal<TaxReturnLine[] | null>(null);
+  readonly printBusy = signal(false);
+
+  async printReturn(a: CitAssessmentRow): Promise<void> {
+    this.printBusy.set(true);
+    try {
+      await this.printer.print('tax-03-tndn', 'A4', () => this.returnLines.set(citReturnLines(a)), () => this.returnLines.set(null));
+    } finally {
+      this.printBusy.set(false);
+    }
+  }
 
   constructor() { void this.load(); }
 

@@ -10,7 +10,7 @@ import { downloadWorkbook, exportFileName } from '../../shared/excel.util';
 import { formatVnd } from '../../shared/format.util';
 import { formatDay, isoDay } from '../../shared/period';
 import { PrintService } from '../../shared/print/print.service';
-import { VatReturnPrintComponent } from '../../shared/print/tax/vat-return-print.component';
+import { TaxReturnPrintComponent } from '../../shared/print/tax/tax-return-print.component';
 import { VatReturnLine, vatReturnLines } from '../../shared/print/tax/vat-return.rules';
 import { ToastService } from '../../core/services/toast.service';
 
@@ -28,7 +28,7 @@ const KIND_LABEL: Record<string, string> = { ORIGINAL: 'Gốc', ADJUST: 'Điều
 @Component({
   selector: 'app-accounting-vat',
   standalone: true,
-  imports: [NavIconComponent, VatReturnPrintComponent],
+  imports: [NavIconComponent, TaxReturnPrintComponent],
   template: `
    <div class="screen-only">
     <div class="page-header">
@@ -237,7 +237,7 @@ const KIND_LABEL: Record<string, string> = { ORIGINAL: 'Gốc', ADJUST: 'Điều
    </div>
 
    @if (returnLines(); as lines) {
-     <app-vat-return-print [lines]="lines" [sub]="periodLabel()" [date]="today" />
+     <app-tax-return-print formNo="01/GTGT" [formNote]="returnNote" title="TỜ KHAI THUẾ GIÁ TRỊ GIA TĂNG" [intro]="returnIntro" [note]="returnFootnote" [lines]="lines" [sub]="periodLabel()" [date]="today" />
    }
   `,
   styles: [`.year-input { width: 5.5rem; }`],
@@ -279,6 +279,10 @@ export class AccountingVatComponent {
 
   private readonly printer = inject(PrintService);
   readonly today = isoDay(new Date());
+  readonly returnNote = '(Ban hành theo Thông tư số 80/2021/TT-BTC ngày 29/9/2021 của Bộ Tài chính)';
+  readonly returnIntro = '(Áp dụng đối với người nộp thuế tính thuế theo phương pháp khấu trừ) · Đơn vị tiền: đồng Việt Nam';
+  readonly returnFootnote = 'Số liệu lập từ hoá đơn và sổ kế toán trong kỳ; mức thuế suất 8% và các mức khác gộp ở hai dòng "thuế suất khác" (không có mã số trên mẫu). '
+    + 'Đây là số liệu hỗ trợ — đối chiếu mẫu tờ khai hiện hành và kê khai trên HTKK/eTax của cơ quan thuế khi nộp.';
   /** Các chỉ tiêu tờ khai đang dựng để in (chỉ có trong lúc in). */
   readonly returnLines = signal<VatReturnLine[] | null>(null);
   readonly printBusy = signal(false);

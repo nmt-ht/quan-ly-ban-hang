@@ -1,17 +1,7 @@
 import { TaxBucket, VatSummaryView } from '../../../core/models/books-vat.models';
+import { TaxReturnLine } from './tax-return-line';
 
-/** Một chỉ tiêu trên tờ khai 01/GTGT: mã số trong ngoặc vuông, tên, số tiền (null = để trống). */
-export interface VatReturnLine {
-  /** Mã số chỉ tiêu, ví dụ "[22]"; vắng ở dòng tiêu đề mục. */
-  code?: string;
-  label: string;
-  /** Số tiền; null/undefined để trống. */
-  value?: number | null;
-  /** Dòng tiêu đề mục (I, II, III) — không có mã số và số tiền. */
-  head?: boolean;
-  /** In đậm (dòng tổng cộng, nghĩa vụ). */
-  bold?: boolean;
-}
+export type VatReturnLine = TaxReturnLine;
 
 const sumTaxable = (bs: TaxBucket[], pred: (r: number) => boolean) =>
   bs.filter((b) => pred(b.rate)).reduce((s, b) => s + b.taxable, 0);
