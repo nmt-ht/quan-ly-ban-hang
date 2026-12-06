@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { invoiceData } from '../sales/invoice.rules.js';
 import {
-  INVOICE_NUMBER, buyerIssue, buyerOf, canMove, invoiceRef, isLive, numberKey, parseInvoiceRef, partnerKey, seriesIssue, toProviderInvoice, vatCode,
+  INVOICE_NUMBER, buyerIssue, buyerLabel, buyerOf, canMove, retailBuyerIssue, storedBuyer, invoiceRef, isLive, numberKey, parseInvoiceRef, partnerKey, seriesIssue, toProviderInvoice, vatCode,
 } from './einvoice.rules.js';
 
 describe('hoá đơn điện tử: quy tắc', () => {
@@ -27,6 +27,19 @@ describe('hoá đơn điện tử: quy tắc', () => {
     expect(buyerIssue({ ...person, idNumber: '123' })).toContain('CCCD');
     expect(buyerIssue(buyerOf({ name: '' }))).toBeNull();
     expect(buyerIssue({ ...person, email: 'x@y' })).toContain('Email');
+  });
+
+  it('người mua của đơn bán lẻ: đọc từ JSON, bỏ khoảng trắng; phải có tên mới xuất hoá đơn lẻ', () => {
+    expect(storedBuyer(null)).toBeNull();
+    expect(storedBuyer({ email: 'a@b.vn' })).toBeNull();
+    const b = storedBuyer({ companyName: ' Công ty A ', taxCode: '0101 234 567', address: 'Hà Nội', name: 7 })!;
+    expect(b).toEqual({ companyName: 'Công ty A', name: '', taxCode: '0101234567', idNumber: '', address: 'Hà Nội', email: '', phone: '' });
+    expect(buyerLabel(b)).toBe('Công ty A');
+    expect(retailBuyerIssue(b)).toBeNull();
+    expect(retailBuyerIssue(null)).toContain('họ tên người mua');
+    expect(retailBuyerIssue(storedBuyer({ taxCode: '0101234567' }))).toContain('họ tên người mua');
+    expect(retailBuyerIssue({ ...b, address: '' })).toContain('địa chỉ');
+    expect(retailBuyerIssue(storedBuyer({ name: 'Nguyễn Văn A' }))).toBeNull();
   });
 
   it('khoá chống trùng: ổn định theo đơn / phần / loại / lần, khác nhau giữa các phần', () => {

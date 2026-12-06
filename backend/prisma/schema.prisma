@@ -769,6 +769,7 @@ model SalesOrder {
   status          SalesOrderStatus @default(CHO_SAN_XUAT)
   saleType        SaleType         @default(TRONG_NUOC)
   isRetail        Boolean          @default(false) // bán lẻ tại quầy: lập, giao và thu tiền trong một lần
+  invoiceBuyer    Json? // người mua ghi trên hoá đơn của đơn bán lẻ (khách lẻ dùng chung một bản ghi); trống = lấy từ khách
   // Xuất khẩu thu bằng ngoại tệ: mã tiền (USD…) và tỷ giá quy đổi ra VND. Số tiền trên đơn vẫn là VND.
   currency        String?
   exchangeRate    Decimal?

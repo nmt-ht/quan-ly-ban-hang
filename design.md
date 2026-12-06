@@ -689,6 +689,11 @@ Kho only).
   under the totals; without BIN a muted line says to fill it in at Quỹ tiền.
 - Paper (K80 by default, A5): "In tạm tính" prints the cart as PHIẾU TẠM TÍNH (with the VietQR for a bank quỹ); after a sale
   "In phiếu DH…" prints PHIẾU BÁN LẺ (đã thu, khách đưa, tiền thừa; no QR) until the next sale. No signatures on either.
+- "Khách lấy hoá đơn" (checkbox under Khách đưa) opens a bordered group: Họ tên người mua · Tên đơn vị · Mã số thuế · Địa chỉ ·
+  Email; the line under it says what an individual vs a đơn vị needs, and turns into the missing item once Thanh toán was tried.
+  The buyer is kept on the đơn (`SalesOrder.invoiceBuyer`) and printed on the phiếu as "Người mua lấy hoá đơn".
+- `/hoa-don-ban` Cần lập: a đơn bán lẻ row has "Người mua" beside "Ghi nhận số" (form dialog, all empty = không lấy hoá đơn lẻ);
+  without a buyer the Khách hàng cell reads "Khách lẻ · không lấy hoá đơn lẻ". Changing the buyer is refused once a hoá đơn is recorded.
 
 ## Detail pages
 - Header (title, code + copy, type/status badges, Sửa) then `role=tablist`

@@ -17,6 +17,7 @@ import { PrintDocumentComponent } from '../../shared/print/print-document.compon
 import { PrintMenuComponent } from '../../shared/print/print-menu.component';
 import { VietQrComponent, qrReady } from '../../shared/vietqr/vietqr.component';
 import { priceFor } from '../sales-orders/sales-order.rules';
+import { BuyerForm, buyerFormIssue, buyerLine, cleanBuyer, emptyBuyer } from '../einvoice/invoice-buyer';
 import { CartLine, RetailReceipt, addToCart, cartTotals, change, payIssue, receiptOf, retailTransferNote } from './retail.rules';
 import { RetailConfig, RetailService } from './retail.service';
 
@@ -50,6 +51,9 @@ export class RetailSaleComponent implements HasUnsavedChanges {
   readonly orderDiscount = signal<number | null>(null);
   readonly tendered = signal<number | null>(null);
   readonly note = signal('');
+  /** Khách lấy hoá đơn lẻ: người mua đi cùng đơn; không lấy thì đơn vào hoá đơn gộp theo ngày. */
+  readonly wantsInvoice = signal(false);
+  readonly buyer = signal<BuyerForm>(emptyBuyer());
   readonly busy = signal(false);
   readonly attempted = signal(false);
   /** The picker shows nothing chosen: each pick adds a line and the field is ready for the next one. */
@@ -88,8 +92,10 @@ export class RetailSaleComponent implements HasUnsavedChanges {
   readonly draft = computed(() => (this.cart().length ? this.receipt() : null));
   readonly paper = computed(() => (this.printing() === 'sale' ? this.lastSale() : this.draft()));
 
+  readonly buyerIssue = computed(() => (this.wantsInvoice() ? buyerFormIssue(this.buyer()) : null));
   readonly issue = computed(() =>
-    payIssue({ cart: this.cart(), warehouseId: this.warehouseId(), accountId: this.accountId(), tendered: this.isCash() ? this.tendered() : null, total: this.totals().total }),
+    payIssue({ cart: this.cart(), warehouseId: this.warehouseId(), accountId: this.accountId(), tendered: this.isCash() ? this.tendered() : null, total: this.totals().total })
+      ?? this.buyerIssue(),
   );
 
   constructor() {
@@ -169,7 +175,7 @@ export class RetailSaleComponent implements HasUnsavedChanges {
   private receipt(code?: string, date = isoDay(new Date())): RetailReceipt {
     return receiptOf({
       cart: this.cart(), orderDiscount: this.orderDiscount() ?? 0, accountName: this.account()?.name ?? '',
-      tendered: this.isCash() ? this.tendered() : null, note: this.note(), date, code,
+      tendered: this.isCash() ? this.tendered() : null, note: this.note(), date, code, buyer: this.wantsInvoice() ? buyerLine(this.buyer()) : '',
       describe: (l) => ({ name: this.product(l.productId)?.name ?? '', unit: this.unitLabel(l) }),
     });
   }
@@ -180,7 +186,13 @@ export class RetailSaleComponent implements HasUnsavedChanges {
     this.orderDiscount.set(null);
     this.tendered.set(null);
     this.note.set('');
+    this.wantsInvoice.set(false);
+    this.buyer.set(emptyBuyer());
     this.attempted.set(false);
+  }
+
+  patchBuyer(v: Partial<BuyerForm>): void {
+    this.buyer.update((b) => ({ ...b, ...v }));
   }
 
   vnd(n: number): string {
@@ -198,7 +210,7 @@ export class RetailSaleComponent implements HasUnsavedChanges {
     try {
       const res = await this.retail.sell({
         warehouseId: this.warehouseId(), accountId: this.accountId(), discountAmount: this.orderDiscount() ?? 0, amount: total,
-        note: this.note().trim(), lines: this.cart(),
+        note: this.note().trim(), lines: this.cart(), buyer: this.wantsInvoice() ? cleanBuyer(this.buyer()) : undefined,
       }, (id) => this.product(id)?.baseUnit ?? '');
       this.lastSale.set(this.receipt(res.order.code, res.order.orderDate));
       this.toast.success(`Đã bán ${res.order.code} · thu ${formatVnd(total)}${back > 0 ? ` · trả lại khách ${formatVnd(back)}` : ''}`);

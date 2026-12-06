@@ -156,4 +156,51 @@ describe('Bán lẻ tại quầy (e2e)', () => {
     await manager.put(`/api/customers/${walkIn.id}`, { name: 'Khách lẻ', type: 'SI', creditDays: 0, tagIds: [] }).expect(400);
     await manager.put(`/api/customers/${walkIn.id}`, { name: 'Khách lẻ tại quầy', type: 'LE', creditDays: 0, tagIds: [] }).expect(200);
   });
+
+  const company = { companyName: 'Công ty E2E Quầy', name: 'Trần Thị B', taxCode: '0101 234 567', address: '1 Phố Huế, Hà Nội', email: 'ketoan@e2e.vn' };
+  type Item = { orderId: string; deliveryId: string | null; customerName: string; taxCode: string; retail: boolean; buyer: { name: string; companyName: string } | null };
+  const outstandingOf = async (orderId: string) =>
+    ((await manager.get(`/api/einvoice/outstanding?from=${DAY}&to=${DAY}`).expect(200)).body.items as Item[]).find((i) => i.orderId === orderId);
+
+  it('khách lấy hoá đơn lúc thanh toán: người mua ghi trên đơn, hoá đơn xuất ra mang đúng người mua đó', async () => {
+    const r = (await sell({ amount: 110_000, lines: [line(goods, 1)], buyer: company }).expect(201)).body;
+    expect(r.order.invoiceBuyer).toMatchObject({ companyName: 'Công ty E2E Quầy', taxCode: '0101234567' });
+    const item = (await outstandingOf(r.order.id))!;
+    expect(item).toMatchObject({ customerName: 'Công ty E2E Quầy', taxCode: '0101234567', retail: true, buyer: { companyName: 'Công ty E2E Quầy', name: 'Trần Thị B' } });
+    const [exp] = (await manager.post('/api/einvoice/export-data', { items: [{ orderId: item.orderId, deliveryId: item.deliveryId }] }).expect(200)).body;
+    expect(exp.invoice.buyer).toMatchObject({ companyName: 'Công ty E2E Quầy', name: 'Trần Thị B', taxCode: '0101234567', address: '1 Phố Huế, Hà Nội' });
+  });
+
+  it('người mua không đủ thông tin thì từ chối cả lần bán', async () => {
+    const orders = await prisma.salesOrder.count();
+    const res = await sell({ amount: 110_000, lines: [line(goods, 1)], buyer: { companyName: 'Công ty thiếu MST', address: 'Hà Nội' } }).expect(400);
+    expect(res.body.message).toContain('mã số thuế');
+    await sell({ amount: 110_000, lines: [line(goods, 1)], buyer: { email: 'a@b.vn' } }).expect(400);
+    expect(await prisma.salesOrder.count()).toBe(orders);
+  });
+
+  it('khách quay lại xin hoá đơn: ghi người mua sau khi bán; đã ghi nhận hoá đơn thì không đổi được', async () => {
+    const r = (await sell({ amount: 110_000, lines: [line(goods, 1)] }).expect(201)).body;
+    expect(r.order.invoiceBuyer ?? null).toBeNull();
+    expect(await outstandingOf(r.order.id)).toMatchObject({ retail: true, buyer: null });
+
+    await manager.put(`/api/retail-sales/${r.order.id}/buyer`, { buyer: { name: 'Lê Văn C', idNumber: '0010 9100 0123' } }).expect(200);
+    expect(await outstandingOf(r.order.id)).toMatchObject({ customerName: 'Lê Văn C', buyer: { name: 'Lê Văn C', idNumber: '001091000123' } });
+    expect(await prisma.auditLog.count({ where: { action: 'order.invoice_buyer', entityId: r.order.id } })).toBe(1);
+    await manager.put(`/api/retail-sales/${r.order.id}/buyer`, { buyer: null }).expect(200);
+    expect((await prisma.salesOrder.findUniqueOrThrow({ where: { id: r.order.id } })).invoiceBuyer).toBeNull();
+    await manager.put(`/api/retail-sales/${r.order.id}/buyer`, { buyer: { name: 'Lê Văn C' } }).expect(200);
+
+    const item = (await outstandingOf(r.order.id))!;
+    await manager.post('/api/einvoice/record', { orderId: r.order.id, deliveryId: item.deliveryId, templateCode: '1', series: 'C19TAA', number: '901', issueDate: DAY }).expect(200);
+    const listed = (await manager.get(`/api/einvoice?from=${DAY}&to=${DAY}`).expect(200)).body.rows as { orderId: string; customerName: string }[];
+    expect(listed.find((x) => x.orderId === r.order.id)?.customerName).toBe('Lê Văn C');
+    const res = await manager.put(`/api/retail-sales/${r.order.id}/buyer`, { buyer: { name: 'Người khác' } }).expect(400);
+    expect(res.body.message).toContain('gỡ ghi nhận');
+  });
+
+  it('đơn thường không đổi người mua qua đường bán lẻ', async () => {
+    const order = await prisma.salesOrder.findFirstOrThrow({ where: { isRetail: false } });
+    await manager.put(`/api/retail-sales/${order.id}/buyer`, { buyer: { name: 'X' } }).expect(400);
+  });
 });

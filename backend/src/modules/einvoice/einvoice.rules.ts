@@ -106,6 +106,27 @@ export function buyerIssue(b: Buyer): string | null {
   return null;
 }
 
+/** The buyer kept on a đơn bán lẻ (`SalesOrder.invoiceBuyer`, or a buyer typed at the quầy), or null when nobody was named. */
+export function storedBuyer(v: unknown): Buyer | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const s = (k: string) => (typeof o[k] === 'string' ? (o[k] as string).trim() : '');
+  const b: Buyer = {
+    companyName: s('companyName'), name: s('name'), taxCode: s('taxCode').replace(/\s+/g, ''), idNumber: s('idNumber').replace(/\s+/g, ''),
+    address: s('address'), email: s('email'), phone: s('phone'),
+  };
+  return b.companyName || b.name || b.taxCode ? b : null;
+}
+
+/** The name a list shows for a buyer: the đơn vị, else the person. */
+export const buyerLabel = (b: Buyer) => b.companyName || b.name;
+
+/** Why a buyer typed for a đơn bán lẻ cannot go on its hoá đơn, or null. Someone must be named: an empty form means no hoá đơn lẻ. */
+export function retailBuyerIssue(b: Buyer | null): string | null {
+  if (!b || !(b.companyName || b.name)) return 'Nhập họ tên người mua hoặc tên đơn vị để xuất hoá đơn cho đơn này.';
+  return buyerIssue(b);
+}
+
 /**
  * The idempotency key the provider gets ("mã tham chiếu" / partner key): the đơn, what part of it, the kind, and the
  * attempt. A retry of the same attempt (after a timeout) sends the same key, so the provider answers with the hoá đơn

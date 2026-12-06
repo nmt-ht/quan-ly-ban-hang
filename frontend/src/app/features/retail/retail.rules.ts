@@ -63,6 +63,8 @@ export interface RetailReceipt {
   tendered: number | null;
   back: number;
   note: string;
+  /** Người mua lấy hoá đơn ("Công ty A · MST …"), or ''. */
+  buyer: string;
 }
 
 export function receiptOf(o: {
@@ -74,6 +76,7 @@ export function receiptOf(o: {
   note: string;
   date: string;
   code?: string;
+  buyer?: string;
 }): RetailReceipt {
   const t = cartTotals(o.cart, o.orderDiscount);
   const lines = o.cart.map((l, i) => ({
@@ -82,6 +85,7 @@ export function receiptOf(o: {
   return {
     code: o.code, date: o.date, lines, goods: t.goods, discount: t.discount, vat: t.vat, total: t.total,
     accountName: o.accountName, tendered: o.tendered, back: change(o.tendered, t.total).back, note: o.note.trim(),
+    buyer: o.buyer ?? '',
   };
 }
 

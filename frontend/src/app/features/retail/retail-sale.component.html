@@ -146,6 +146,38 @@
             </p>
           </div>
         }
+        <label class="check-line">
+          <input type="checkbox" [ngModel]="wantsInvoice()" (ngModelChange)="wantsInvoice.set($event)" /> Khách lấy hoá đơn
+        </label>
+        @if (wantsInvoice()) {
+          @let b = buyer();
+          <fieldset class="retail-buyer" aria-describedby="rt-buyer-hint">
+            <legend class="visually-hidden">Người mua trên hoá đơn</legend>
+            <div class="field">
+              <label for="rt-b-name">Họ tên người mua</label>
+              <input id="rt-b-name" type="text" maxlength="200" autocomplete="off" [ngModel]="b.name" (ngModelChange)="patchBuyer({ name: $event })" />
+            </div>
+            <div class="field">
+              <label for="rt-b-company">Tên đơn vị</label>
+              <input id="rt-b-company" type="text" maxlength="400" autocomplete="off" [ngModel]="b.companyName" (ngModelChange)="patchBuyer({ companyName: $event })" />
+            </div>
+            <div class="field">
+              <label for="rt-b-tax">Mã số thuế</label>
+              <input id="rt-b-tax" type="text" class="num" inputmode="numeric" maxlength="20" autocomplete="off" [ngModel]="b.taxCode" (ngModelChange)="patchBuyer({ taxCode: $event })" />
+            </div>
+            <div class="field">
+              <label for="rt-b-address">Địa chỉ</label>
+              <input id="rt-b-address" type="text" maxlength="500" autocomplete="off" [ngModel]="b.address" (ngModelChange)="patchBuyer({ address: $event })" />
+            </div>
+            <div class="field">
+              <label for="rt-b-email">Email nhận hoá đơn</label>
+              <input id="rt-b-email" type="email" maxlength="200" autocomplete="off" [ngModel]="b.email" (ngModelChange)="patchBuyer({ email: $event })" />
+            </div>
+            <p id="rt-buyer-hint" class="retail-change" [class.text-danger]="attempted() && buyerIssue()">
+              {{ attempted() && buyerIssue() ? buyerIssue() : 'Cá nhân: chỉ cần họ tên. Đơn vị: tên, mã số thuế và địa chỉ.' }}
+            </p>
+          </fieldset>
+        }
         <div class="field">
           <label for="rt-note">Ghi chú</label>
           <input id="rt-note" type="text" maxlength="1000" [ngModel]="note()" (ngModelChange)="note.set($event)" />
@@ -176,6 +208,7 @@
         <dl pdMeta class="pd-meta">
           <div><dt>Khách hàng</dt><dd>{{ c.customer.name }}</dd></div>
           <div><dt>Thu ngân</dt><dd>{{ cashier }}</dd></div>
+          <div [class.pd-empty]="!r.buyer"><dt>Người mua lấy hoá đơn</dt><dd>{{ r.buyer || '—' }}</dd></div>
           <div [class.pd-empty]="!r.note"><dt>Ghi chú</dt><dd>{{ r.note || '—' }}</dd></div>
         </dl>
         <table class="pd-table">

@@ -20,7 +20,7 @@ import { lockOrderFor, orderVisibleTo } from '../sales/order-access.js';
 import { foreignCurrency, receivedValueOf } from '../sales/sales-order.rules.js';
 import { InvoiceLine, InvoiceOrder, LineSlice, deliverySlices, invoiceData, receivedSlices } from '../sales/invoice.rules.js';
 import {
-  EINVOICE_PROVIDERS, EXTERNAL_PROVIDER, EInvoiceStatus, INVOICE_NUMBER, ProviderInvoice, SERIES, buyerIssue, buyerOf, canMove, invoiceRef, isLive,
+  EINVOICE_PROVIDERS, EXTERNAL_PROVIDER, EInvoiceStatus, INVOICE_NUMBER, ProviderInvoice, SERIES, type Buyer, buyerIssue, buyerLabel, buyerOf, canMove, storedBuyer, invoiceRef, isLive,
   numberKey, parseInvoiceRef, partnerKey, seriesIssue, toProviderInvoice,
 } from './einvoice.rules.js';
 import { FakeProvider } from './providers/fake.provider.js';
@@ -252,7 +252,8 @@ export class EInvoiceService {
       if (why) throw new BadRequestException(why);
     }
     const c = o.customer;
-    const buyer = buyerOf({ ...c, address: c.addresses[0]?.address ?? o.deliveryAddress });
+    // Đơn bán lẻ: khách lẻ dùng chung một bản ghi, người mua lấy hoá đơn được ghi ngay trên đơn.
+    const buyer = storedBuyer(o.invoiceBuyer) ?? buyerOf({ ...c, address: c.addresses[0]?.address ?? o.deliveryAddress });
     if (!opts.lenient) {
       const bad = buyerIssue(buyer);
       if (bad) throw new BadRequestException(bad);
@@ -445,11 +446,15 @@ export class EInvoiceService {
     const search = (q.search ?? '').trim().toLowerCase();
     const items: {
       ref: string; orderId: string; orderCode: string; deliveryId: string | null; date: string; customerName: string; taxCode: string; amount: number;
+      retail: boolean; buyer: Buyer | null;
     }[] = [];
     for (const o of orders) {
       const live = o.einvoices.filter((e) => isLive(e.status));
-      const name = o.customer.companyName?.trim() || o.customer.name;
-      const taxCode = (o.customer.companyTaxCode || o.customer.personalTaxCode || '').trim();
+      const stored = storedBuyer(o.invoiceBuyer);
+      const name = stored ? buyerLabel(stored) : o.customer.companyName?.trim() || o.customer.name;
+      const taxCode = stored ? stored.taxCode : (o.customer.companyTaxCode || o.customer.personalTaxCode || '').trim();
+      // Đơn bán lẻ: trang hoá đơn cho sửa người mua lấy hoá đơn, nên trả kèm người mua đang ghi.
+      const tag = { retail: o.isRetail, buyer: o.isRetail ? stored : null };
       if (search && !`${o.code} ${name} ${taxCode}`.toLowerCase().includes(search)) continue;
       const io = invoiceOrder(o);
       const bySlice = o.deliveries.some((d) => d.lines.length);
@@ -457,12 +462,12 @@ export class EInvoiceService {
         for (const [i, d] of o.deliveries.entries()) {
           const date = toDay(d.date)!;
           if (!d.lines.length || date < q.from || date > q.to || live.some((e) => e.deliveryId === d.id)) continue;
-          items.push({ ref: invoiceRef(o.code, i + 1), orderId: o.id, orderCode: o.code, deliveryId: d.id, date, customerName: name, taxCode, amount: d.amount.toNumber() });
+          items.push({ ref: invoiceRef(o.code, i + 1), orderId: o.id, orderCode: o.code, deliveryId: d.id, date, customerName: name, taxCode, amount: d.amount.toNumber(), ...tag });
         }
       } else if (receivedSlices(io).length && !live.length) {
         const date = toDay(o.deliveredDate) ?? toDay(o.deliveries.at(-1)?.date ?? null) ?? vnDay();
         if (date < q.from || date > q.to) continue;
-        items.push({ ref: invoiceRef(o.code, null), orderId: o.id, orderCode: o.code, deliveryId: null, date, customerName: name, taxCode, amount: receivedValueOf(io.lines, io.discountAmount) });
+        items.push({ ref: invoiceRef(o.code, null), orderId: o.id, orderCode: o.code, deliveryId: null, date, customerName: name, taxCode, amount: receivedValueOf(io.lines, io.discountAmount), ...tag });
       }
     }
     items.sort((a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref));
@@ -620,7 +625,11 @@ export class EInvoiceService {
     return {
       from, to,
       rows: rows
-        .map(({ order, ...r }) => ({ ...einvoiceToApi(r), orderCode: order.code, customerName: order.customer.companyName?.trim() || order.customer.name }))
+        .map(({ order, ...r }) => {
+          // The buyer as it went on the hoá đơn (a đơn bán lẻ names its own), not the customer record as it is today.
+          const b = storedBuyer(r.buyer);
+          return { ...einvoiceToApi(r), orderCode: order.code, customerName: b ? buyerLabel(b) : order.customer.companyName?.trim() || order.customer.name };
+        })
         .filter((r) => !search || `${r.orderCode} ${r.customerName} ${r.number ?? ''} ${r.series}`.toLowerCase().includes(search)),
     };
   }

@@ -1,10 +1,10 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Injectable, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { ArrayMinSize, IsArray, IsNumber, IsOptional, IsPositive, Max, Min, ValidateNested } from 'class-validator';
 import { Prisma } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
-import { CurrentUser, RequirePermissions } from '../../auth/permissions.decorator.js';
+import { CurrentUser, RequireAnyPermission, RequirePermissions } from '../../auth/permissions.decorator.js';
 import type { AuthUser } from '../../auth/auth.service.js';
 import { OptionalDay, OptionalText, Text } from '../../common/dto.js';
 import { vnDay } from '../../common/text.js';
@@ -12,6 +12,7 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceService } from '../../prisma/sequence.service.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
+import { Buyer, buyerLabel, isLive, retailBuyerIssue, storedBuyer } from '../einvoice/einvoice.rules.js';
 import { SalesService } from './sales.service.js';
 
 type Tx = Prisma.TransactionClient;
@@ -28,6 +29,30 @@ export class RetailLineDto {
   @IsOptional() @IsNumber() @Min(0) @Max(100) vatRate?: number;
 }
 
+/** Người mua lấy hoá đơn của một đơn bán lẻ. */
+export class RetailBuyerDto {
+  @OptionalText(400) companyName?: string;
+  @OptionalText(200) name?: string;
+  @OptionalText(20) taxCode?: string;
+  @OptionalText(20) idNumber?: string;
+  @OptionalText(500) address?: string;
+  @OptionalText(200) email?: string;
+  @OptionalText(30) phone?: string;
+}
+
+export class RetailBuyerUpdateDto {
+  /** Trống = khách không lấy hoá đơn lẻ (đơn vào hoá đơn gộp theo ngày). */
+  @IsOptional() @ValidateNested() @Type(() => RetailBuyerDto) buyer?: RetailBuyerDto | null;
+}
+
+/** The buyer to keep on the đơn, or a 400 saying what is missing. */
+function checkedBuyer(dto: RetailBuyerDto): Buyer {
+  const b = storedBuyer(dto);
+  const why = retailBuyerIssue(b);
+  if (why) throw new BadRequestException(why);
+  return b!;
+}
+
 export class RetailSaleDto {
   @Text(60) warehouseId!: string;
   /** Quỹ nhận tiền (tiền mặt tại quầy, hoặc tài khoản ngân hàng khi khách chuyển khoản). */
@@ -39,6 +64,8 @@ export class RetailSaleDto {
   @OptionalText(1000) note?: string;
   @IsArray() @ArrayMinSize(1, { message: 'Chưa có hàng nào trong giỏ' }) @ValidateNested({ each: true }) @Type(() => RetailLineDto)
   lines!: RetailLineDto[];
+  /** Khách lấy hoá đơn: người mua ghi trên hoá đơn lẻ của đơn này. Không có = không lấy hoá đơn lẻ. */
+  @IsOptional() @ValidateNested() @Type(() => RetailBuyerDto) buyer?: RetailBuyerDto;
 }
 
 /**
@@ -91,6 +118,7 @@ export class RetailService {
   async sell(dto: RetailSaleDto, user: AuthUser) {
     if (!user.permissions.includes('voucher.create_receipt')) throw new ForbiddenException('Bán lẻ thu tiền ngay — chức vụ của bạn cần thêm quyền "Lập phiếu thu".');
     const date = dto.date ?? vnDay();
+    const buyer = dto.buyer ? checkedBuyer(dto.buyer) : null;
     return this.prisma.$transaction(async (tx) => {
       const [warehouse, account] = await Promise.all([
         tx.warehouse.findUnique({ where: { id: dto.warehouseId }, select: { isActive: true } }),
@@ -108,9 +136,35 @@ export class RetailService {
       if (order.totalOrder !== dto.amount) {
         throw new BadRequestException(`Tổng tiền tính lại là ${vnd(order.totalOrder)}, khác số trên màn hình ${vnd(dto.amount)} — tải lại giá rồi thanh toán lại.`);
       }
+      if (buyer) await tx.salesOrder.update({ where: { id: order.id }, data: { invoiceBuyer: buyer as unknown as Prisma.InputJsonValue } });
 
       const items = order.lines.map((l, lineIndex) => ({ lineIndex, quantity: l.quantity.toNumber(), warehouseId: dto.warehouseId }));
       return this.sales.deliverIn(tx, order.id, { date, items }, user);
+    });
+  }
+
+  /**
+   * Khách quay lại xin hoá đơn (hoặc thôi không lấy) sau khi đã thanh toán: đổi người mua của một đơn bán lẻ chưa có hoá đơn.
+   * Khi hoá đơn đã ghi nhận thì phải gỡ ghi nhận trước — hoá đơn đã gửi cơ quan thuế không đổi người mua ở đây.
+   */
+  async setBuyer(id: string, dto: RetailBuyerUpdateDto, user: AuthUser) {
+    const buyer = dto.buyer ? checkedBuyer(dto.buyer) : null;
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "SalesOrder" WHERE "id" = ${id} FOR UPDATE`;
+      const o = await tx.salesOrder.findUnique({
+        where: { id }, select: { code: true, isRetail: true, status: true, einvoices: { where: { kind: 'ORIGINAL' }, select: { status: true } } },
+      });
+      if (!o) throw new NotFoundException('Không tìm thấy đơn hàng');
+      if (!o.isRetail) throw new BadRequestException(`${o.code} không phải đơn bán lẻ — người mua trên hoá đơn lấy theo khách hàng của đơn.`);
+      if (o.status === 'HUY') throw new BadRequestException(`${o.code} đã huỷ.`);
+      if (o.einvoices.some((e) => isLive(e.status))) throw new BadRequestException(`${o.code} đã có hoá đơn — gỡ ghi nhận hoá đơn trước khi đổi người mua.`);
+      await tx.salesOrder.update({ where: { id }, data: { invoiceBuyer: buyer ? (buyer as unknown as Prisma.InputJsonValue) : Prisma.DbNull } });
+      await this.audit.log(tx, {
+        action: 'order.invoice_buyer', entityType: 'SalesOrder', entityId: id, entityCode: o.code,
+        summary: buyer ? `Ghi người mua lấy hoá đơn cho ${o.code}: ${buyerLabel(buyer)}${buyer.taxCode ? ` (MST ${buyer.taxCode})` : ''}` : `Bỏ người mua lấy hoá đơn của ${o.code}`,
+        actor: { id: user.id, name: user.name },
+      });
+      return { id, invoiceBuyer: buyer };
     });
   }
 }
@@ -131,5 +185,12 @@ export class RetailController {
   @Post()
   sell(@Body() dto: RetailSaleDto, @CurrentUser() user: AuthUser) {
     return this.retail.sell(dto, user);
+  }
+
+  /** Thu ngân (lúc khách quay lại) hoặc kế toán (trên trang hoá đơn bán ra). */
+  @RequireAnyPermission('order.retail', 'einvoice.issue')
+  @Put(':id/buyer')
+  setBuyer(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RetailBuyerUpdateDto, @CurrentUser() user: AuthUser) {
+    return this.retail.setBuyer(id, dto, user);
   }
 }

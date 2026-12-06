@@ -4,6 +4,7 @@ import { CashVoucher, PriceListItem, SalesOrder, StockLevel } from '../../core/m
 import { DataStore } from '../../core/services/data-store.service';
 import { AuthService } from '../../core/services/auth.service';
 import { QrAccount } from '../../shared/vietqr/vietqr.component';
+import { BuyerForm } from '../einvoice/invoice-buyer';
 import { CartLine } from './retail.rules';
 
 export interface RetailAccount extends QrAccount {
@@ -27,6 +28,8 @@ export interface RetailSale {
   amount: number;
   note?: string;
   lines: CartLine[];
+  /** Khách lấy hoá đơn lẻ. */
+  buyer?: BuyerForm;
 }
 
 /** Bán lẻ tại quầy: máy chủ lập đơn, xuất kho, thu tiền trong một lần; ở đây chỉ giữ lại kết quả cho các màn khác. */
@@ -42,7 +45,7 @@ export class RetailService {
 
   async sell(s: RetailSale, unitOf: (productId: string) => string): Promise<{ order: SalesOrder; receipts: CashVoucher[] }> {
     const res = await this.api.post<{ order: SalesOrder; receipts: CashVoucher[] }>('/retail-sales', {
-      warehouseId: s.warehouseId, accountId: s.accountId, discountAmount: s.discountAmount, amount: s.amount, note: s.note || undefined,
+      warehouseId: s.warehouseId, accountId: s.accountId, discountAmount: s.discountAmount, amount: s.amount, note: s.note || undefined, buyer: s.buyer,
       lines: s.lines.map((l) => ({
         productId: l.productId, unit: l.unitName || unitOf(l.productId), unitName: l.unitName || undefined,
         quantity: l.quantity, unitPrice: l.unitPrice, discountAmount: l.discountAmount, vatRate: l.vatRate,

@@ -1,8 +1,9 @@
 import { Injectable, inject } from '@angular/core';
 import { ApiService } from '../../core/api/api.service';
 import {
-  ExportDatum, OutstandingView, RecordImportResult, RecordImportRow, RecordInvoiceInput, RecordedInvoice,
+  BuyerView, ExportDatum, OutstandingView, RecordImportResult, RecordImportRow, RecordInvoiceInput, RecordedInvoice,
 } from '../../core/models/einvoice.models';
+import { BuyerForm } from './invoice-buyer';
 
 /** Hoá đơn bán ra phát hành ngoài phần mềm: danh sách cần lập, xuất dữ liệu cho cổng, ghi nhận và nhập số về. */
 @Injectable({ providedIn: 'root' })
@@ -32,6 +33,11 @@ export class EInvoiceService {
 
   importRecords(dryRun: boolean, templateCode: '1' | '2', series: string | undefined, rows: RecordImportRow[]) {
     return this.api.post<RecordImportResult>('/einvoice/record/import', { dryRun, templateCode, series, rows });
+  }
+
+  /** Người mua lấy hoá đơn của một đơn bán lẻ; null = khách không lấy hoá đơn lẻ. */
+  setRetailBuyer(orderId: string, buyer: BuyerForm | null) {
+    return this.api.put<{ id: string; invoiceBuyer: BuyerView | null }>(`/retail-sales/${orderId}/buyer`, { buyer });
   }
 
   voidRecord(id: string, reason: string) {

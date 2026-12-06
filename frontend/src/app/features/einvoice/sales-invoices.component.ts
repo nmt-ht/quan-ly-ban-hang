@@ -13,6 +13,7 @@ import { PeriodFilterComponent, PeriodValue } from '../../shared/period-filter/p
 import { formatDay, presetRange } from '../../shared/period';
 import { EXPORT_COLUMNS, EXPORT_NOTES, ImportColumnMap, detectColumns, exportRows, importRows } from './einvoice-file';
 import { EInvoiceService } from './einvoice.service';
+import { blankBuyer, buyerFormIssue, cleanBuyer, emptyBuyer } from './invoice-buyer';
 import { DateInputDirective } from '../../shared/date-input/date-input.directive';
 import { ToastService } from '../../core/services/toast.service';
 
@@ -117,9 +118,17 @@ function savedSeries(): string {
               @for (i of o.items; track i.ref) {
                 <tr>
                   <td class="check-col"><input type="checkbox" [checked]="selected().includes(i.ref)" (change)="toggle(i.ref)" [attr.aria-label]="'Chọn ' + i.ref" /></td>
-                  <td class="code">{{ i.ref }}</td><td class="num">{{ formatDay(i.date) }}</td><td>{{ i.customerName }}</td><td class="code">{{ i.taxCode }}</td>
+                  <td class="code">{{ i.ref }}</td><td class="num">{{ formatDay(i.date) }}</td>
+                  <td>{{ i.customerName }}@if (i.retail && !i.buyer) { <span class="hint"> · không lấy hoá đơn lẻ</span> }</td><td class="code">{{ i.taxCode }}</td>
                   <td class="r num">{{ money(i.amount) }}</td>
-                  <td class="r">@if (canRecord()) { <button type="button" class="btn row-act-btn" (click)="openRecord(i)">Ghi nhận số</button> }</td>
+                  <td class="r">
+                    <span class="row-actions">
+                      @if (i.retail && canSetBuyer()) {
+                        <button type="button" class="btn row-act-btn" (click)="editBuyer(i)" [attr.aria-label]="'Người mua lấy hoá đơn của ' + i.ref">Người mua</button>
+                      }
+                      @if (canRecord()) { <button type="button" class="btn row-act-btn" (click)="openRecord(i)">Ghi nhận số</button> }
+                    </span>
+                  </td>
                 </tr>
               } @empty {
                 <tr><td class="book-none" colspan="7">Không có đợt giao nào chưa có hoá đơn trong khoảng ngày này.</td></tr>
@@ -225,6 +234,7 @@ export class SalesInvoicesComponent {
   readonly formatDay = formatDay;
   readonly statusLabel = (s: string) => STATUS_LABEL[s] ?? s;
   readonly canRecord = computed(() => this.auth.can('einvoice.issue'));
+  readonly canSetBuyer = computed(() => this.auth.can('einvoice.issue') || this.auth.can('order.retail'));
 
   readonly tab = signal<'can-lap' | 'da-ghi' | 'nhap-file'>('can-lap');
   readonly period = signal<PeriodValue>({ preset: 'last30', range: presetRange('last30') });
@@ -353,6 +363,33 @@ export class SalesInvoicesComponent {
       this.rec.set(null);
       await this.loadOutstanding();
     });
+  }
+
+  /** Đơn bán lẻ: khách quay lại xin hoá đơn (hoặc thôi không lấy) — để trống tất cả là không lấy hoá đơn lẻ. */
+  async editBuyer(i: OutstandingItem): Promise<void> {
+    const b = i.buyer ?? emptyBuyer();
+    const done = await this.dialogs.form({
+      title: `Người mua lấy hoá đơn của ${i.orderCode}`,
+      message: 'Khách lẻ dùng chung một hồ sơ nên người mua ghi riêng trên đơn này. Để trống tất cả nếu khách không lấy hoá đơn lẻ.',
+      confirmLabel: 'Lưu người mua', cancelLabel: 'Đóng', tone: 'primary',
+      fields: [
+        { key: 'name', label: 'Họ tên người mua', value: b.name, maxLength: 200 },
+        { key: 'companyName', label: 'Tên đơn vị', value: b.companyName, maxLength: 400 },
+        { key: 'taxCode', label: 'Mã số thuế', value: b.taxCode, maxLength: 20, hint: 'Đơn vị: bắt buộc mã số thuế và địa chỉ.' },
+        { key: 'address', label: 'Địa chỉ', value: b.address, maxLength: 500 },
+        { key: 'email', label: 'Email nhận hoá đơn', value: b.email, maxLength: 200 },
+      ],
+      run: (v) => {
+        const form = cleanBuyer(v);
+        if (blankBuyer(form)) return this.svc.setRetailBuyer(i.orderId, null);
+        const why = buyerFormIssue(form);
+        if (why) throw new Error(why);
+        return this.svc.setRetailBuyer(i.orderId, form);
+      },
+    });
+    if (!done) return;
+    this.toast.success(blankBuyer(cleanBuyer(done)) ? `${i.orderCode}: khách không lấy hoá đơn lẻ.` : `Đã ghi người mua cho ${i.orderCode}.`);
+    await this.loadOutstanding();
   }
 
   async askVoid(r: RecordedInvoice): Promise<void> {

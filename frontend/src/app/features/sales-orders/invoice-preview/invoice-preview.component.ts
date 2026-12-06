@@ -69,6 +69,11 @@ export class InvoicePreviewComponent {
 
   readonly buyer = computed(() => {
     const o = this.order();
+    const ib = o.invoiceBuyer;
+    // Đơn bán lẻ: người mua ghi trên đơn, không phải "Khách lẻ" dùng chung.
+    if (ib && (ib.companyName || ib.name)) {
+      return { person: ib.name, company: ib.companyName, taxCode: ib.taxCode, idNumber: ib.companyName ? '' : ib.idNumber ?? '', address: ib.address };
+    }
     const c = this.customer();
     const address = [...(c?.addresses ?? [])].sort((a, b) => Number(b.isDefault) - Number(a.isDefault))[0]?.address;
     const company = c?.companyName?.trim();

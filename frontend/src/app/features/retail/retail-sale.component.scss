@@ -61,6 +61,11 @@
   color: var(--color-ink-2);
 }
 
+// The component rule above outweighs the global .text-danger.
+.retail-change.text-danger {
+  color: var(--color-danger);
+}
+
 @media (max-width: 1100px) {
   .retail-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -82,4 +87,15 @@
   margin: var(--space-2xs) 0 0;
   font-size: var(--text-xs);
   color: var(--color-muted);
+}
+
+.retail-buyer {
+  margin: var(--space-2xs) 0 var(--space-sm);
+  padding: var(--space-xs) var(--space-sm) 0;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-control);
+}
+
+.retail-pay > .check-line {
+  margin-bottom: var(--space-sm);
 }

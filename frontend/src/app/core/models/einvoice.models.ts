@@ -10,6 +10,10 @@ export interface OutstandingItem {
   customerName: string;
   taxCode: string;
   amount: number;
+  /** Đơn bán lẻ tại quầy: người mua lấy hoá đơn sửa được ngay trên trang này. */
+  retail?: boolean;
+  /** Người mua đang ghi trên đơn bán lẻ; null = khách không lấy hoá đơn lẻ. */
+  buyer?: BuyerView | null;
 }
 
 export interface OutstandingView {

@@ -1,5 +1,6 @@
 // Domain model interfaces mirrored from the Ninh Trang ERP crawl.
 // Money fields are VND integers (no decimals), dates are ISO strings.
+import type { BuyerView } from './einvoice.models';
 
 export type ProductType = 'VAT_TU' | 'THANH_PHAM' | 'DICH_VU'; // Vật tư | Thành phẩm | Dịch vụ
 // Cách tính of a Thành phẩm: sold per m² (dài × rộng) or per metre (chiều dài).
@@ -363,6 +364,10 @@ export interface SalesOrder {
   closedDate?: string; // "Kết thúc đơn": khách không lấy phần còn lại
   /** "Thu tiền ngay": mỗi lần khách nhận hàng, tự lập phiếu thu đúng số nhận vào tài khoản này. */
   payNowAccountId?: string;
+  /** Bán lẻ tại quầy (khách lẻ, thu đủ tiền khi bán). */
+  isRetail?: boolean;
+  /** Đơn bán lẻ: người mua ghi trên hoá đơn (khách lẻ dùng chung một bản ghi). */
+  invoiceBuyer?: BuyerView | null;
   updatedAt?: string;
   /** Phiếu trả hàng (Pha 1.5), cũ trước. */
   returns?: SalesReturn[];
