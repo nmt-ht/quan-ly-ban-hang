@@ -5,13 +5,14 @@ import { FormsModule } from '@angular/forms';
 import { AccountingService } from '../../core/services/accounting.service';
 import { errorText } from '../../core/api/api.service';
 import { BalanceSheetView } from '../../core/models/domain.models';
-import { FinancialPositionView } from '../../core/models/statements.models';
+import { FinancialNotesView, FinancialPositionView } from '../../core/models/statements.models';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { DateInputDirective } from '../../shared/date-input/date-input.directive';
 import { formatVnd } from '../../shared/format.util';
 import { isoDay } from '../../shared/period';
 import { PrintService } from '../../shared/print/print.service';
 import { StatementPrintComponent } from '../../shared/print/tt133/statement-print.component';
+import { NotesPrintComponent } from '../../shared/print/tt133/notes-print.component';
 import { atDayText } from '../../shared/print/tt133/tt133-books';
 import { ToastService } from '../../core/services/toast.service';
 
@@ -19,7 +20,7 @@ import { ToastService } from '../../core/services/toast.service';
 @Component({
   selector: 'app-accounting-balance-sheet',
   standalone: true,
-  imports: [FormsModule, NavIconComponent, DateInputDirective, StatementPrintComponent],
+  imports: [FormsModule, NavIconComponent, DateInputDirective, StatementPrintComponent, NotesPrintComponent],
   template: `
    <div class="screen-only">
     <div class="page-header">
@@ -29,6 +30,7 @@ import { ToastService } from '../../core/services/toast.service';
       </div>
       <div class="toolbar">
         <button type="button" class="btn" [disabled]="printBusy()" (click)="printPosition()"><app-nav-icon name="printer" />In báo cáo B01b-DNN</button>
+        <button type="button" class="btn" [disabled]="printBusy()" (click)="printNotes()"><app-nav-icon name="printer" />In thuyết minh B09-DNN</button>
       </div>
     </div>
 
@@ -80,6 +82,9 @@ import { ToastService } from '../../core/services/toast.service';
      <app-statement-print
        formNo="B01b-DNN" title="BÁO CÁO TÌNH HÌNH TÀI CHÍNH" [sub]="atDay(p.date)" [heads]="['Số cuối năm', 'Số đầu năm']" [lines]="p.lines" />
    }
+   @if (notes(); as n) {
+     <app-notes-print [notes]="n" [sub]="'Năm ' + n.yearStart.slice(0, 4) + ' · ' + atDay(n.date)" />
+   }
   `,
 })
 export class AccountingBalanceSheetComponent {
@@ -96,6 +101,8 @@ export class AccountingBalanceSheetComponent {
   /** Báo cáo đang dựng để in (chỉ có trong lúc in). */
   readonly position = signal<FinancialPositionView | null>(null);
   readonly printBusy = signal(false);
+  /** Thuyết minh đang dựng để in (chỉ có trong lúc in). */
+  readonly notes = signal<FinancialNotesView | null>(null);
 
   constructor() { this.load(); }
 
@@ -121,6 +128,18 @@ export class AccountingBalanceSheetComponent {
         if (!(await this.confirmer.ask({ title: 'Báo cáo chưa khớp. Vẫn in?', message: `Lý do: ${why}.`, confirmLabel: 'Vẫn in', cancelLabel: 'Không in', tone: 'danger' }))) return;
       }
       await this.printer.print('tt133-b01b', 'A4', () => this.position.set(v), () => this.position.set(null));
+    } catch (e) {
+      this.toast.error(errorText(e));
+    } finally {
+      this.printBusy.set(false);
+    }
+  }
+
+  async printNotes() {
+    this.printBusy.set(true);
+    try {
+      const v = await this.svc.financialNotes(this.asOf());
+      await this.printer.print('tt133-b09', 'A4', () => this.notes.set(v), () => this.notes.set(null));
     } catch (e) {
       this.toast.error(errorText(e));
     } finally {

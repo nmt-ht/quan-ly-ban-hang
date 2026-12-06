@@ -27,6 +27,23 @@ export interface IncomeStatementTt133View {
   lines: StatementLineView[];
 }
 
+/** Một bảng số liệu của B09-DNN: mỗi dòng có một số cho mỗi cột trong `heads`. */
+export interface NoteTableView {
+  no: string;
+  title: string;
+  heads: string[];
+  rows: { label: string; values: (number | null)[]; bold?: boolean }[];
+}
+
+/** B09-DNN: mục V (Báo cáo tình hình tài chính) và VI (Báo cáo kết quả hoạt động kinh doanh). */
+export interface FinancialNotesView {
+  date: string;
+  yearStart: string;
+  ledgerStartDate: string | null;
+  balance: NoteTableView[];
+  income: NoteTableView[];
+}
+
 export interface JournalBookView {
   from: string;
   to: string;

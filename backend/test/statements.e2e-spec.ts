@@ -118,6 +118,22 @@ describe('Báo cáo tài chính theo mẫu TT133 (e2e)', () => {
     await manager.get('/api/accounting/statements/income-statement?from=2019-06-30&to=2019-01-01').expect(400);
   });
 
+  it('B09-DNN: thuyết minh khớp với B01b / B02 (sau kết chuyển vẫn đủ số)', async () => {
+    await sale.get('/api/accounting/statements/notes?date=2019-06-30').expect(403);
+    await manager.get('/api/accounting/statements/notes').expect(400);
+    type Table = { no: string; heads: string[]; rows: { label: string; values: (number | null)[] }[] };
+    const n = (await manager.get('/api/accounting/statements/notes?date=2019-06-30').expect(200)).body as { yearStart: string; ledgerStartDate: string; balance: Table[]; income: Table[] };
+    expect([n.yearStart, n.ledgerStartDate]).toEqual(['2019-01-01', '2019-01-01']);
+    const values = (tables: Table[], no: string, label: string) => tables.find((t) => t.no === no)!.rows.find((r) => r.label === label)!.values;
+    expect(values(n.balance, '01', 'Cộng')).toEqual([6_000_000, 5_000_000]);
+    expect(values(n.balance, '03', 'Hàng hóa')).toEqual([700_000, 0]);
+    expect(values(n.balance, '06', 'Phải trả người bán')).toEqual([1_000_000, 0]);
+    expect(values(n.balance, '09', 'Vốn góp của chủ sở hữu')).toEqual([5_000_000, 0, 0, 5_000_000]);
+    expect(values(n.balance, '09', 'Lợi nhuận sau thuế chưa phân phối')).toEqual([0, 700_000, 0, 700_000]);
+    expect(values(n.income, '10', 'Doanh thu bán hàng và cung cấp dịch vụ')).toEqual([1_000_000, 0]);
+    expect(values(n.income, '14', 'Chi phí quản lý doanh nghiệp')).toEqual([300_000, 0]);
+  });
+
   it('sổ nhật ký chung S03a-DNN: theo ngày tăng dần, mỗi bút toán đủ dòng Nợ / Có', async () => {
     const j = (await manager.get('/api/accounting/books/journal?from=2019-01-01&to=2019-06-30').expect(200)).body as {
       truncated: boolean; rows: { code: string; date: string; description: string | null; lines: { accountCode: string; debit: number; credit: number }[] }[];

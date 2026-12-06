@@ -9,7 +9,7 @@ import {
 } from '../models/books-vat.models';
 import { ClosingOverview, ClosingPreviewView } from '../models/closing.models';
 import { CitInput, CitOverview, CitPreview } from '../models/cit.models';
-import { FinancialPositionView, IncomeStatementTt133View, JournalBookView } from '../models/statements.models';
+import { FinancialNotesView, FinancialPositionView, IncomeStatementTt133View, JournalBookView } from '../models/statements.models';
 
 export interface EmployeeInput {
   name: string; center: PayrollCenterKey; baseSalary: number; allowance?: number; insuranceSalary?: number | null; dependents?: number; note?: string;
@@ -229,6 +229,10 @@ export class AccountingService {
   // ---------- Báo cáo tài chính theo mẫu TT133 ----------
   financialPosition(date: string) {
     return this.api.get<FinancialPositionView>('/accounting/statements/financial-position?date=' + date);
+  }
+
+  financialNotes(date: string) {
+    return this.api.get<FinancialNotesView>('/accounting/statements/notes?date=' + date);
   }
 
   incomeStatementTt133(from: string, to: string) {
