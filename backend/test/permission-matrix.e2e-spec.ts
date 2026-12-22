@@ -58,7 +58,7 @@ const MODULE_NAMES: Record<string, string> = {
   auth: 'Đăng nhập', users: 'Người dùng', roles: 'Chức vụ & phân quyền', permissions: 'Chức vụ & phân quyền', company: 'Thông tin công ty',
   tags: 'Thẻ', categories: 'Nhóm hàng', warehouses: 'Kho', products: 'Hàng hoá', 'bom-lines': 'Định mức', 'price-lists': 'Bảng giá',
   promotions: 'Khuyến mãi', customers: 'Khách hàng', suppliers: 'Nhà cung cấp', 'supplier-products': 'Nhà cung cấp', vehicles: 'Xe',
-  'cash-accounts': 'Thu chi', 'cash-categories': 'Thu chi', 'cash-vouchers': 'Thu chi', 'stock-levels': 'Kho', 'warehouse-vouchers': 'Kho',
+  'cash-accounts': 'Thu chi', 'cash-categories': 'Thu chi', 'cash-vouchers': 'Thu chi', advances: 'Thu chi', 'stock-levels': 'Kho', 'warehouse-vouchers': 'Kho',
   'purchase-orders': 'Mua hàng', 'purchase-returns': 'Mua hàng', 'sales-orders': 'Bán hàng', quotations: 'Báo giá', contracts: 'Hợp đồng', 'production-orders': 'Sản xuất',
   'delivery-trips': 'Giao hàng', receivables: 'Công nợ', payables: 'Công nợ', dashboard: 'Tổng quan', reports: 'Báo cáo',
   'product-costs': 'Giá vốn', 'audit-logs': 'Nhật ký hoạt động', health: 'Hệ thống', 'client-config': 'Hệ thống', platform: 'Nền tảng',

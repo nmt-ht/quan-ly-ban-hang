@@ -18,6 +18,7 @@ import { CASH_INCLUDE, cashToApi } from './cash-voucher.mapper.js';
 import { overdraw } from './cash-balance.js';
 import { TRANSFER_CATEGORY_NAMES } from './transfer-categories.js';
 import { COUNT_CATEGORY_NAMES } from './cash-count.rules.js';
+import { SYSTEM_CATEGORY, SystemCategory, systemCategoryOf } from './advance.rules.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { listParam, parsePageQuery, windowStart } from '../../common/paging.js';
@@ -115,7 +116,25 @@ export class CashVouchersService {
     if (COUNT_CATEGORY_NAMES.has(dto.category)) {
       throw new BadRequestException('Chênh lệch kiểm kê quỹ xử lý ở màn hình Kiểm kê quỹ (nút Xử lý chênh lệch), không lập bằng phiếu thu chi thường.');
     }
+    const category = await this.prisma.cashCategory.findFirst({ where: { kind: dto.kind, name: dto.category }, select: { code: true, name: true, kind: true } });
+    const own = category && systemCategoryOf(category);
+    if (own === 'advance' || own === 'refund') {
+      throw new BadRequestException('Tạm ứng, hoàn ứng lập ở màn hình Tạm ứng nhân viên, không lập bằng phiếu thu chi thường.');
+    }
+    if (own === 'disposal') {
+      throw new BadRequestException('Tiền thanh lý tài sản lập ở Kế toán › Tài sản cố định (nút Thanh lý), không lập bằng phiếu thu chi thường.');
+    }
     return this.prisma.$transaction((tx) => this.createIn(tx, dto, user));
+  }
+
+  /** Tên loại thu chi hệ thống để lập phiếu; tạo khi chưa có, đặt lại TK đối ứng khi loại trùng tên do khách tạo ghi TK khác. */
+  async systemCategory(tx: Prisma.TransactionClient, key: SystemCategory): Promise<string> {
+    const { account, ...c } = SYSTEM_CATEGORY[key];
+    const found = (await tx.cashCategory.findUnique({ where: { code: c.code } })) ?? (await tx.cashCategory.findFirst({ where: { kind: c.kind, name: c.name } }));
+    const data = { partnerType: 'KHAC' as const, isActive: true, isSystem: true, defaultAccountCode: account };
+    if (!found) await tx.cashCategory.create({ data: { ...c, ...data, isDefault: false } });
+    else if (found.partnerType !== 'KHAC' || !found.isActive || found.defaultAccountCode !== account) await tx.cashCategory.update({ where: { code: found.code }, data });
+    return found?.name ?? c.name;
   }
 
   /** Lập phiếu trong một transaction có sẵn — chuyển tiền nội bộ lập hai phiếu cùng lúc. */
@@ -194,6 +213,12 @@ export class CashVouchersService {
     if (transfer) throw new BadRequestException(`Phiếu này thuộc chuyển tiền nội bộ ${transfer.code} — huỷ ở màn hình Chuyển tiền nội bộ.`);
     const count = await this.prisma.cashCount.findFirst({ where: { resolutionVoucherId: id }, select: { code: true } });
     if (count) throw new BadRequestException(`Phiếu này xử lý chênh lệch của biên bản kiểm kê ${count.code} — huỷ ở màn hình Kiểm kê quỹ.`);
+    const linked = await this.prisma.cashVoucher.findUnique({
+      where: { id }, select: { advance: { select: { code: true } }, advanceSettlement: { select: { advance: { select: { code: true } } } }, assetDisposal: { select: { asset: { select: { code: true } } } } },
+    });
+    const advance = linked?.advance?.code ?? linked?.advanceSettlement?.advance.code;
+    if (advance) throw new BadRequestException(`Phiếu này thuộc tạm ứng ${advance} — huỷ ở màn hình Tạm ứng nhân viên.`);
+    if (linked?.assetDisposal) throw new BadRequestException(`Phiếu này thu tiền thanh lý tài sản ${linked.assetDisposal.asset.code} — huỷ thanh lý ở Kế toán › Tài sản cố định.`);
     return cashToApi(await this.prisma.$transaction((tx) => this.cancelIn(tx, id, reason, user)));
   }
 

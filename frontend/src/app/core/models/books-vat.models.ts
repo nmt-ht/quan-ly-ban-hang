@@ -95,7 +95,7 @@ export interface VatInputRow {
 }
 
 export interface VatUninvoicedRow {
-  source: 'NHAN_HANG' | 'HOA_DON_MUA';
+  source: 'NHAN_HANG' | 'HOA_DON_MUA' | 'TAM_UNG';
   ref: string;
   date: string;
   supplierName: string;

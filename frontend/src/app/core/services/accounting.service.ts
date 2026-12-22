@@ -23,7 +23,11 @@ export interface ProductionCostInput {
 
 export interface PrepaidItemInput { name: string; cost: number; startDate: string; allocationMonths: number; expenseAccount?: string; fundingAccount?: string; note?: string }
 
-export interface FixedAssetInput { name: string; cost: number; usageStartDate: string; usefulLifeMonths: number; expenseAccount?: string; note?: string }
+export interface FixedAssetInput { name: string; cost: number; usageStartDate: string; usefulLifeMonths: number; openingAccumulated?: number; expenseAccount?: string; note?: string }
+
+export interface AssetDisposalInput {
+  date: string; reason: string; proceeds?: number; vatRate?: number; accountId?: string; buyerName?: string; buyerTaxCode?: string; invoiceSeries?: string; invoiceNo?: string;
+}
 
 export interface AccountInput { code?: string; name: string; kind: AccountKind; normalSide: 'NO' | 'CO'; parentCode?: string | null; isDetail: boolean }
 
@@ -177,6 +181,14 @@ export class AccountingService {
     return this.api.get<FixedAssetView[]>('/accounting/assets');
   }
 
+  disposeAsset(id: string, dto: AssetDisposalInput) {
+    return this.api.post<{ remaining: number; proceeds: number; vat: number; voucherCode?: string }>(`/accounting/assets/${id}/dispose`, dto);
+  }
+
+  undoDisposal(id: string, reason?: string) {
+    return this.api.post<{ ok: boolean }>(`/accounting/assets/${id}/dispose/undo`, { reason });
+  }
+
   createAsset(dto: FixedAssetInput) {
     return this.api.post<FixedAssetView>('/accounting/assets', dto);
   }
@@ -235,6 +247,14 @@ export class AccountingService {
 
   prepaidItems() {
     return this.api.get<PrepaidItemView[]>('/accounting/prepaid');
+  }
+
+  writeOffPrepaid(id: string, dto: { date: string; reason: string; accountCode?: string }) {
+    return this.api.post<{ amount: number }>(`/accounting/prepaid/${id}/write-off`, dto);
+  }
+
+  undoWriteOff(id: string) {
+    return this.api.post<{ ok: boolean }>(`/accounting/prepaid/${id}/write-off/undo`);
   }
 
   createPrepaid(dto: PrepaidItemInput) {

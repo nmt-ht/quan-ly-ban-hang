@@ -756,12 +756,15 @@ export interface ProductionCostRow {
 export interface PrepaidItemView {
   id: string; code: string; name: string; cost: number; allocated: number; remaining: number;
   startDate: string; allocationMonths: number; monthly: number;
-  expenseAccount: string; fundingAccount: string; status: 'DANG_PHAN_BO' | 'HET_PHAN_BO'; note?: string;
+  expenseAccount: string; fundingAccount: string; status: 'DANG_PHAN_BO' | 'HET_PHAN_BO' | 'DA_GIAM'; note?: string;
+  writeOff?: { date: string; reason: string; amount: number; accountCode: string };
 }
 export interface FixedAssetView {
   id: string; code: string; name: string; cost: number; accumulated: number;
   usageStartDate: string; usefulLifeMonths: number; expenseAccount: string;
   status: 'DANG_DUNG' | 'DA_THANH_LY'; monthly: number; remaining: number; note?: string;
+  lastPeriod?: string; // tháng đã trích khấu hao gần nhất
+  disposal?: { date: string; reason: string; remaining: number; proceeds: number; vat: number; voucherCode?: string };
 }
 
 // A tag colour is a hue (0–360) or 'neutral' (grey). Lightness and chroma are fixed by the

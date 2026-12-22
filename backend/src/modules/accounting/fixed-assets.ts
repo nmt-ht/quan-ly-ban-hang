@@ -1,7 +1,7 @@
 import {
   BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Injectable, Post, UseGuards,
 } from '@nestjs/common';
-import { IsInt, IsNumber, IsPositive, Matches, Min } from 'class-validator';
+import { IsInt, IsNumber, IsOptional, IsPositive, Matches, Min } from 'class-validator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
 import { CurrentUser, RequirePermissions } from '../../auth/permissions.decorator.js';
@@ -26,6 +26,8 @@ export class FixedAssetDto {
   @IsNumber() @IsPositive({ message: 'Nguyên giá phải lớn hơn 0' }) cost!: number;
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Ngày phải có dạng YYYY-MM-DD' }) usageStartDate!: string;
   @IsInt() @Min(1, { message: 'Số tháng khấu hao phải ≥ 1' }) usefulLifeMonths!: number;
+  /** Hao mòn luỹ kế trước khi khai báo trên phần mềm (tài sản đã dùng từ trước). */
+  @IsOptional() @IsNumber() @Min(0, { message: 'Hao mòn đã trích không được âm' }) openingAccumulated?: number;
   @OptionalText(10) expenseAccount?: string;
   @OptionalText(300) note?: string;
 }
@@ -45,14 +47,22 @@ export class FixedAssetsService {
   ) {}
 
   async list() {
-    const assets = await this.prisma.fixedAsset.findMany({ orderBy: { code: 'asc' } });
+    const assets = await this.prisma.fixedAsset.findMany({
+      orderBy: { code: 'asc' },
+      include: { disposals: { where: { isCancelled: false }, include: { voucher: { select: { code: true } } } }, depreciations: { orderBy: { period: 'desc' }, take: 1, select: { period: true } } },
+    });
     return assets.map((a) => {
+      const d = a.disposals[0];
       const cost = a.cost.toNumber(), accumulated = a.accumulated.toNumber();
       return {
         id: a.id, code: a.code, name: a.name, cost, accumulated,
         usageStartDate: toDay(a.usageStartDate), usefulLifeMonths: a.usefulLifeMonths,
         expenseAccount: a.expenseAccount, status: a.status,
-        monthly: r0(cost / a.usefulLifeMonths), remaining: cost - accumulated, note: a.note,
+        monthly: r0(cost / a.usefulLifeMonths), remaining: a.status === 'DA_THANH_LY' ? 0 : cost - accumulated, note: a.note,
+        lastPeriod: a.depreciations[0]?.period ?? null,
+        disposal: d ? {
+          date: toDay(d.date), reason: d.reason, remaining: d.remaining.toNumber(), proceeds: d.proceeds.toNumber(), vat: d.vat.toNumber(), voucherCode: d.voucher?.code ?? null,
+        } : null,
       };
     });
   }
@@ -60,16 +70,18 @@ export class FixedAssetsService {
   async create(dto: FixedAssetDto, user: AuthUser) {
     return this.prisma.$transaction(async (tx) => {
       const expenseAccount = dto.expenseAccount || '642';
+      const accumulated = Math.round(dto.openingAccumulated ?? 0);
+      if (accumulated > dto.cost) throw new BadRequestException('Hao mòn đã trích không được lớn hơn nguyên giá.');
       await this.ledger.assertPostable(tx, [expenseAccount]);
       const code = await this.sequences.nextCode('TS', tx);
       const a = await tx.fixedAsset.create({
         data: {
           code, name: dto.name, cost: dto.cost, usageStartDate: fromDay(dto.usageStartDate)!,
-          usefulLifeMonths: dto.usefulLifeMonths, expenseAccount,
+          usefulLifeMonths: dto.usefulLifeMonths, expenseAccount, accumulated,
           note: dto.note ?? null, createdById: user.id,
         },
       });
-      await this.audit.log(tx, { action: 'fixed_asset.create', entityType: 'FixedAsset', entityId: a.id, entityCode: a.code, summary: `Thêm TSCĐ ${a.code} ${dto.name}: nguyên giá ${vnd(dto.cost)}, khấu hao ${dto.usefulLifeMonths} tháng` });
+      await this.audit.log(tx, { action: 'fixed_asset.create', entityType: 'FixedAsset', entityId: a.id, entityCode: a.code, summary: `Thêm TSCĐ ${a.code} ${dto.name}: nguyên giá ${vnd(dto.cost)}, khấu hao ${dto.usefulLifeMonths} tháng${accumulated ? `, đã hao mòn ${vnd(accumulated)}` : ''}` });
       return a;
     });
   }
@@ -83,6 +95,7 @@ export class FixedAssetsService {
       let total = 0;
       let count = 0;
       for (const a of assets) {
+        if (toDay(a.usageStartDate)!.slice(0, 7) > period) continue; // chưa đưa vào sử dụng
         const cost = a.cost.toNumber(), accumulated = a.accumulated.toNumber();
         const remaining = cost - accumulated;
         if (remaining <= 0) continue;

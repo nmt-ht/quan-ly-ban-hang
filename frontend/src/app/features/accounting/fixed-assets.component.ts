@@ -1,9 +1,12 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
-import { Component, inject, signal } from '@angular/core';
+import { ConfirmService } from '../../shared/confirm/confirm.service';
+import { Component, TemplateRef, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AccountingService, FixedAssetInput } from '../../core/services/accounting.service';
 import { AuthService } from '../../core/services/auth.service';
 import { errorText } from '../../core/api/api.service';
+import { DataStore } from '../../core/services/data-store.service';
+import { CashOpsService } from '../cash-ops/cash-ops.service';
 import { FixedAssetView } from '../../core/models/domain.models';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { DataTableColumn, DataTableComponent } from '../../shared/data-table/data-table.component';
@@ -17,7 +20,11 @@ import { ToastService } from '../../core/services/toast.service';
 
 const newForm = (): FixedAssetInput => ({ name: '', cost: 0, usageStartDate: isoDay(new Date()), usefulLifeMonths: 12, expenseAccount: '642' });
 
-/** /ke-toan/tai-san — tài sản cố định + trích khấu hao. */
+interface DisposalForm {
+  asset: FixedAssetView; date: string; reason: string; proceeds: number | null; vatRate: number; accountId: string; buyerName: string; buyerTaxCode: string; invoiceSeries: string; invoiceNo: string;
+}
+
+/** /ke-toan/tai-san — tài sản cố định: trích khấu hao, thanh lý hoặc nhượng bán. */
 @Component({
   selector: 'app-accounting-fixed-assets',
   standalone: true,
@@ -26,9 +33,9 @@ const newForm = (): FixedAssetInput => ({ name: '', cost: 0, usageStartDate: iso
     <div class="page-header">
       <div>
         <h1>Tài sản cố định</h1>
-        <p class="subtitle">Khấu hao đường thẳng (nguyên giá ÷ số tháng). Trích khấu hao: Nợ chi phí / Có 214.</p>
+        <p class="subtitle">Khấu hao đường thẳng (nguyên giá ÷ số tháng). Trích khấu hao: Nợ chi phí / Có 214. Thanh lý: Nợ 214, 811 / Có 211.</p>
       </div>
-      @if (canManage && !showForm()) {
+      @if (canManage && !showForm() && !disposing()) {
         <div class="toolbar">
           <button type="button" class="btn btn-primary" (click)="showForm.set(!showForm())"><app-nav-icon name="plus" />Thêm tài sản</button>
         </div>
@@ -59,6 +66,11 @@ const newForm = (): FixedAssetInput => ({ name: '', cost: 0, usageStartDate: iso
             <label for="ts-acc">TK chi phí khấu hao</label>
             <input id="ts-acc" type="text" class="num" maxlength="6" placeholder="642" [(ngModel)]="form.expenseAccount" />
           </div>
+          <div class="field span-2">
+            <label for="ts-opening">Đã khấu hao trước khi dùng phần mềm</label>
+            <input id="ts-opening" type="text" appMoney class="num money-field" placeholder="0" [(ngModel)]="form.openingAccumulated" />
+            <span class="hint">Tài sản mua từ trước: nhập số hao mòn đã trích, phần mềm chỉ trích tiếp phần còn lại. Tài sản mới để trống.</span>
+          </div>
         </div>
       </section>
 
@@ -67,6 +79,73 @@ const newForm = (): FixedAssetInput => ({ name: '', cost: 0, usageStartDate: iso
         <div class="form-actions">
           <button type="button" class="btn" (click)="showForm.set(false)">Huỷ</button>
           <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="save()"><app-nav-icon name="check" />Lưu tài sản</button>
+        </div>
+      </div>
+    } @else if (disposing(); as d) {
+      <section class="card section-block" aria-labelledby="tl-form">
+        <h2 id="tl-form" class="form-section-title">Thanh lý {{ d.asset.code }} — {{ d.asset.name }}</h2>
+        <dl class="list-totals">
+          <div><dt>Nguyên giá</dt><dd class="num">{{ money(d.asset.cost) }}</dd></div>
+          <div><dt>Đã hao mòn</dt><dd class="num">{{ money(d.asset.accumulated) }}</dd></div>
+          <div><dt>Giá trị còn lại (vào TK 811)</dt><dd class="num">{{ money(d.asset.remaining) }}</dd></div>
+          <div><dt>Khấu hao đã trích đến</dt><dd class="num">{{ d.asset.lastPeriod ? month(d.asset.lastPeriod) : 'Chưa trích' }}</dd></div>
+        </dl>
+        <div class="form-grid-3">
+          <div class="field">
+            <label for="tl-date">Ngày thanh lý <span class="required-mark">*</span></label>
+            <input id="tl-date" appDate [max]="today" [ngModel]="d.date" (ngModelChange)="patch({ date: $event })" />
+            <span class="hint">Trích khấu hao cho tháng này trước khi thanh lý, nếu cần tính tháng đó.</span>
+          </div>
+          <div class="field span-2">
+            <label for="tl-reason">Lý do <span class="required-mark">*</span></label>
+            <input id="tl-reason" type="text" maxlength="300" placeholder="VD: Máy hỏng, bán lại" [ngModel]="d.reason" (ngModelChange)="patch({ reason: $event })" />
+          </div>
+          <div class="field">
+            <label for="tl-proceeds">Tiền thu được (chưa thuế)</label>
+            <input id="tl-proceeds" type="text" appMoney class="num money-field" placeholder="0" [ngModel]="d.proceeds" (ngModelChange)="patch({ proceeds: $event })" />
+            <span class="hint">Để trống nếu bỏ đi, mất, hỏng.</span>
+          </div>
+          @if (d.proceeds) {
+            <div class="field">
+              <label for="tl-vat">Thuế suất GTGT</label>
+              <select id="tl-vat" [ngModel]="d.vatRate" (ngModelChange)="patch({ vatRate: +$event })">
+                @for (v of vatRates; track v) { <option [ngValue]="v">{{ v }}%</option> }
+              </select>
+            </div>
+            <div class="field">
+              <label for="tl-account">Nhận tiền vào <span class="required-mark">*</span></label>
+              <select id="tl-account" [ngModel]="d.accountId" (ngModelChange)="patch({ accountId: $event })">
+                <option value="">— Chọn —</option>
+                @for (a of accounts(); track a.id) { <option [value]="a.id">{{ a.name }}</option> }
+              </select>
+              <span class="hint">Lập phiếu thu {{ money(gross(d)) }}.</span>
+            </div>
+            <div class="field span-2">
+              <label for="tl-buyer">Người mua</label>
+              <input id="tl-buyer" type="text" maxlength="200" [ngModel]="d.buyerName" (ngModelChange)="patch({ buyerName: $event })" />
+            </div>
+            <div class="field">
+              <label for="tl-tax">Mã số thuế người mua</label>
+              <input id="tl-tax" type="text" class="num" maxlength="20" [ngModel]="d.buyerTaxCode" (ngModelChange)="patch({ buyerTaxCode: $event })" />
+            </div>
+            <div class="field">
+              <label for="tl-series">Ký hiệu hoá đơn</label>
+              <input id="tl-series" type="text" class="num" maxlength="20" [ngModel]="d.invoiceSeries" (ngModelChange)="patch({ invoiceSeries: $event })" />
+            </div>
+            <div class="field">
+              <label for="tl-no">Số hoá đơn</label>
+              <input id="tl-no" type="text" class="num" maxlength="30" [ngModel]="d.invoiceNo" (ngModelChange)="patch({ invoiceNo: $event })" />
+              <span class="hint">Có số hoá đơn thì vào bảng kê bán ra.</span>
+            </div>
+          }
+        </div>
+      </section>
+
+      <div class="form-actions-bar">
+        <span class="hint" [class.text-danger]="attempted() && disposalIssue()" role="status">{{ attempted() && disposalIssue() ? disposalIssue() : 'Điền thông tin rồi bấm Thanh lý' }}</span>
+        <div class="form-actions">
+          <button type="button" class="btn" (click)="disposing.set(null)">Huỷ</button>
+          <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="dispose()"><app-nav-icon name="check" />Thanh lý tài sản</button>
         </div>
       </div>
     } @else {
@@ -81,15 +160,25 @@ const newForm = (): FixedAssetInput => ({ name: '', cost: 0, usageStartDate: iso
 
     @if (assets().length) {
       <dl class="list-totals">
-        <div><dt>Tài sản</dt><dd class="num">{{ assets().length }}</dd></div>
+        <div><dt>Tài sản đang dùng</dt><dd class="num">{{ inUse().length }}</dd></div>
         <div><dt>Tổng nguyên giá</dt><dd class="num">{{ money(totalCost()) }}</dd></div>
         <div><dt>Đã hao mòn</dt><dd class="num">{{ money(totalAccumulated()) }}</dd></div>
         <div><dt>Giá trị còn lại</dt><dd class="num">{{ money(totalRemaining()) }}</dd></div>
       </dl>
     }
 
-    <app-data-table [columns]="columns" [rows]="assets()" emptyTitle="Chưa có tài sản cố định" emptyHint="Thêm tài sản để trích khấu hao hằng tháng." />
+    <app-data-table [columns]="columns" [rows]="assets()" [actions]="rowActions()" emptyTitle="Chưa có tài sản cố định" emptyHint="Thêm tài sản để trích khấu hao hằng tháng." />
     }
+
+    <ng-template #rowActionsTpl let-a>
+      @if (canDepreciate) {
+        @if (a.status === 'DANG_DUNG') {
+          <button type="button" class="btn row-act-btn" (click)="startDisposal(a)">Thanh lý</button>
+        } @else {
+          <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="undo(a)">Huỷ thanh lý</button>
+        }
+      }
+    </ng-template>
   `,
   styles: [`.money-field { text-align: right; } .filter-label { font-size: var(--text-sm); color: var(--color-muted); }`],
 })
@@ -104,6 +193,28 @@ export class AccountingFixedAssetsComponent {
   readonly saving = signal(false);
   readonly depreciating = signal(false);
   readonly money = formatVnd;
+  private readonly dialogs = inject(ConfirmService);
+  private readonly store = inject(DataStore);
+  private readonly cashOps = inject(CashOpsService);
+  readonly today = isoDay(new Date());
+  readonly vatRates = [0, 5, 8, 10];
+  readonly accounts = computed(() => this.store.cashAccounts().filter((a) => a.isActive !== false));
+  private readonly rowActionsRef = viewChild<TemplateRef<{ $implicit: FixedAssetView }>>('rowActionsTpl');
+  readonly rowActions = computed(() => this.rowActionsRef());
+  /** Tài sản đã thanh lý vẫn hiện trong danh sách nhưng không cộng vào các số tổng. */
+  readonly inUse = computed(() => this.assets().filter((a) => a.status === 'DANG_DUNG'));
+  readonly disposing = signal<DisposalForm | null>(null);
+  readonly attempted = signal(false);
+  readonly month = (p: string) => p.split('-').reverse().join('/');
+  readonly gross = (d: DisposalForm) => Math.round(d.proceeds ?? 0) + Math.round((Math.round(d.proceeds ?? 0) * d.vatRate) / 100);
+  readonly disposalIssue = computed(() => {
+    const d = this.disposing();
+    if (!d) return '';
+    if (!d.date) return 'Chọn ngày thanh lý.';
+    if (!d.reason.trim()) return 'Nhập lý do thanh lý.';
+    if (d.proceeds && !d.accountId) return 'Chọn quỹ hoặc tài khoản nhận tiền.';
+    return '';
+  });
   period = isoDay(new Date()).slice(0, 7);
   form: FixedAssetInput = newForm();
 
@@ -116,13 +227,14 @@ export class AccountingFixedAssetsComponent {
     { key: 'monthly', label: 'KH / tháng', align: 'right', format: (a) => formatVnd(a.monthly) },
     { key: 'accumulated', label: 'Đã hao mòn', align: 'right', format: (a) => formatVnd(a.accumulated) },
     { key: 'remaining', label: 'Còn lại', align: 'right', format: (a) => formatVnd(a.remaining) },
+    { key: 'status', label: 'Trạng thái', format: (a) => (a.disposal ? `Đã thanh lý ${formatDay(a.disposal.date)}` : 'Đang dùng'), badge: (a) => (a.disposal ? 'badge-muted' : 'badge-success') },
   ];
 
   constructor() { this.load(); }
 
-  totalCost(): number { return this.assets().reduce((s, a) => s + a.cost, 0); }
-  totalAccumulated(): number { return this.assets().reduce((s, a) => s + a.accumulated, 0); }
-  totalRemaining(): number { return this.assets().reduce((s, a) => s + a.remaining, 0); }
+  totalCost(): number { return this.inUse().reduce((s, a) => s + a.cost, 0); }
+  totalAccumulated(): number { return this.inUse().reduce((s, a) => s + a.accumulated, 0); }
+  totalRemaining(): number { return this.inUse().reduce((s, a) => s + a.remaining, 0); }
 
   async load() {
     try { this.assets.set((await this.svc.fixedAssets()).sort(newestFirst)); } catch (e) { this.toast.error(errorText(e)); }
@@ -131,12 +243,57 @@ export class AccountingFixedAssetsComponent {
   async save() {
     this.toast.clear(); this.saving.set(true);
     try {
-      await this.svc.createAsset({ ...this.form, cost: Number(this.form.cost), usefulLifeMonths: Number(this.form.usefulLifeMonths) });
+      await this.svc.createAsset({ ...this.form, cost: Number(this.form.cost), usefulLifeMonths: Number(this.form.usefulLifeMonths), openingAccumulated: Number(this.form.openingAccumulated) || undefined });
       this.toast.success('Đã thêm tài sản.'); this.showForm.set(false);
       this.form = newForm();
       await this.load();
     } catch (e) { this.toast.error(errorText(e)); }
     finally { this.saving.set(false); }
+  }
+
+  startDisposal(asset: FixedAssetView) {
+    this.attempted.set(false);
+    this.disposing.set({ asset, date: isoDay(new Date()), reason: '', proceeds: null, vatRate: 10, accountId: '', buyerName: '', buyerTaxCode: '', invoiceSeries: '', invoiceNo: '' });
+  }
+
+  patch(p: Partial<DisposalForm>) {
+    this.disposing.update((d) => d && { ...d, ...p });
+  }
+
+  async dispose() {
+    const d = this.disposing();
+    this.attempted.set(true);
+    if (!d || this.disposalIssue() || this.saving()) return;
+    this.saving.set(true);
+    try {
+      const proceeds = Math.round(d.proceeds ?? 0);
+      const r = await this.svc.disposeAsset(d.asset.id, {
+        date: d.date, reason: d.reason.trim(),
+        ...(proceeds ? {
+          proceeds, vatRate: d.vatRate, accountId: d.accountId, buyerName: d.buyerName.trim() || undefined, buyerTaxCode: d.buyerTaxCode.trim() || undefined,
+          invoiceSeries: d.invoiceSeries.trim() || undefined, invoiceNo: d.invoiceNo.trim() || undefined,
+        } : {}),
+      });
+      this.disposing.set(null);
+      this.toast.success(`Đã thanh lý ${d.asset.code}: giá trị còn lại ${formatVnd(r.remaining)}${r.voucherCode ? `, phiếu thu ${r.voucherCode}` : ''}.`);
+      if (r.voucherCode) await this.cashOps.refreshCount(r.voucherCode);
+      await this.load();
+    } catch (e) { this.toast.error(errorText(e)); }
+    finally { this.saving.set(false); }
+  }
+
+  async undo(a: FixedAssetView) {
+    const done = await this.dialogs.form({
+      title: `Huỷ thanh lý ${a.code}?`,
+      message: `Tài sản trở lại đang dùng, bút toán ghi giảm được đảo${a.disposal?.voucherCode ? ` và phiếu thu ${a.disposal.voucherCode} huỷ theo` : ''}.`,
+      confirmLabel: 'Huỷ thanh lý', cancelLabel: 'Không huỷ', tone: 'danger',
+      fields: [{ key: 'reason', label: 'Lý do huỷ', type: 'textarea', placeholder: 'Không bắt buộc', maxLength: 300 }],
+      run: (v) => this.svc.undoDisposal(a.id, v['reason'] || undefined),
+    });
+    if (!done) return;
+    this.toast.success(`Đã huỷ thanh lý ${a.code}.`);
+    if (a.disposal?.voucherCode) await this.cashOps.refreshCount(a.disposal.voucherCode);
+    await this.load();
   }
 
   async depreciate() {

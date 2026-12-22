@@ -73,6 +73,10 @@ const CASH_CATEGORIES = [
   { code: 'CHI_THIEU_QUY', name: 'Thiếu quỹ tính vào chi phí khác', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 9, defaultAccountCode: '811' },
   { code: 'THU_THUA_QUY_CHO_XL', name: 'Thừa quỹ chờ giải quyết', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 10, defaultAccountCode: '3381' },
   { code: 'THU_THUA_QUY', name: 'Thừa quỹ tính vào thu nhập khác', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 11, defaultAccountCode: '711' },
+  // Tạm ứng nhân viên và thanh lý tài sản: mã khớp cash/advance.rules.ts (lập qua màn hình riêng).
+  { code: 'CHI_TAM_UNG', name: 'Tạm ứng nhân viên', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 12, defaultAccountCode: '141' },
+  { code: 'THU_HOAN_UNG', name: 'Hoàn tạm ứng', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 13, defaultAccountCode: '141' },
+  { code: 'THU_THANH_LY', name: 'Thu thanh lý tài sản cố định', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 14, defaultAccountCode: '711' },
 ] as const;
 
 // Hệ thống tài khoản TT133 (bộ rút gọn cho nghiệp vụ hiện có). [code, name, parentCode, kind, normalSide, isDetail]

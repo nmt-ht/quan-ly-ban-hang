@@ -24,6 +24,67 @@ export interface CashTransferInput {
   description?: string;
 }
 
+export interface AdvanceSettlementLineView {
+  accountCode: string;
+  description?: string;
+  amount: number; // chưa thuế
+  vatRate: number;
+  vat: number;
+  invoiceSeries?: string;
+  invoiceNo?: string;
+  invoiceDate?: string;
+  sellerName?: string;
+  sellerTaxCode?: string;
+}
+
+export interface AdvanceSettlementView {
+  id: string;
+  date: string;
+  spent: number;
+  refund: number;
+  topUp: number;
+  note?: string;
+  voucherCode?: string;
+  isCancelled: boolean;
+  cancelReason?: string;
+  lines: AdvanceSettlementLineView[];
+}
+
+export interface AdvanceView {
+  id: string;
+  code: string;
+  date: string;
+  dueDate?: string;
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  purpose: string;
+  amount: number;
+  remaining: number; // còn phải quyết toán
+  voucherCode: string;
+  isCancelled: boolean;
+  cancelReason?: string;
+  createdBy: string;
+  settlements: AdvanceSettlementView[];
+}
+
+export interface AdvanceInput {
+  employeeId: string;
+  date: string;
+  accountId: string;
+  amount: number;
+  purpose: string;
+  dueDate?: string;
+}
+
+export interface AdvanceSettlementInput {
+  date: string;
+  lines: Omit<AdvanceSettlementLineView, 'vat'>[];
+  refund?: number;
+  accountId?: string;
+  note?: string;
+}
+
 export interface Denomination {
   value: number;
   count: number;

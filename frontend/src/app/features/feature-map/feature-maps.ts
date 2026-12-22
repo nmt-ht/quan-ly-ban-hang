@@ -118,6 +118,7 @@ export const FEATURE_MAPS: FeatureMap[] = [
       n('tuoi', 'Phân tích tuổi nợ', 'Khoản nợ quá hạn theo tuổi', '/cong-no/tuoi-no', 'hourglass', 0, 2),
       n('tc', 'Thu, chi tiền', 'Phiếu thu, phiếu chi, số dư các quỹ', '/thu-chi', 'cash', 1, 0),
       n('ct', 'Chuyển tiền nội bộ', 'Giữa quỹ tiền mặt và ngân hàng', '/thu-chi/chuyen-tien', 'arrows-inout', 1, 2),
+      n('tu', 'Tạm ứng nhân viên', 'Chi tạm ứng, quyết toán, hoàn ứng', '/thu-chi/tam-ung', 'customers', 1, 1),
       n('kk', 'Kiểm kê quỹ', 'Đếm tiền thực tế, xử lý chênh lệch', '/thu-chi/kiem-ke-quy', 'table', 2, 0),
       n('dc', 'Đối chiếu ngân hàng', 'Khớp sao kê với phiếu thu chi', '/thu-chi/doi-chieu-ngan-hang', 'ledger-in', 2, 2),
       n('sq', 'Sổ chi tiết tài khoản', 'Sổ quỹ và sổ tiền gửi', '/ke-toan/so-chi-tiet', 'table', 2, 1, false),

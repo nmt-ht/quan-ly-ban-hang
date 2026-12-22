@@ -325,6 +325,8 @@ export class AccountingService {
       if (entry.isReversal) throw new NotFoundException('Không thể đảo một bút toán đảo.');
       if (entry.source === 'CIT') throw new BadRequestException('Bút toán thuế TNDN không đảo riêng lẻ được: dùng Huỷ ở Kế toán › Thuế TNDN.');
       if (entry.source === 'CLOSING') throw new BadRequestException('Bút toán kết chuyển không đảo riêng lẻ được: dùng Huỷ kết chuyển ở Kế toán › Kết chuyển cuối kỳ.');
+      if (entry.source === 'ADVANCE') throw new BadRequestException('Bút toán quyết toán tạm ứng không đảo riêng lẻ được: huỷ lần quyết toán ở Quỹ › Tạm ứng nhân viên.');
+      if (entry.source === 'ASSET') throw new BadRequestException('Bút toán ghi giảm tài sản, công cụ dụng cụ không đảo riêng lẻ được: huỷ ở Kế toán › Tài sản cố định hoặc Công cụ dụng cụ.');
       if (entry.source === 'COSTING') throw new BadRequestException('Bút toán điều chỉnh giá xuất kho không đảo riêng lẻ được: dùng Huỷ tính giá ở Kế toán › Tính giá xuất kho.');
       if (entry.source === 'STOCKTAKE') throw new BadRequestException('Bút toán kiểm kê không đảo riêng lẻ được: huỷ xử lý chênh lệch hoặc huỷ phiếu kiểm kê ở Kho › Chứng từ kho.');
       const day = toDay(entry.date)!;

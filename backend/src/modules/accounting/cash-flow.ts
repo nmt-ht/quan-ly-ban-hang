@@ -42,9 +42,13 @@ export class CashFlowService {
 
     const entries = await this.prisma.journalEntry.findMany({
       where: { date: { gte, lt }, lines: { some: { OR: CASH_LINES } } },
-      select: { lines: { select: { accountCode: true, debit: true, credit: true } } },
+      select: { refType: true, refId: true, lines: { select: { accountCode: true, debit: true, credit: true } } },
     });
-    const result = classifyEntries(entries.map((e) => e.lines.map((l) => ({ accountCode: l.accountCode, debit: num(l.debit), credit: num(l.credit) }))));
+    // Phiếu thu tiền thanh lý tài sản cố định ghi Có 711 nhưng thuộc hoạt động đầu tư (mã số 22).
+    const disposals = new Set((await this.prisma.assetDisposal.findMany({ where: { voucherId: { not: null } }, select: { voucherId: true } })).map((d) => d.voucherId));
+    const result = classifyEntries(entries.map((e) => e.lines.map((l) => ({
+      accountCode: l.accountCode, debit: num(l.debit), credit: num(l.credit), indicator: e.refType === 'CashVoucher' && disposals.has(e.refId) ? '22' : undefined,
+    }))));
     const opening = await this.cashBalance(year, gte);
     const s = buildStatement(result, opening);
     const ledgerClosing = await this.cashBalance(year, lt);

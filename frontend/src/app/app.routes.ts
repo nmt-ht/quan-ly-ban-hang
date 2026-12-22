@@ -82,6 +82,7 @@ export const routes: Routes = [
       { path: 'thu-chi/tai-khoan', loadComponent: () => import('./features/cash-vouchers/cash-accounts/cash-accounts.component').then((m) => m.CashAccountsComponent) },
       { path: 'thu-chi/loai', loadComponent: () => import('./features/cash-vouchers/cash-categories/cash-categories.component').then((m) => m.CashCategoriesComponent) },
       { path: 'thu-chi/chuyen-tien', loadComponent: () => import('./features/cash-ops/cash-transfers.component').then((m) => m.CashTransfersComponent) },
+      { path: 'thu-chi/tam-ung', loadComponent: () => import('./features/cash-ops/advances.component').then((m) => m.AdvancesComponent) },
       { path: 'thu-chi/kiem-ke-quy', loadComponent: () => import('./features/cash-ops/cash-counts.component').then((m) => m.CashCountsComponent) },
       { path: 'thu-chi/doi-chieu-ngan-hang', loadComponent: () => import('./features/cash-ops/bank-reconciliation.component').then((m) => m.BankReconciliationComponent) },
       { path: 'thu-chi/lap/:kind', loadComponent: () => import('./features/cash-vouchers/cash-voucher-form/cash-voucher-form.component').then((m) => m.CashVoucherFormComponent) },

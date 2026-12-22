@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Injectable, Post, UseGuards,
+  BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Injectable, NotFoundException, Param, Post, UseGuards,
 } from '@nestjs/common';
 import { IsIn, IsInt, IsNumber, IsOptional, IsPositive, Matches, Min } from 'class-validator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
@@ -12,6 +12,7 @@ import { OptionalText, Text } from '../../common/dto.js';
 import { fromDay, toDay } from '../../common/text.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
+import { documentDay } from '../../common/period-lock.js';
 import { LedgerService } from './ledger.service.js';
 
 const r0 = (n: number) => Math.round(n);
@@ -32,6 +33,13 @@ export class PrepaidItemDto {
   @OptionalText(300) note?: string;
 }
 
+export class WriteOffDto {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Ngày phải có dạng YYYY-MM-DD' }) date!: string;
+  @Text(300) reason!: string;
+  /** TK nhận phần chưa phân bổ; bỏ trống = TK chi phí của công cụ. */
+  @OptionalText(10) accountCode?: string;
+}
+
 export class AllocateDto {
   @Matches(/^\d{4}-\d{2}$/, { message: 'Kỳ phải có dạng YYYY-MM' }) period!: string;
 }
@@ -50,13 +58,14 @@ export class PrepaidItemsService {
   ) {}
 
   async list() {
-    const items = await this.prisma.prepaidItem.findMany({ orderBy: { code: 'asc' } });
+    const items = await this.prisma.prepaidItem.findMany({ orderBy: { code: 'asc' }, include: { writeOffs: { where: { isCancelled: false } } } });
     return items.map((i) => {
       const cost = i.cost.toNumber(), allocated = i.allocated.toNumber();
       return {
-        id: i.id, code: i.code, name: i.name, cost, allocated, remaining: cost - allocated,
+        id: i.id, code: i.code, name: i.name, cost, allocated, remaining: i.status === 'DA_GIAM' ? 0 : cost - allocated,
         startDate: toDay(i.startDate), allocationMonths: i.allocationMonths, monthly: r0(cost / i.allocationMonths),
         expenseAccount: i.expenseAccount, fundingAccount: i.fundingAccount, status: i.status, note: i.note,
+        writeOff: i.writeOffs[0] ? { date: toDay(i.writeOffs[0].date), reason: i.writeOffs[0].reason, amount: i.writeOffs[0].amount.toNumber(), accountCode: i.writeOffs[0].accountCode } : null,
       };
     });
   }
@@ -86,6 +95,46 @@ export class PrepaidItemsService {
         summary: `Thêm CCDC ${code} ${dto.name}: ${vnd(dto.cost)}, phân bổ ${dto.allocationMonths} tháng`,
       });
       return item;
+    });
+  }
+
+  /** Ghi giảm (hỏng, mất, thanh lý) khi chưa phân bổ hết: phần còn lại vào chi phí một lần, công cụ thôi phân bổ. */
+  async writeOff(id: string, dto: WriteOffDto, user: AuthUser) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "PrepaidItem" WHERE "id" = ${id} FOR UPDATE`;
+      const i = await tx.prepaidItem.findUnique({ where: { id }, include: { allocations: { orderBy: { period: 'desc' }, take: 1 } } });
+      if (!i) throw new NotFoundException('Không tìm thấy công cụ dụng cụ.');
+      if (i.status !== 'DANG_PHAN_BO') throw new BadRequestException(i.status === 'DA_GIAM' ? `${i.code} đã ghi giảm.` : `${i.code} đã phân bổ hết, không còn giá trị để ghi giảm.`);
+      const day = await documentDay(tx, dto.date, `Ghi giảm ${i.code}`, [['ngày bắt đầu phân bổ', toDay(i.startDate)]]);
+      const last = i.allocations[0]?.period;
+      if (last && last > day.slice(0, 7)) throw new BadRequestException(`${i.code} đã phân bổ đến tháng ${last.split('-').reverse().join('/')}: chọn ngày ghi giảm từ tháng đó trở đi.`);
+      const accountCode = dto.accountCode || i.expenseAccount;
+      await this.ledger.assertPostable(tx, [accountCode]);
+      const amount = i.cost.toNumber() - i.allocated.toNumber();
+      const w = await tx.prepaidWriteOff.create({ data: { itemId: id, date: fromDay(day)!, reason: dto.reason, amount, accountCode, createdById: user.id, createdByName: user.name } });
+      await tx.prepaidItem.update({ where: { id }, data: { status: 'DA_GIAM' } });
+      if (await this.ledger.isLedgerActive(tx, day)) {
+        await this.ledger.postEntry(tx, {
+          date: day, source: 'ASSET', refType: 'PrepaidWriteOff', refId: w.id, createdById: user.id, description: `Ghi giảm công cụ dụng cụ ${i.code} ${i.name}: ${dto.reason}`,
+          lines: [{ accountCode, debit: amount }, { accountCode: '242', credit: amount }],
+        });
+      }
+      await this.audit.log(tx, { action: 'prepaid_item.write_off', entityType: 'PrepaidItem', entityId: id, entityCode: i.code, summary: `Ghi giảm CCDC ${i.code} ${i.name}: ${vnd(amount)} vào TK ${accountCode} · ${dto.reason}` });
+      return { id: w.id, amount };
+    });
+  }
+
+  async undoWriteOff(id: string, user: AuthUser) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "PrepaidItem" WHERE "id" = ${id} FOR UPDATE`;
+      const w = await tx.prepaidWriteOff.findFirst({ where: { itemId: id, isCancelled: false }, include: { item: { select: { code: true } } } });
+      if (!w) throw new BadRequestException('Công cụ dụng cụ này chưa ghi giảm.');
+      const day = await documentDay(tx, toDay(w.date)!, `Huỷ ghi giảm ${w.item.code}`);
+      await this.ledger.reverseEntriesFor(tx, 'PrepaidWriteOff', w.id, { date: day, createdById: user.id, description: `Huỷ ghi giảm công cụ dụng cụ ${w.item.code}` });
+      await tx.prepaidWriteOff.update({ where: { id: w.id }, data: { isCancelled: true, cancelledAt: new Date() } });
+      await tx.prepaidItem.update({ where: { id }, data: { status: 'DANG_PHAN_BO' } });
+      await this.audit.log(tx, { action: 'prepaid_item.write_off_undo', entityType: 'PrepaidItem', entityId: id, entityCode: w.item.code, summary: `Huỷ ghi giảm CCDC ${w.item.code} (${vnd(w.amount)}), tiếp tục phân bổ` });
+      return { ok: true };
     });
   }
 
@@ -142,6 +191,20 @@ export class PrepaidItemsController {
   @Post()
   create(@Body() dto: PrepaidItemDto, @CurrentUser() user: AuthUser) {
     return this.svc.create(dto, user);
+  }
+
+  @RequirePermissions('accounting.manual')
+  @Post(':id/write-off')
+  @HttpCode(HttpStatus.OK)
+  writeOff(@Param('id') id: string, @Body() dto: WriteOffDto, @CurrentUser() user: AuthUser) {
+    return this.svc.writeOff(id, dto, user);
+  }
+
+  @RequirePermissions('accounting.manual')
+  @Post(':id/write-off/undo')
+  @HttpCode(HttpStatus.OK)
+  undoWriteOff(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.svc.undoWriteOff(id, user);
   }
 
   @RequirePermissions('accounting.manual')

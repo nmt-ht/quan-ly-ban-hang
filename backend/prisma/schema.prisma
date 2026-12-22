@@ -418,6 +418,76 @@ model Employee {
   createdAt       DateTime      @default(now())
 
   payrollLines PayrollLine[]
+  advances     Advance[]
+}
+
+// Tạm ứng nhân viên (TK 141), mã TU…. Chi tiền bằng một phiếu chi (Nợ 141 / Có tiền). Còn phải quyết toán = amount + chi thêm − đã chi tiêu − hoàn lại
+// của các lần quyết toán chưa huỷ; không lưu cột số dư.
+model Advance {
+  id            String      @id @default(uuid())
+  code          String      @unique
+  date          DateTime    @db.Date
+  employeeId    String
+  employee      Employee    @relation(fields: [employeeId], references: [id])
+  purpose       String
+  amount        Decimal
+  dueDate       DateTime?   @db.Date // hạn quyết toán
+  voucherId     String      @unique
+  voucher       CashVoucher @relation("AdvanceVoucher", fields: [voucherId], references: [id])
+  isCancelled   Boolean     @default(false)
+  cancelReason  String?
+  cancelledAt   DateTime?
+  createdById   String
+  createdByName String
+  createdAt     DateTime    @default(now())
+
+  settlements AdvanceSettlement[]
+
+  @@index([employeeId])
+}
+
+// Một lần quyết toán tạm ứng: chứng từ chi tiêu (Nợ chi phí, 133 / Có 141), tiền thừa hoàn lại (phiếu thu) hoặc chi thêm phần thiếu (phiếu chi).
+model AdvanceSettlement {
+  id            String       @id @default(uuid())
+  advanceId     String
+  advance       Advance      @relation(fields: [advanceId], references: [id])
+  date          DateTime     @db.Date
+  spent         Decimal // tổng đã chi tiêu, gồm thuế
+  refund        Decimal      @default(0) // nhân viên nộp lại
+  topUp         Decimal      @default(0) // công ty chi thêm
+  note          String?
+  voucherId     String?      @unique
+  voucher       CashVoucher? @relation("AdvanceSettlementVoucher", fields: [voucherId], references: [id])
+  isCancelled   Boolean      @default(false)
+  cancelReason  String?
+  cancelledAt   DateTime?
+  createdById   String
+  createdByName String
+  createdAt     DateTime     @default(now())
+
+  lines AdvanceSettlementLine[]
+
+  @@index([advanceId])
+  @@index([date])
+}
+
+model AdvanceSettlementLine {
+  id            String            @id @default(uuid())
+  settlementId  String
+  settlement    AdvanceSettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  sortOrder     Int
+  accountCode   String
+  description   String?
+  amount        Decimal // chưa thuế
+  vatRate       Decimal           @default(0)
+  vat           Decimal           @default(0)
+  invoiceSeries String?
+  invoiceNo     String?
+  invoiceDate   DateTime?         @db.Date
+  sellerName    String?
+  sellerTaxCode String?
+
+  @@index([settlementId])
 }
 
 // Tham số tính lương — một dòng duy nhất, sửa ở Thiết lập lương (quy định đổi theo thời gian).
@@ -1082,13 +1152,17 @@ model CashVoucher {
   salesOrderDeliveryId String?
   salesOrderDelivery   SalesOrderDelivery? @relation(fields: [salesOrderDeliveryId], references: [id])
 
-  allocations     CashAllocation[]
+  allocations       CashAllocation[]
   // Chuyển tiền nội bộ: hai phiếu (chi ở quỹ đi, thu ở quỹ đến) thuộc một CashTransfer; đối chiếu sao kê khớp một dòng sao kê.
-  transferOut     CashTransfer?      @relation("TransferOut")
-  transferIn      CashTransfer?      @relation("TransferIn")
-  statementLine   BankStatementLine?
+  transferOut       CashTransfer?      @relation("TransferOut")
+  transferIn        CashTransfer?      @relation("TransferIn")
+  statementLine     BankStatementLine?
   // Kiểm kê quỹ: phiếu xử lý chênh lệch thừa / thiếu quỹ của một biên bản (CashCount.resolutionVoucher).
-  countResolution CashCount?         @relation("CashCountResolution")
+  countResolution   CashCount?         @relation("CashCountResolution")
+  // Tạm ứng: phiếu chi tạm ứng, phiếu thu hoàn ứng hoặc chi thêm khi quyết toán; tiền thanh lý tài sản cố định.
+  advance           Advance?           @relation("AdvanceVoucher")
+  advanceSettlement AdvanceSettlement? @relation("AdvanceSettlementVoucher")
+  assetDisposal     AssetDisposal?     @relation("AssetDisposalVoucher")
 
   @@index([salesOrderId])
   @@index([salesOrderDeliveryId])
@@ -1211,6 +1285,8 @@ enum JournalSource {
   STOCKTAKE
   PAYMENT_DISCOUNT
   COSTING
+  ADVANCE
+  ASSET
   PAYROLL
   CLOSING
   CIT
@@ -1315,11 +1391,42 @@ model FixedAsset {
   createdAt        DateTime         @default(now())
 
   depreciations DepreciationEntry[]
+  disposals     AssetDisposal[]
+}
+
+// Thanh lý, nhượng bán, ghi giảm một tài sản cố định. Bút toán (refType AssetDisposal): Nợ 214 hao mòn, Nợ 811 giá trị còn lại / Có 211 nguyên giá;
+// tiền thu được là một phiếu thu (Có 711), thuế GTGT đầu ra tách Nợ 711 / Có 3331. Mỗi tài sản có tối đa một lần còn hiệu lực.
+model AssetDisposal {
+  id            String       @id @default(uuid())
+  assetId       String
+  asset         FixedAsset   @relation(fields: [assetId], references: [id])
+  date          DateTime     @db.Date
+  reason        String
+  remaining     Decimal // giá trị còn lại tại ngày thanh lý
+  proceeds      Decimal      @default(0) // tiền thu được, chưa thuế
+  vatRate       Decimal      @default(0)
+  vat           Decimal      @default(0)
+  buyerName     String?
+  buyerTaxCode  String?
+  invoiceSeries String?
+  invoiceNo     String?
+  voucherId     String?      @unique
+  voucher       CashVoucher? @relation("AssetDisposalVoucher", fields: [voucherId], references: [id])
+  isCancelled   Boolean      @default(false)
+  cancelReason  String?
+  cancelledAt   DateTime?
+  createdById   String
+  createdByName String
+  createdAt     DateTime     @default(now())
+
+  @@index([assetId])
+  @@index([date])
 }
 
 enum PrepaidStatus {
   DANG_PHAN_BO // còn phân bổ
   HET_PHAN_BO // đã phân bổ hết
+  DA_GIAM // hỏng, mất, thanh lý: phần chưa phân bổ đã ghi hết vào chi phí
 }
 
 // Công cụ dụng cụ / chi phí trả trước — ghi nhận vào TK 242 rồi phân bổ đều theo tháng vào chi phí.
@@ -1340,6 +1447,25 @@ model PrepaidItem {
   createdAt        DateTime      @default(now())
 
   allocations PrepaidAllocation[]
+  writeOffs   PrepaidWriteOff[]
+}
+
+// Ghi giảm công cụ dụng cụ trước khi phân bổ hết: phần còn lại vào chi phí một lần (Nợ TK chi phí / Có 242). Bút toán refType PrepaidWriteOff.
+model PrepaidWriteOff {
+  id            String      @id @default(uuid())
+  itemId        String
+  item          PrepaidItem @relation(fields: [itemId], references: [id])
+  date          DateTime    @db.Date
+  reason        String
+  amount        Decimal
+  accountCode   String
+  isCancelled   Boolean     @default(false)
+  cancelledAt   DateTime?
+  createdById   String
+  createdByName String
+  createdAt     DateTime    @default(now())
+
+  @@index([itemId])
 }
 
 // Một lần phân bổ của một khoản trong một tháng (period = 'YYYY-MM') — chống phân bổ trùng.

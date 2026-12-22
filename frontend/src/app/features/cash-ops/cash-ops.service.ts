@@ -3,7 +3,7 @@ import { ApiService, upsertById } from '../../core/api/api.service';
 import { DataStore } from '../../core/services/data-store.service';
 import { CashAccount, CashVoucher } from '../../core/models/domain.models';
 import {
-  CashCountInput, CashCountView, CashFlowView, CashTransferInput, CashTransferView, CountResolution, ReconciliationView, StatementRowInput,
+  AdvanceInput, AdvanceSettlementInput, AdvanceView, CashCountInput, CashCountView, CashFlowView, CashTransferInput, CashTransferView, CountResolution, ReconciliationView, StatementRowInput,
 } from '../../core/models/cash-ops.models';
 
 /** Chuyển tiền nội bộ, kiểm kê quỹ, đối chiếu sao kê ngân hàng và lưu chuyển tiền tệ. */
@@ -52,8 +52,8 @@ export class CashOpsService {
     return this.api.post<CashCountView>('/cash-counts', dto);
   }
 
-  /** Số dư các quỹ và phiếu xử lý chênh lệch đã đổi: đọc lại để màn hình Thu, chi tiền thấy ngay. */
-  private async refreshCount(...voucherCodes: (string | undefined)[]): Promise<void> {
+  /** Số dư các quỹ và các phiếu vừa lập hoặc huỷ: đọc lại để màn hình Thu, chi tiền thấy ngay. */
+  async refreshCount(...voucherCodes: (string | undefined)[]): Promise<void> {
     const codes = voucherCodes.filter((c): c is string => !!c);
     const [accounts, vouchers] = await Promise.all([
       this.api.get<CashAccount[]>('/cash-accounts'),
@@ -81,6 +81,39 @@ export class CashOpsService {
     const out = await this.api.post<CashCountView>(`/cash-counts/${c.id}/unresolve`, { reason });
     await this.refreshCount(c.resolutionVoucherCode);
     return out;
+  }
+
+  // ---------- tạm ứng nhân viên ----------
+  advances() {
+    return this.api.get<AdvanceView[]>('/advances');
+  }
+
+  advanceEmployees() {
+    return this.api.get<{ id: string; code: string; name: string }[]>('/advances/employees');
+  }
+
+  async createAdvance(dto: AdvanceInput) {
+    const a = await this.api.post<AdvanceView>('/advances', dto);
+    await this.refreshCount(a.voucherCode);
+    return a;
+  }
+
+  async settleAdvance(id: string, dto: AdvanceSettlementInput) {
+    const a = await this.api.post<AdvanceView>(`/advances/${id}/settlements`, dto);
+    await this.refreshCount(...a.settlements.map((s) => s.voucherCode));
+    return a;
+  }
+
+  async cancelSettlement(id: string, reason?: string) {
+    const a = await this.api.post<AdvanceView>(`/advances/settlements/${id}/cancel`, { reason });
+    await this.refreshCount(...a.settlements.map((s) => s.voucherCode));
+    return a;
+  }
+
+  async cancelAdvance(id: string, reason?: string) {
+    const a = await this.api.post<AdvanceView>(`/advances/${id}/cancel`, { reason });
+    await this.refreshCount(a.voucherCode);
+    return a;
   }
 
   // ---------- đối chiếu sao kê ----------

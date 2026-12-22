@@ -43,7 +43,7 @@ export class VatService {
   /** Bảng kê hoá đơn bán ra: hoá đơn điện tử ĐÃ phát hành trong kỳ (hoá đơn bị thay thế không tính; điều chỉnh giảm ghi số âm). */
   async outputs(fromQ?: string, toQ?: string) {
     const r = range(fromQ, toQ);
-    const [invoices, batches] = await Promise.all([
+    const [invoices, batches, disposals] = await Promise.all([
       this.prisma.eInvoice.findMany({
         where: { status: 'ISSUED', issueDate: { gte: r.gte, lt: r.lt } },
         include: { order: { select: { code: true } } },
@@ -52,6 +52,8 @@ export class VatService {
       this.prisma.eInvoiceBatch.findMany({
         where: { status: 'ISSUED', issueDate: { gte: r.gte, lt: r.lt } }, include: { _count: { select: { items: true } } }, orderBy: [{ issueDate: 'asc' }, { createdAt: 'asc' }],
       }),
+      // Nhượng bán tài sản cố định: hoá đơn ghi trên lần thanh lý (chưa ghi số hoá đơn thì nằm ở phần chênh lệch với sổ cái).
+      this.prisma.assetDisposal.findMany({ where: { isCancelled: false, invoiceNo: { not: null }, date: { gte: r.gte, lt: r.lt } }, include: { asset: { select: { code: true } } } }),
     ]);
     const rows = invoices.map((i) => {
       const taxable = num(i.taxable), vat = num(i.vat);
@@ -73,6 +75,13 @@ export class VatService {
         buckets: groups.map((g) => ({ rate: /^\d+$/.test(g.vat) ? Number(g.vat) : -1, taxable: g.taxable, vat: g.vatAmount })).sort((x, y) => x.rate - y.rate),
       });
     }
+    for (const d of disposals) {
+      const taxable = num(d.proceeds), vat = num(d.vat);
+      rows.push({
+        id: d.id, kind: 'ORIGINAL', templateCode: '1', series: d.invoiceSeries ?? '', number: d.invoiceNo, date: toDay(d.date)!, buyerName: d.buyerName ?? '', buyerTaxCode: d.buyerTaxCode ?? '',
+        orderCode: d.asset.code, taxable, vat, total: taxable + vat, buckets: [{ rate: num(d.vatRate), taxable, vat }],
+      });
+    }
     rows.sort((a, b) => a.date.localeCompare(b.date));
     const buckets = mergeBuckets(rows.map((x) => x.buckets));
     return { from: r.from, to: r.to, rows, buckets, totals: { taxable: sum(buckets, 'taxable'), vat: sum(buckets, 'vat'), total: rows.reduce((s, x) => s + x.total, 0) } };
@@ -85,7 +94,7 @@ export class VatService {
   async inputs(fromQ?: string, toQ?: string) {
     const r = range(fromQ, toQ);
     const inRange = { gte: r.gte, lt: r.lt };
-    const [receipts, bills, returns] = await Promise.all([
+    const [receipts, bills, returns, advances] = await Promise.all([
       this.prisma.purchaseOrderReceipt.findMany({
         where: { OR: [{ invoiceNo: { not: null }, invoiceDate: inRange }, { invoiceNo: { not: null }, invoiceDate: null, date: inRange }, { invoiceNo: null, date: inRange }] },
         include: { order: { select: { code: true, supplier: { select: { id: true, code: true, name: true, taxCode: true } } } } },
@@ -101,6 +110,11 @@ export class VatService {
         include: { order: { select: { code: true, supplier: { select: { id: true, code: true, name: true, taxCode: true } } } }, lines: { include: { orderLine: { select: { vatRate: true } } } } },
         orderBy: [{ date: 'asc' }, { code: 'asc' }],
       }),
+      // Hoá đơn nhân viên mang về khi quyết toán tạm ứng (dòng có thuế bắt buộc có số hoá đơn).
+      this.prisma.advanceSettlementLine.findMany({
+        where: { invoiceNo: { not: null }, settlement: { isCancelled: false }, OR: [{ invoiceDate: inRange }, { invoiceDate: null, settlement: { date: inRange } }] },
+        include: { settlement: { select: { date: true, advance: { select: { code: true } } } } }, orderBy: [{ settlement: { date: 'asc' } }, { sortOrder: 'asc' }],
+      }),
     ]);
 
     // Lần nhận cũ chưa lưu tách thuế: lấy thuế 133 từ bút toán của chính lần nhận đó (nếu sổ cái đã ghi).
@@ -115,7 +129,7 @@ export class VatService {
     }
 
     type Item = {
-      source: 'NHAN_HANG' | 'HOA_DON_MUA'; ref: string; date: string; supplierId: string; supplierName: string; supplierTaxCode: string;
+      source: 'NHAN_HANG' | 'HOA_DON_MUA' | 'TAM_UNG'; ref: string; date: string; supplierId: string; supplierName: string; supplierTaxCode: string;
       series: string | null; no: string | null; invoiceDate: string | null; buckets: TaxBucket[]; known: boolean;
     };
     const items: Item[] = [];
@@ -142,6 +156,14 @@ export class VatService {
       items.push({
         source: 'HOA_DON_MUA', ref: b.code, date: toDay(b.date)!, supplierId: b.supplier.id, supplierName: b.supplier.name, supplierTaxCode: b.supplier.taxCode ?? '',
         series: b.invoiceSeries, no: b.invoiceNo, invoiceDate: toDay(b.invoiceDate), buckets, known: true,
+      });
+    }
+
+    for (const l of advances) {
+      const seller = l.sellerName ?? '', taxCode = l.sellerTaxCode ?? '';
+      items.push({
+        source: 'TAM_UNG', ref: l.settlement.advance.code, date: toDay(l.settlement.date)!, supplierId: `TU:${taxCode || seller}`, supplierName: seller, supplierTaxCode: taxCode,
+        series: l.invoiceSeries, no: l.invoiceNo, invoiceDate: toDay(l.invoiceDate), buckets: [{ rate: num(l.vatRate), taxable: num(l.amount), vat: num(l.vat) }], known: true,
       });
     }
 
@@ -224,11 +246,11 @@ export class VatService {
     // Lọc theo chứng từ gốc (refType), không theo `source`: bút toán đảo khi huỷ mang source REVERSAL nhưng cùng refType với bút toán gốc,
     // nên chỉ lọc theo refType mới trừ đúng phần đã huỷ.
     const salesLines = await this.prisma.journalLine.aggregate({
-      where: { accountCode: '3331', entry: { date: { gte: r.gte, lt: r.lt }, refType: { in: ['SalesOrderDelivery', 'SalesReturn', 'SalesAllowance'] } } }, _sum: { debit: true, credit: true },
+      where: { accountCode: '3331', entry: { date: { gte: r.gte, lt: r.lt }, refType: { in: ['SalesOrderDelivery', 'SalesReturn', 'SalesAllowance', 'AssetDisposal'] } } }, _sum: { debit: true, credit: true },
     });
     const ledgerOutput = num(salesLines._sum.credit) - num(salesLines._sum.debit);
     const purchaseLines = await this.prisma.journalLine.aggregate({
-      where: { accountCode: '133', entry: { date: { gte: r.gte, lt: r.lt }, refType: { in: ['PurchaseOrderReceipt', 'PurchaseBill', 'PurchaseReturn'] } } }, _sum: { debit: true, credit: true },
+      where: { accountCode: '133', entry: { date: { gte: r.gte, lt: r.lt }, refType: { in: ['PurchaseOrderReceipt', 'PurchaseBill', 'PurchaseReturn', 'AdvanceSettlement'] } } }, _sum: { debit: true, credit: true },
     });
     const ledgerInput = num(purchaseLines._sum.debit) - num(purchaseLines._sum.credit);
 

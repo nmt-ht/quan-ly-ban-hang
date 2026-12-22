@@ -53,6 +53,7 @@ export const NAV_GROUPS: NavGroup[] = [
   { label: 'Quỹ & ngân hàng', icon: 'cash', hub: '/so-do/quy', links: [
     { label: 'Thu, chi tiền', path: '/thu-chi', icon: 'cash' },
     { label: 'Chuyển tiền nội bộ', path: '/thu-chi/chuyen-tien', icon: 'arrows-inout' },
+    { label: 'Tạm ứng nhân viên', path: '/thu-chi/tam-ung', icon: 'customers' },
     { label: 'Kiểm kê quỹ', path: '/thu-chi/kiem-ke-quy', icon: 'table' },
     { label: 'Đối chiếu ngân hàng', path: '/thu-chi/doi-chieu-ngan-hang', icon: 'ledger-in' },
     { label: 'Phân tích tuổi nợ', path: '/cong-no/tuoi-no', icon: 'hourglass' },

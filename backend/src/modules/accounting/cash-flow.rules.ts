@@ -12,6 +12,8 @@ export interface FlowLine {
   accountCode: string;
   debit: number;
   credit: number;
+  /** Chỉ tiêu đã biết từ chứng từ gốc (tiền thanh lý tài sản cố định: 22), không suy từ tài khoản đối ứng. */
+  indicator?: string;
 }
 
 /** Chỉ tiêu của mẫu B03-DNN (phương pháp trực tiếp) và nhãn. */
@@ -87,7 +89,7 @@ export function classifyEntries(entries: FlowLine[][]): FlowResult {
       if (isCash(l.accountCode)) continue;
       const amount = l.credit - l.debit;
       if (amount === 0) continue;
-      const code = indicatorOf(l.accountCode, amount);
+      const code = l.indicator ?? indicatorOf(l.accountCode, amount);
       sums[code] = (sums[code] ?? 0) + amount;
       detail[code] ??= {};
       detail[code][l.accountCode] = (detail[code][l.accountCode] ?? 0) + amount;
