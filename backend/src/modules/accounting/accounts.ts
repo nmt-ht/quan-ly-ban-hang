@@ -16,8 +16,8 @@ const KINDS: AccountKind[] = ['TAI_SAN', 'NO_PHAI_TRA', 'VON_CSH', 'DOANH_THU', 
 const SIDES: NormalSide[] = ['NO', 'CO'];
 /** TK chuẩn mà phần mềm tự ghi sổ (bán hàng, mua hàng, kho, lương, thuế, kết chuyển): không cho ngừng dùng. */
 const AUTO_POSTED = new Set([
-  '111', '112', '113', '131', '133', '154', '155', '156', '214', '242', '331', '3331', '3334', '3335', '334',
-  '3382', '3383', '3384', '3385', '421', '511', '5213', '632', '642', '821', '911',
+  '111', '112', '113', '131', '133', '1381', '154', '155', '156', '214', '242', '331', '3331', '3334', '3335', '334',
+  '3381', '3382', '3383', '3384', '3385', '421', '511', '5211', '5213', '632', '635', '642', '711', '821', '911',
 ]);
 const ACCOUNT_FIELDS = { name: 'Tên', kind: 'Loại', normalSide: 'Dư thường', parentCode: 'TK cha', isDetail: 'Chi tiết' };
 

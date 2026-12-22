@@ -27,6 +27,7 @@ import { PeriodClosingController, PeriodClosingService } from './period-closing.
 import { CorporateTaxController, CorporateTaxService } from './corporate-tax.js';
 import { StatementsController, StatementsService } from './statements.js';
 import { StockBookController, StockBookService } from './stock-book.js';
+import { CostingController, CostingService } from './costing.js';
 import { PartnerOpeningsController, PartnerOpeningsService } from './partner-openings.js';
 import { AccountsController, AccountsService } from './accounts.js';
 
@@ -324,6 +325,8 @@ export class AccountingService {
       if (entry.isReversal) throw new NotFoundException('Không thể đảo một bút toán đảo.');
       if (entry.source === 'CIT') throw new BadRequestException('Bút toán thuế TNDN không đảo riêng lẻ được: dùng Huỷ ở Kế toán › Thuế TNDN.');
       if (entry.source === 'CLOSING') throw new BadRequestException('Bút toán kết chuyển không đảo riêng lẻ được: dùng Huỷ kết chuyển ở Kế toán › Kết chuyển cuối kỳ.');
+      if (entry.source === 'COSTING') throw new BadRequestException('Bút toán điều chỉnh giá xuất kho không đảo riêng lẻ được: dùng Huỷ tính giá ở Kế toán › Tính giá xuất kho.');
+      if (entry.source === 'STOCKTAKE') throw new BadRequestException('Bút toán kiểm kê không đảo riêng lẻ được: huỷ xử lý chênh lệch hoặc huỷ phiếu kiểm kê ở Kho › Chứng từ kho.');
       const day = toDay(entry.date)!;
       await this.ledger.postEntry(tx, {
         date: day, source: 'REVERSAL', refType: entry.refType ?? 'JournalEntry', refId: entry.refId ?? entry.id,
@@ -422,8 +425,8 @@ export class AccountingController {
 }
 
 @Module({
-  controllers: [AccountingController, AccountsController, PeriodClosingController, CorporateTaxController, StatementsController, FixedAssetsController, PrepaidItemsController, ProductionCostsController, EmployeesController, PayrollController, BooksController, VatController, CashFlowController, StockBookController, PartnerOpeningsController],
-  providers: [AccountingService, AccountsService, PeriodClosingService, CorporateTaxService, StatementsService, LedgerService, FixedAssetsService, PrepaidItemsService, ProductionAccountingService, ProductionCostsService, PayrollService, BooksService, VatService, CashFlowService, StockBookService, PartnerOpeningsService],
+  controllers: [AccountingController, AccountsController, PeriodClosingController, CorporateTaxController, StatementsController, FixedAssetsController, PrepaidItemsController, ProductionCostsController, EmployeesController, PayrollController, BooksController, VatController, CashFlowController, StockBookController, PartnerOpeningsController, CostingController],
+  providers: [AccountingService, AccountsService, PeriodClosingService, CorporateTaxService, StatementsService, LedgerService, FixedAssetsService, PrepaidItemsService, ProductionAccountingService, ProductionCostsService, PayrollService, BooksService, VatService, CashFlowService, StockBookService, PartnerOpeningsService, CostingService],
   exports: [LedgerService, ProductionAccountingService],
 })
 export class AccountingModule {}

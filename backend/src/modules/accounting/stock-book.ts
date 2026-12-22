@@ -41,7 +41,7 @@ export class StockBookService {
           WHERE NOT v."isCancelled" AND v."type" <> 'CHUYEN' AND v."date" < ${end}
         ) x
         UNION ALL
-        SELECT a."productId", b."date" AS d, 0 AS q, CASE WHEN b."isCancelled" THEN a."undoneToCogs" ELSE a."toStock" END AS v, TRUE AS comes, FALSE AS missing
+        SELECT a."productId", b."date" AS d, 0 AS q, COALESCE(a."costedValue", CASE WHEN b."isCancelled" THEN a."undoneToCogs" ELSE a."toStock" END) AS v, TRUE AS comes, FALSE AS missing
         FROM "PurchaseCostAllocation" a JOIN "PurchaseBill" b ON b."id" = a."billId"
         WHERE b."date" < ${end}
       ) m
@@ -106,20 +106,23 @@ export class StockBookService {
       }),
       this.prisma.purchaseCostAllocation.findMany({ where: { productId: id, bill: { date: inside } }, include: { bill: { select: { code: true, date: true, createdAt: true, isCancelled: true, description: true } } } }),
     ]);
+    // Phiếu kiểm kê đã ghi sổ thì có TK đối ứng 1381 / 3381; phiếu trước khi có phần ghi sổ kiểm kê thì để trống.
+    const counted = lines.filter((l) => l.voucher.type === 'KIEM_KE').map((l) => l.voucher.id);
+    const posted = new Set((counted.length ? await this.prisma.journalEntry.findMany({ where: { refType: 'WarehouseVoucher', refId: { in: counted } }, select: { refId: true } }) : []).map((e) => e.refId));
     const moves: StockMove[] = [
       ...lines.filter((l) => l.delta.toNumber() !== 0).map((l): StockMove => {
         const v = l.voucher;
         const quantity = l.delta.toNumber() * (v.type === 'XUAT' ? -1 : 1);
         return {
           date: toDay(v.date)!, at: v.createdAt.getTime(), code: v.code, link: v.id, description: v.reason ?? '',
-          counterAccount: counterAccountOf({ type: v.type, purchase: !!v.purchaseOrderId, sale: !!(v.salesOrderId || v.deliveryTripId), production: !!v.productionOrderId }),
+          counterAccount: counterAccountOf({ type: v.type, purchase: !!v.purchaseOrderId, sale: !!(v.salesOrderId || v.deliveryTripId), production: !!v.productionOrderId, stocktake: posted.has(v.id) ? quantity : 0 }),
           quantity, value: Math.sign(quantity) * Math.round(Math.abs(quantity) * (l.unitCost?.toNumber() ?? 0)),
         };
       }),
       ...costs.map((a): StockMove => ({
         date: toDay(a.bill.date)!, at: a.bill.createdAt.getTime(), code: a.bill.code, link: null, quantity: 0,
         description: a.bill.isCancelled ? 'Chi phí mua hàng đã huỷ: phần đã theo hàng bán ra' : `Chi phí mua hàng phân bổ${a.bill.description ? ` (${a.bill.description})` : ''}`,
-        counterAccount: a.bill.isCancelled ? '632' : '331', value: (a.bill.isCancelled ? a.undoneToCogs : a.toStock).toNumber(),
+        counterAccount: a.bill.isCancelled ? '632' : '331', value: (a.costedValue ?? (a.bill.isCancelled ? a.undoneToCogs : a.toStock)).toNumber(),
       })).filter((m) => m.value !== 0),
     ];
     const book = stockBook({ quantity: r4(sums?.openQ ?? 0), value: sums?.openV ?? 0 }, moves);

@@ -13,7 +13,7 @@ import { DataStore } from '../../../core/services/data-store.service';
 import { DebtService } from '../../../core/services/debt.service';
 import { CostService } from '../../../core/services/cost.service';
 import { AuthService } from '../../../core/services/auth.service';
-import { Product, Quotation, SaleType, SalesAllowance, SalesOrder, SalesOrderLine, SalesReturn } from '../../../core/models/domain.models';
+import { PaymentDiscount, Product, Quotation, SaleType, SalesAllowance, SalesOrder, SalesOrderLine, SalesReturn } from '../../../core/models/domain.models';
 import { NavIconComponent } from '../../../layout/nav-icon/nav-icon.component';
 import { CopyButtonComponent } from '../../../shared/copy-button/copy-button.component';
 import { MoneyInputDirective } from '../../../shared/money-input.directive';
@@ -44,7 +44,7 @@ import { activePromotions, applyLinePromotions, orderDiscountFor } from '../prom
 import { HasUnsavedChanges, isSaveShortcut, warnBeforeUnload } from '../../../core/guards/unsaved-changes.guard';
 import { DeliverDialogComponent } from '../deliver-dialog/deliver-dialog.component';
 import { ReturnDialogComponent } from '../return-dialog/return-dialog.component';
-import { AllowanceDialogComponent } from '../allowance-dialog/allowance-dialog.component';
+import { ALLOWANCE_LABEL, AllowanceDialogComponent } from '../allowance-dialog/allowance-dialog.component';
 import { ApiService, errorText } from '../../../core/api/api.service';
 import { AllowedLinkDirective } from '../../../shared/allowed-link.directive';
 import { AuditHistoryComponent } from '../../../shared/audit/audit-history.component';
@@ -978,6 +978,7 @@ export class SalesOrderVoucherComponent implements HasUnsavedChanges {
 
   // ---------- giảm giá hàng bán ----------
   readonly allowances = computed(() => [...(this.order()?.allowances ?? [])].sort((a, b) => b.code.localeCompare(a.code)));
+  readonly allowanceLabel = ALLOWANCE_LABEL;
   readonly activeAllowances = computed(() => this.allowances().filter((a) => !a.isCancelled).length);
 
   openAllowance(): void {
@@ -999,13 +1000,49 @@ export class SalesOrderVoucherComponent implements HasUnsavedChanges {
     const id = this.id();
     if (!id) return;
     const done = await this.dialogs.form({
-      title: `Huỷ phiếu giảm giá ${a.code}?`,
+      title: `Huỷ phiếu ${ALLOWANCE_LABEL[a.kind].toLowerCase()} ${a.code}?`,
       message: `Công nợ phải thu và doanh thu tăng lại ${this.money(a.amount)}.`,
-      confirmLabel: 'Huỷ phiếu giảm giá', cancelLabel: 'Không huỷ', tone: 'danger',
+      confirmLabel: 'Huỷ phiếu', cancelLabel: 'Không huỷ', tone: 'danger',
       fields: [{ key: 'reason', label: 'Lý do huỷ', type: 'textarea', placeholder: 'Không bắt buộc', maxLength: 300 }],
       run: (v) => this.orders.cancelAllowance(id, a.id, v['reason']),
     });
-    if (done) this.toast.success('Đã huỷ phiếu giảm giá ' + a.code + '; công nợ phải thu và doanh thu tăng lại ' + this.money(a.amount) + '.');
+    if (done) this.toast.success('Đã huỷ phiếu ' + a.code + '; công nợ phải thu và doanh thu tăng lại ' + this.money(a.amount) + '.');
+  }
+
+  // ---------- Chiết khấu thanh toán ----------
+  readonly paymentDiscounts = computed(() => [...(this.order()?.paymentDiscounts ?? [])].sort((a, b) => b.code.localeCompare(a.code)));
+  readonly canDiscountPayment = this.auth.can('debt.adjust');
+
+  async askPaymentDiscount(): Promise<void> {
+    const o = this.order();
+    const owed = this.debtEntry()?.remaining ?? 0;
+    if (!o || owed <= 0) return;
+    const today = isoDay(new Date());
+    let code = '';
+    const done = await this.dialogs.form({
+      title: `Chiết khấu thanh toán đơn ${o.code}`,
+      message: `Khách trả tiền sớm được bớt một phần số còn nợ (đang nợ ${this.money(owed)}). Doanh thu, thuế và hoá đơn giữ nguyên.`,
+      confirmLabel: 'Ghi chiết khấu', tone: 'primary',
+      fields: [
+        { key: 'date', label: 'Ngày chiết khấu', type: 'date', required: true, value: today, min: o.orderDate, max: today },
+        { key: 'amount', label: 'Số tiền chiết khấu (đ)', type: 'number', required: true, hint: `Tối đa ${this.money(owed)}` },
+        { key: 'reason', label: 'Lý do', required: true, value: 'Khách thanh toán trước hạn', maxLength: 300 },
+      ],
+      run: async (v) => { code = (await this.orders.createPaymentDiscount(o.id, { date: v['date'], amount: Math.round(Number(v['amount'])), reason: v['reason'].trim() })).code; },
+    });
+    if (done) this.toast.success(`Đã ghi chiết khấu thanh toán ${code}, công nợ của đơn giảm theo.`);
+  }
+
+  async askCancelPaymentDiscount(d: PaymentDiscount): Promise<void> {
+    const id = this.id();
+    if (!id) return;
+    const done = await this.dialogs.form({
+      title: `Huỷ chiết khấu thanh toán ${d.code}?`, message: `Khách nợ lại ${this.money(d.amount)}.`,
+      confirmLabel: 'Huỷ chiết khấu', cancelLabel: 'Không huỷ', tone: 'danger',
+      fields: [{ key: 'reason', label: 'Lý do huỷ', type: 'textarea', placeholder: 'Không bắt buộc', maxLength: 300 }],
+      run: (v) => this.orders.cancelPaymentDiscount(id, d.id, v['reason']),
+    });
+    if (done) this.toast.success(`Đã huỷ chiết khấu thanh toán ${d.code}.`);
   }
 
   // Phiếu xuất kho của đơn: new ones carry salesOrderId; demo ones mention the order / its trip.

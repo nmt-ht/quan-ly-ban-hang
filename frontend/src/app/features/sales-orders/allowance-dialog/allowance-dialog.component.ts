@@ -1,7 +1,7 @@
 import { Component, ElementRef, computed, input, output, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DataStore } from '../../../core/services/data-store.service';
-import { SalesOrder } from '../../../core/models/domain.models';
+import { AllowanceKind, SalesOrder } from '../../../core/models/domain.models';
 import { NavIconComponent } from '../../../layout/nav-icon/nav-icon.component';
 import { isoDay } from '../../../shared/period';
 import { formatVnd } from '../../../shared/format.util';
@@ -23,7 +23,10 @@ interface AllowanceRow {
 }
 
 /** Common reasons, offered as suggestions — any text is accepted. */
-const REASONS = ['Hàng xước, lỗi nhẹ vẫn dùng được', 'Giao chậm', 'Sai lệch quy cách, kích thước', 'Chiết khấu cho khách quen'];
+const REASONS = ['Hàng xước, lỗi nhẹ vẫn dùng được', 'Giao chậm', 'Sai lệch quy cách, kích thước'];
+const DISCOUNT_REASONS = ['Đạt doanh số tháng', 'Mua số lượng lớn', 'Chiết khấu cho khách quen'];
+
+export const ALLOWANCE_LABEL: Record<AllowanceKind, string> = { GIAM_GIA: 'Giảm giá hàng bán', CHIET_KHAU_TM: 'Chiết khấu thương mại' };
 
 // "Giảm giá hàng bán": hạ giá phần hàng khách đã nhận, không có hàng đi hay về. Giá trị giảm (chưa thuế, rồi cộng thuế theo thuế
 // suất của dòng) giảm công nợ phải thu, doanh thu và thuế GTGT đầu ra vào ngày lập (see SalesOrderService.createAllowance).
@@ -39,7 +42,9 @@ export class AllowanceDialogComponent {
   readonly allowed = output<string>();
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
 
-  readonly reasons = REASONS;
+  readonly kind = signal<AllowanceKind>('GIAM_GIA');
+  readonly kinds = (Object.keys(ALLOWANCE_LABEL) as AllowanceKind[]).map((value) => ({ value, label: ALLOWANCE_LABEL[value] }));
+  readonly reasons = computed(() => (this.kind() === 'GIAM_GIA' ? REASONS : DISCOUNT_REASONS));
   readonly rows = signal<AllowanceRow[]>([]);
   readonly date = signal(isoDay(new Date()));
   readonly reason = signal('');
@@ -60,6 +65,7 @@ export class AllowanceDialogComponent {
     const o = this.order();
     const products = new Map(this.data.products().map((p) => [p.id, p]));
     this.rows.set([]);
+    this.kind.set('GIAM_GIA');
     this.date.set(this.today);
     this.reason.set('');
     this.note.set('');
@@ -112,9 +118,9 @@ export class AllowanceDialogComponent {
   readonly value = computed(() => this.taxable() + this.vat());
   readonly issues = computed(() => {
     const out: string[] = [];
-    if (!this.date()) out.push('Chọn ngày giảm giá');
-    else if (this.date() > this.today) out.push('Ngày giảm giá không được sau hôm nay');
-    if (!this.reason().trim()) out.push('Nhập lý do giảm giá');
+    if (!this.date()) out.push('Chọn ngày lập phiếu');
+    else if (this.date() > this.today) out.push('Ngày lập phiếu không được sau hôm nay');
+    if (!this.reason().trim()) out.push('Nhập lý do');
     this.rows().forEach((r) => {
       const e = this.rowError(r);
       if (e) out.push(`${r.productCode}: ${e}`);
@@ -131,6 +137,7 @@ export class AllowanceDialogComponent {
     let r;
     try {
       r = await this.orders.createAllowance(this.order().id, {
+        kind: this.kind(),
         date: this.date(),
         reason: this.reason().trim(),
         note: this.note().trim() || undefined,
@@ -143,6 +150,6 @@ export class AllowanceDialogComponent {
       this.busy.set(false);
     }
     this.close();
-    this.allowed.emit(`Đã lập phiếu giảm giá ${r.code} — công nợ phải thu giảm ${formatVnd(r.amount)}, doanh thu giảm ${formatVnd(r.taxable)} (chưa thuế).`);
+    this.allowed.emit(`Đã lập phiếu ${ALLOWANCE_LABEL[r.kind].toLowerCase()} ${r.code} — công nợ phải thu giảm ${formatVnd(r.amount)}, doanh thu giảm ${formatVnd(r.taxable)} (chưa thuế).`);
   }
 }

@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { DataStore } from '../../core/services/data-store.service';
-import { StockLevel, WarehouseVoucher, WarehouseVoucherType } from '../../core/models/domain.models';
+import { StockLevel, StocktakeDifference, WarehouseVoucher, WarehouseVoucherType } from '../../core/models/domain.models';
 import { round4 } from '../purchase-orders/purchase-order.rules';
 import { sourceOf } from './warehouse-voucher.rules';
 import { ApiService } from '../../core/api/api.service';
@@ -124,6 +124,20 @@ export class WarehouseVoucherService {
     const saved = await this.api.post<WarehouseVoucher>(`/warehouse-vouchers/${id}/cancel`, { reason });
     this.applyStock([v], -1);
     this.data.warehouseVouchers.update((list) => list.map((x) => (x.id === id ? saved : x)));
+  }
+
+  /** Kiểm kê: giá trị thiếu / thừa đã ghi sổ (cần quyền xem sổ sách). */
+  difference(id: string): Promise<StocktakeDifference> {
+    return this.api.get<StocktakeDifference>(`/warehouse-vouchers/${id}/difference`);
+  }
+
+  /** Xử lý chênh lệch: thiếu vào giá vốn (632), thừa vào thu nhập khác (711). */
+  resolveDifference(id: string, date: string): Promise<StocktakeDifference> {
+    return this.api.post<StocktakeDifference>(`/warehouse-vouchers/${id}/difference/resolve`, { date });
+  }
+
+  unresolveDifference(id: string): Promise<StocktakeDifference> {
+    return this.api.post<StocktakeDifference>(`/warehouse-vouchers/${id}/difference/unresolve`);
   }
 
   private applyStock(vouchers: WarehouseVoucher[], sign: 1 | -1): void {

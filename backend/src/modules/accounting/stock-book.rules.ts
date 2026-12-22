@@ -48,8 +48,8 @@ export function stockBook(opening: { quantity: number; value: number }, moves: S
 }
 
 /** TK đối ứng của một phiếu kho, theo chứng từ gốc của nó. Phiếu lập tay không có TK đối ứng chắc chắn thì để trống. */
-export function counterAccountOf(v: { type: string; purchase: boolean; sale: boolean; production: boolean }): string {
-  if (v.type === 'KIEM_KE') return '';
+export function counterAccountOf(v: { type: string; purchase: boolean; sale: boolean; production: boolean; /** Kiểm kê: + thừa, − thiếu; bỏ trống = chưa ghi sổ. */ stocktake?: number }): string {
+  if (v.type === 'KIEM_KE') return v.stocktake ? (v.stocktake > 0 ? '3381' : '1381') : '';
   if (v.purchase) return '331';
   if (v.sale) return '632';
   if (v.production) return '154';

@@ -6,6 +6,7 @@ import { fromDay, toDay } from '../../common/text.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { assertOpenPeriod, documentDay } from '../../common/period-lock.js';
 import { AuthUser } from '../../auth/auth.service.js';
+import { StocktakeService } from './stocktake.js';
 import { VoucherLookups, WarehouseVoucherPageQuery, relatedWhere, voucherPageOf, voucherWhere } from './warehouse-voucher-page.js';
 
 /** Who lập / huỷ a phiếu: id for createdBy, permissions for stock.overdraw. */
@@ -74,12 +75,13 @@ const INCLUDE = {
 type Row = Prisma.WarehouseVoucherGetPayload<{ include: typeof INCLUDE }>;
 
 /** The frontend's WarehouseVoucher: day-only date, creator e-mail, lines without bookkeeping columns. */
-export const voucherToApi = ({ lines, createdBy, createdById: _c, date, ...v }: Row) => ({
+export const voucherToApi = ({ lines, createdBy, createdById: _c, date, diffResolutionId: _r, diffResolvedDate, ...v }: Row) => ({
   ...v,
+  diffResolvedDate: toDay(diffResolvedDate),
   date: toDay(date)!,
   createdBy: createdBy.email,
   // unitCost is giá vốn: only reports (and roles that may see it) get it, through their own endpoints.
-  lines: lines.map(({ id: _i, voucherId: _v, sortOrder: _s, unitCost: _c, ...l }) => l),
+  lines: lines.map(({ id: _i, voucherId: _v, sortOrder: _s, unitCost: _u, provisionalCost: _p, ...l }) => l),
 });
 
 /** A phiếu kho without giá nhập (roles that may not see purchase prices). */
@@ -96,6 +98,7 @@ export class InventoryService {
     private readonly prisma: PrismaService,
     private readonly sequences: SequenceService,
     private readonly audit: AuditService,
+    private readonly stocktakes: StocktakeService,
   ) {}
 
   /** Mã of vouchers just posted, for the source document's Nhật ký line. */
@@ -233,6 +236,7 @@ export class InventoryService {
       },
     });
     await this.checkStock(tx, await this.applyStock(tx, type, warehouseId, target, rows, 1), actor);
+    if (type === 'KIEM_KE') await this.stocktakes.post(tx, v.id, actor.id);
     const where = warehouses.find((w) => w.id === warehouseId)?.name + (target ? ` → ${warehouses.find((w) => w.id === target)?.name}` : '');
     await this.audit.log(tx, {
       action: 'warehouse_voucher.create', entityType: 'WarehouseVoucher', entityId: v.id, entityCode: v.code,
@@ -280,6 +284,7 @@ export class InventoryService {
       }
       await this.saveCosts(tx, costs);
     }
+    if (v.type === 'KIEM_KE') await this.stocktakes.reverse(tx, v, actor.id);
     const lines = v.lines.map((l) => ({ productId: l.productId, delta: l.delta.toNumber() }));
     await this.checkStock(tx, await this.applyStock(tx, v.type, v.warehouseId, v.targetWarehouseId ?? undefined, lines, -1), actor);
     await tx.warehouseVoucher.update({ where: { id }, data: { isCancelled: true, cancelReason: reason ?? null, cancelledAt: new Date() } });

@@ -192,6 +192,26 @@
       </div>
     </section>
 
+    @if (postedDifference(); as d) {
+      <section class="card section-block" aria-labelledby="wv-diff">
+        <h2 id="wv-diff" class="form-section-title">Chênh lệch trên sổ cái</h2>
+        <dl class="list-totals">
+          @if (d.shortage) { <div><dt>Thiếu (TK 1381)</dt><dd class="num">{{ money(d.shortage) }}</dd></div> }
+          @if (d.surplus) { <div><dt>Thừa (TK 3381)</dt><dd class="num">{{ money(d.surplus) }}</dd></div> }
+          <div><dt>Xử lý</dt><dd [class.text-warning]="!d.resolvedDate">{{ d.resolvedDate ? 'Đã xử lý ngày ' + day(d.resolvedDate) : 'Chưa xử lý' }}</dd></div>
+        </dl>
+        <p class="subtitle">
+          {{ d.resolvedDate ? 'Người xử lý: ' + (d.resolvedBy ?? '—') + '. Phần thiếu đã vào giá vốn (632), phần thừa đã vào thu nhập khác (711).' : 'Đang treo chờ xử lý. Khi đã rõ nguyên nhân, kế toán đưa phần thiếu vào giá vốn (632), phần thừa vào thu nhập khác (711).' }}
+        </p>
+        @if (canResolve) {
+          <div class="toolbar">
+            @if (d.resolvedDate) { <button type="button" class="btn btn-danger-ghost" (click)="askUnresolve()">Huỷ xử lý</button> }
+            @else { <button type="button" class="btn btn-primary" (click)="askResolve()"><app-nav-icon name="check" />Xử lý chênh lệch</button> }
+          </div>
+        }
+      </section>
+    }
+
     @if (voucher(); as wv) {
       <section class="card history-card">
         <h2 class="history-title">Nhật ký</h2>

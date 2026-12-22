@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { DataStore } from '../../core/services/data-store.service';
 import { AuthService } from '../../core/services/auth.service';
-import { CashVoucher, ProductionOrder, SaleType, SalesOrder, SalesAllowance, SalesAllowanceDraft, SalesOrderLine, SalesReturn, SalesReturnDraft, WarehouseVoucher } from '../../core/models/domain.models';
+import { CashVoucher, PaymentDiscount, ProductionOrder, SaleType, SalesOrder, SalesAllowance, SalesAllowanceDraft, SalesOrderLine, SalesReturn, SalesReturnDraft, WarehouseVoucher } from '../../core/models/domain.models';
 import { ApiService, upsertById } from '../../core/api/api.service';
 import { CatalogLoader } from '../../core/api/catalog-loader.service';
 import { onDemand, pageQuery } from '../../core/api/on-demand';
@@ -341,6 +341,19 @@ export class SalesOrderService {
   /** Huỷ phiếu giảm giá: the value counts against công nợ and doanh thu again. */
   async cancelAllowance(orderId: string, allowanceId: string, reason: string): Promise<SalesAllowance> {
     const r = await this.api.post<SalesAllowance>(`/sales-orders/${orderId}/allowances/${allowanceId}/cancel`, { reason: reason || undefined });
+    await this.reloadOrder(orderId);
+    return r;
+  }
+
+  /** Chiết khấu thanh toán: giảm số còn nợ của đơn (Nợ 635 / Có 131), không đổi doanh thu hay hoá đơn. */
+  async createPaymentDiscount(orderId: string, d: { date: string; amount: number; reason: string }): Promise<PaymentDiscount> {
+    const r = await this.api.post<PaymentDiscount>(`/sales-orders/${orderId}/payment-discounts`, d);
+    await this.reloadOrder(orderId);
+    return r;
+  }
+
+  async cancelPaymentDiscount(orderId: string, id: string, reason: string): Promise<PaymentDiscount> {
+    const r = await this.api.post<PaymentDiscount>(`/sales-orders/${orderId}/payment-discounts/${id}/cancel`, { reason: reason || undefined });
     await this.reloadOrder(orderId);
     return r;
   }

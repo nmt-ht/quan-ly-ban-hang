@@ -9,7 +9,9 @@ import { CurrentUser, RequirePermissions } from '../../auth/permissions.decorato
 import type { AuthUser } from '../../auth/auth.service.js';
 import { OptionalText, Text } from '../../common/dto.js';
 import { listParam, parsePageQuery, windowStart } from '../../common/paging.js';
+import { AccountingModule } from '../accounting/accounting.module.js';
 import { InventoryService, withoutLinePrices } from './inventory.service.js';
+import { StocktakeService } from './stocktake.js';
 import { WarehouseVoucherPageQuery } from './warehouse-voucher-page.js';
 
 export class VoucherLineDto {
@@ -32,6 +34,10 @@ export class VoucherDto {
   lines!: VoucherLineDto[];
 }
 
+export class ResolveDifferenceDto {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Ngày phải có dạng YYYY-MM-DD' }) date!: string;
+}
+
 export class CancelDto {
   @OptionalText(300) reason?: string;
 }
@@ -47,7 +53,10 @@ const CREATE_PERMISSION: Record<WarehouseVoucherType, string[]> = {
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller()
 export class InventoryController {
-  constructor(private readonly inventory: InventoryService) {}
+  constructor(
+    private readonly inventory: InventoryService,
+    private readonly stocktakes: StocktakeService,
+  ) {}
 
   // Reads are open to every signed-in user: orders, trips and production show stock and their vouchers.
   @Get('stock-levels')
@@ -102,11 +111,34 @@ export class InventoryController {
   cancel(@Param('id') id: string, @Body() dto: CancelDto, @CurrentUser() user: AuthUser) {
     return this.inventory.cancel(id, dto.reason, user);
   }
+
+  /** Kiểm kê: giá trị thiếu / thừa đã ghi sổ và đã xử lý chưa. */
+  @RequirePermissions('accounting.view')
+  @Get('warehouse-vouchers/:id/difference')
+  difference(@Param('id') id: string) {
+    return this.stocktakes.difference(id);
+  }
+
+  /** Xử lý chênh lệch kiểm kê: thiếu tính vào giá vốn (632), thừa vào thu nhập khác (711). */
+  @RequirePermissions('accounting.manual')
+  @Post('warehouse-vouchers/:id/difference/resolve')
+  @HttpCode(HttpStatus.OK)
+  resolveDifference(@Param('id') id: string, @Body() dto: ResolveDifferenceDto, @CurrentUser() user: AuthUser) {
+    return this.stocktakes.resolve(id, dto.date, user);
+  }
+
+  @RequirePermissions('accounting.manual')
+  @Post('warehouse-vouchers/:id/difference/unresolve')
+  @HttpCode(HttpStatus.OK)
+  unresolveDifference(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.stocktakes.unresolve(id, user);
+  }
 }
 
 @Module({
+  imports: [AccountingModule],
   controllers: [InventoryController],
-  providers: [InventoryService],
+  providers: [InventoryService, StocktakeService],
   exports: [InventoryService],
 })
 export class InventoryModule {}

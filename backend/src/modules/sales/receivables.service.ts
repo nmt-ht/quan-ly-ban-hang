@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { toDay, vnDay } from '../../common/text.js';
 import { addDays, dayMs } from '../../common/settle.js';
 import { DebtCharge, DebtRow, DebtSettlement, chargesOfOrder, debtRow } from '../../common/debt-rows.js';
+import { ALLOWANCE_KIND } from './allowances.js';
 import { SaleLine, orderTotals, receivedValueOf } from './sales-order.rules.js';
 
 /**
@@ -23,7 +24,7 @@ export class ReceivablesService {
       db.customer.findMany({ where: onlyCustomerId ? { id: onlyCustomerId } : {}, orderBy: { name: 'asc' } }),
       db.salesOrder.findMany({
         where: { status: { not: 'HUY' }, ...who },
-        include: { lines: true, returns: { where: { isCancelled: false } }, allowances: { where: { isCancelled: false } }, deliveries: { orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] } },
+        include: { lines: true, returns: { where: { isCancelled: false } }, allowances: { where: { isCancelled: false } }, paymentDiscounts: { where: { isCancelled: false } }, deliveries: { orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] } },
       }),
       db.cashVoucher.findMany({ where: { isCancelled: false, partnerType: 'KHACH_HANG', ...who }, include: { allocations: true } }),
     ]);
@@ -55,12 +56,18 @@ export class ReceivablesService {
           });
         }
       }
-      // Giảm giá hàng bán the same way: it lowers what the đơn owes, no goods back.
+      // Giảm giá hàng bán, chiết khấu thương mại the same way: they lower what the đơn owes, no goods back.
       for (const o of orders.filter((x) => x.customerId === c.id)) {
         for (const a of o.allowances) {
           payments.push({
-            id: a.id, code: a.code, date: toDay(a.date)!, amount: a.amount.toNumber(), typeLabel: 'Giảm giá hàng bán',
-            description: `Giảm giá hàng bán đơn ${o.code}: ${a.reason}`, allocations: [{ ref: o.code, amount: a.amount.toNumber() }],
+            id: a.id, code: a.code, date: toDay(a.date)!, amount: a.amount.toNumber(), typeLabel: ALLOWANCE_KIND[a.kind].label,
+            description: `${ALLOWANCE_KIND[a.kind].label} đơn ${o.code}: ${a.reason}`, allocations: [{ ref: o.code, amount: a.amount.toNumber() }],
+          });
+        }
+        for (const d of o.paymentDiscounts) {
+          payments.push({
+            id: d.id, code: d.code, date: toDay(d.date)!, amount: d.amount.toNumber(), typeLabel: 'Chiết khấu thanh toán',
+            description: `Chiết khấu thanh toán đơn ${o.code}: ${d.reason}`, allocations: [{ ref: o.code, amount: d.amount.toNumber() }],
           });
         }
       }
@@ -78,6 +85,12 @@ export class ReceivablesService {
       const row = debtRow({ partnerId: c.id, code: c.code, name: c.name, creditDays: c.creditDays }, charges, payments, now);
       return row ? [row] : [];
     });
+  }
+
+  /** Số còn nợ của một đơn (mọi đợt giao), sau khi đối trừ phiếu thu, trả hàng, giảm giá và chiết khấu. */
+  async owedOn(order: { code: string; customerId: string }, db: Prisma.TransactionClient | PrismaService = this.prisma): Promise<number> {
+    const [row] = await this.rows(undefined, order.customerId, db);
+    return (row?.items ?? []).filter((i) => i.ref === order.code || i.ref.startsWith(`${order.code}·`)).reduce((s, i) => s + i.amount, 0);
   }
 
   /**

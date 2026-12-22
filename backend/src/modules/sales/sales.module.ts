@@ -10,6 +10,7 @@ import { OptionalDay, OptionalText, Text } from '../../common/dto.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
 import { AccountingModule } from '../accounting/accounting.module.js';
 import { SalesService } from './sales.service.js';
+import { PaymentDiscountsController, PaymentDiscountsService } from './payment-discounts.js';
 import { ReceivablesService } from './receivables.service.js';
 import { SalesReturnsController, SalesReturnsService } from './returns.js';
 import { SalesAllowancesController, SalesAllowancesService } from './allowances.js';
@@ -243,8 +244,8 @@ export class ReceivablesController {
 
 @Module({
   imports: [InventoryModule, AccountingModule],
-  controllers: [SalesController, SalesReturnsController, SalesAllowancesController, QuotationsController, ReceivablesController, DebtRemindersController, RetailController],
-  providers: [SalesService, SalesReturnsService, SalesAllowancesService, QuotationsService, ReceivablesService, DebtRemindersService, RetailService],
+  controllers: [SalesController, SalesReturnsController, SalesAllowancesController, PaymentDiscountsController, QuotationsController, ReceivablesController, DebtRemindersController, RetailController],
+  providers: [SalesService, SalesReturnsService, SalesAllowancesService, PaymentDiscountsService, QuotationsService, ReceivablesService, DebtRemindersService, RetailService],
   exports: [SalesService, ReceivablesService],
 })
 export class SalesModule {}

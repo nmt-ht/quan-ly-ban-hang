@@ -104,8 +104,13 @@ model RolePermission {
   @@id([roleId, permissionCode])
 }
 
+enum CostingMethod {
+  TUC_THOI
+  CUOI_KY
+}
+
 model CompanyInfo {
-  id                 Int       @id @default(1)
+  id                 Int           @id @default(1)
   name               String
   address            String?
   taxCode            String?
@@ -114,15 +119,17 @@ model CompanyInfo {
   website            String?
   logo               String? // URL of the uploaded logo
   // Thiết lập › Màu hiển thị: only the changed colours, `${group}:${key}` → hue 0–359 or "neutral".
-  tagColors          Json      @default("{}")
+  tagColors          Json          @default("{}")
   // Khoá sổ: chứng từ dated on or before it cannot be lập, sửa or huỷ (common/period-lock.ts).
-  lockDate           DateTime? @db.Date
+  lockDate           DateTime?     @db.Date
   // Cho xuất quá số tồn (as MISA's tuỳ chọn): false = a phiếu xuất leaving a kho below 0 is refused, except for
   // stock.overdraw. True by default, as before.
-  allowNegativeStock Boolean   @default(true)
+  allowNegativeStock Boolean       @default(true)
   // Kế toán kép: ngày bắt đầu ghi sổ. Chứng từ từ ngày này trở đi mới sinh bút toán tự động
   // (không hồi tố dữ liệu cũ; số dư trước đó khai ở OpeningBalance). Null = chưa bật sổ cái.
-  ledgerStartDate    DateTime? @db.Date
+  ledgerStartDate    DateTime?     @db.Date
+  // Cách tính giá xuất kho: bình quân tức thời (mỗi phiếu lấy giá lúc lưu) hoặc bình quân cuối kỳ (mỗi tháng tính lại một lần).
+  costingMethod      CostingMethod @default(TUC_THOI)
 }
 
 model Tag {
@@ -327,6 +334,11 @@ model WarehouseVoucher {
   createdById       String
   createdBy         User                 @relation("WarehouseVoucherCreatedBy", fields: [createdById], references: [id])
   createdAt         DateTime             @default(now())
+  // Kiểm kê: chênh lệch treo ở TK 1381 (thiếu) / 3381 (thừa) từ lúc lưu phiếu; kế toán xử lý sang 632 / 711. diffResolutionId là
+  // refId của bút toán xử lý (refType StocktakeResolution); null = chưa xử lý.
+  diffResolutionId  String?
+  diffResolvedDate  DateTime?            @db.Date
+  diffResolvedBy    String?
 
   lines          WarehouseVoucherLine[]
   salesReturn    SalesReturn?
@@ -334,20 +346,21 @@ model WarehouseVoucher {
 }
 
 model WarehouseVoucherLine {
-  id           String           @id @default(uuid())
-  voucherId    String
-  voucher      WarehouseVoucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
-  productId    String
-  product      Product          @relation(fields: [productId], references: [id])
-  quantity     Decimal // ĐVT chính; kiểm kê: số đếm được
-  delta        Decimal          @default(0) // stock change; sign comes from the voucher type (kiểm kê: signed)
-  unitName     String? // ĐVT trên phiếu, if a conversion unit
-  unitQuantity Decimal?
-  unitPrice    Decimal          @default(0) // phiếu nhập: per base unit
-  unitCost     Decimal? // giá vốn chốt lúc ghi phiếu, per base unit (Pha 1.3); null on vouchers older than that
-  bookQuantity Decimal? // kiểm kê: tồn sổ sách lúc lưu
-  note         String?
-  sortOrder    Int              @default(0)
+  id              String           @id @default(uuid())
+  voucherId       String
+  voucher         WarehouseVoucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  productId       String
+  product         Product          @relation(fields: [productId], references: [id])
+  quantity        Decimal // ĐVT chính; kiểm kê: số đếm được
+  delta           Decimal          @default(0) // stock change; sign comes from the voucher type (kiểm kê: signed)
+  unitName        String? // ĐVT trên phiếu, if a conversion unit
+  unitQuantity    Decimal?
+  unitPrice       Decimal          @default(0) // phiếu nhập: per base unit
+  unitCost        Decimal? // giá vốn chốt lúc ghi phiếu, per base unit (Pha 1.3); null on vouchers older than that
+  provisionalCost Decimal? // giá lúc lưu phiếu, giữ lại khi tháng đã tính giá xuất kho cuối kỳ (unitCost là giá mới); null = chưa đổi
+  bookQuantity    Decimal? // kiểm kê: tồn sổ sách lúc lưu
+  note            String?
+  sortOrder       Int              @default(0)
 }
 
 // ---------- Production ----------
@@ -796,6 +809,7 @@ model SalesOrder {
   warehouseVouchers  WarehouseVoucher[]
   returns            SalesReturn[]
   allowances         SalesAllowance[]
+  paymentDiscounts   PaymentDiscount[]
   quotation          Quotation?
   deliveries         SalesOrderDelivery[]
   payNowReceipts     CashVoucher[]
@@ -1194,6 +1208,9 @@ enum JournalSource {
   SALES_RETURN
   PURCHASE_RETURN
   PRODUCTION
+  STOCKTAKE
+  PAYMENT_DISCOUNT
+  COSTING
   PAYROLL
   CLOSING
   CIT
@@ -1810,22 +1827,28 @@ model CitAssessment {
 // Giảm giá hàng bán (as MISA, TK 5213): the seller lowers the price of goods the customer already RECEIVED, no goods move. One
 // phiếu GG… per giảm giá: `taxable` (chưa thuế) leaves doanh thu, `amount` = taxable + VAT lowers the order's công nợ and 3331
 // on the phiếu's own date. Huỷ phiếu reverses the bút toán; the phiếu stays, marked huỷ.
+enum AllowanceKind {
+  GIAM_GIA // giảm giá hàng bán: hàng kém phẩm chất, sai quy cách (TK 5213)
+  CHIET_KHAU_TM // chiết khấu thương mại sau bán: khách mua đủ số lượng, doanh số (TK 5211)
+}
+
 model SalesAllowance {
-  id            String     @id @default(uuid())
-  code          String     @unique
+  id            String        @id @default(uuid())
+  code          String        @unique
+  kind          AllowanceKind @default(GIAM_GIA)
   orderId       String
-  order         SalesOrder @relation(fields: [orderId], references: [id])
-  date          DateTime   @db.Date
+  order         SalesOrder    @relation(fields: [orderId], references: [id])
+  date          DateTime      @db.Date
   reason        String
   note          String?
   taxable       Decimal // giảm chưa thuế (Nợ 5213)
   amount        Decimal // giảm đã gồm thuế (Có 131)
-  isCancelled   Boolean    @default(false)
+  isCancelled   Boolean       @default(false)
   cancelReason  String?
   cancelledAt   DateTime?
   createdById   String
   createdByName String
-  createdAt     DateTime   @default(now())
+  createdAt     DateTime      @default(now())
 
   lines SalesAllowanceLine[]
 
@@ -1842,20 +1865,57 @@ model SalesAllowanceLine {
   sortOrder   Int            @default(0)
 }
 
+// Chiết khấu thanh toán (as MISA, TK 635): khách trả tiền sớm được bớt một phần số còn nợ của đơn. Không đổi doanh thu, thuế hay hoá
+// đơn: chỉ giảm công nợ (Có 131) và là chi phí tài chính (Nợ 635). Huỷ phiếu thì đảo bút toán; phiếu vẫn lưu.
+model PaymentDiscount {
+  id            String     @id @default(uuid())
+  code          String     @unique
+  orderId       String
+  order         SalesOrder @relation(fields: [orderId], references: [id])
+  date          DateTime   @db.Date
+  amount        Decimal
+  reason        String
+  isCancelled   Boolean    @default(false)
+  cancelReason  String?
+  cancelledAt   DateTime?
+  createdById   String
+  createdByName String
+  createdAt     DateTime   @default(now())
+
+  @@index([orderId])
+}
+
 // Chi phí mua hàng đã phân bổ vào một mặt hàng của đơn nhập (một hàng mỗi mặt hàng mỗi hoá đơn): `toStock` cộng vào giá trị tồn
 // (giá bình quân của mặt hàng tăng), `toCogs` là phần của hàng đã bán (Nợ 632). Giữ lại để huỷ hoá đơn hoàn được giá bình quân.
 model PurchaseCostAllocation {
-  id        String       @id @default(uuid())
-  billId    String
-  bill      PurchaseBill @relation(fields: [billId], references: [id], onDelete: Cascade)
-  productId String
-  amount    Decimal // chi phí chưa thuế phân bổ cho mặt hàng
-  toStock   Decimal
-  toCogs    Decimal
+  id              String       @id @default(uuid())
+  billId          String
+  bill            PurchaseBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+  productId       String
+  amount          Decimal // chi phí chưa thuế phân bổ cho mặt hàng
+  toStock         Decimal
+  toCogs          Decimal
   stockedQuantity Decimal? // số lượng (ĐVT chính) đã nhận toStock lúc phân bổ; null = ghi trước khi có cột này
-  undoneToCogs Decimal @default(0) // lúc huỷ hoá đơn: phần của toStock đã theo hàng bán ra (Có 632), không còn trong kho để hoàn
+  undoneToCogs    Decimal      @default(0) // lúc huỷ hoá đơn: phần của toStock đã theo hàng bán ra (Có 632), không còn trong kho để hoàn
+  costedValue     Decimal? // phần nằm trong giá trị kho sau khi tháng của hoá đơn đã tính giá xuất kho cuối kỳ; null = theo toStock / undoneToCogs
 
   @@index([billId])
+}
+
+// Một lần tính giá xuất kho bình quân cuối kỳ của một tháng. Mỗi tháng có tối đa một lần còn hiệu lực (reversedAt null); tính lại thì lần cũ
+// bị thay. Bút toán điều chỉnh có refType CostingRun. `details`: kết quả từng mặt hàng, và giá bình quân trước đó để huỷ thì trả về.
+model CostingRun {
+  id             String    @id @default(uuid())
+  month          String // YYYY-MM
+  cogsDelta      Decimal // giá vốn (632) tăng thêm, âm = giảm
+  details        Json
+  createdById    String
+  createdByName  String
+  createdAt      DateTime  @default(now())
+  reversedAt     DateTime?
+  reversedByName String?
+
+  @@index([month])
 }
 
 enum ContractKind {

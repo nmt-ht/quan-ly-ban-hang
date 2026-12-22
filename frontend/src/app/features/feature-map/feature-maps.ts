@@ -148,13 +148,14 @@ export const FEATURE_MAPS: FeatureMap[] = [
       n('lc', 'Lưu chuyển tiền tệ', 'Dòng tiền theo hoạt động', '/ke-toan/luu-chuyen-tien-te', 'trending-up', 3, 2),
       n('gtgt', 'Thuế GTGT', 'Bảng kê, khấu trừ, bù trừ', '/ke-toan/thue-gtgt', 'percent', 3, 3),
       n('tndn', 'Thuế TNDN', 'Tạm tính quý, quyết toán năm', '/ke-toan/thue-tndn', 'percent', 4, 3),
+      n('gx', 'Tính giá xuất kho', 'Bình quân cuối kỳ theo tháng', '/ke-toan/tinh-gia-xuat-kho', 'stock', 3, 4),
       n('kc', 'Kết chuyển cuối kỳ', 'Kết chuyển lãi lỗ, đóng sổ năm', '/ke-toan/ket-chuyen', 'lock', 4, 1),
     ],
     edges: [
       { from: 'ban', to: 'nk', label: 'Tự ghi' }, { from: 'mua', to: 'nk' }, { from: 'quy', to: 'nk' }, { from: 'luong', to: 'nk' }, { from: 'tay', to: 'nk' },
       { from: 'nk', to: 'ct' }, { from: 'nk', to: 'cn' }, { from: 'nk', to: 'cd' }, { from: 'nk', to: 'vt' },
       { from: 'cd', to: 'bs' }, { from: 'cd', to: 'kq' }, { from: 'ct', to: 'lc' }, { from: 'ct', to: 'gtgt' }, { from: 'kq', to: 'tndn' },
-      { from: 'kq', to: 'kc', label: 'Cuối kỳ' }, { from: 'tndn', to: 'kc' },
+      { from: 'kq', to: 'kc', label: 'Cuối kỳ' }, { from: 'tndn', to: 'kc' }, { from: 'vt', to: 'gx' }, { from: 'gx', to: 'kc' },
     ],
   },
 ];

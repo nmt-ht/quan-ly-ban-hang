@@ -205,4 +205,43 @@ describe('Giảm giá hàng bán (e2e)', () => {
     await cancel('allowances', a.id).expect(200);
     expect(await owed()).toBe(1_100_000);
   });
+
+  it('chiết khấu thương mại sau bán: cùng phiếu GG nhưng ghi Nợ 5211, giảm công nợ và huỷ được', async () => {
+    const debt = await owed();
+    const a5213 = (await trial('5213'))!, before = (await trial('5211'))?.debit ?? 0;
+    const a = (await create({ kind: 'CHIET_KHAU_TM', date: DAY, reason: 'Đạt doanh số tháng', lines: [{ orderLineId: lineId, taxable: 50_000 }] }).expect(201)).body;
+    expect(a).toMatchObject({ kind: 'CHIET_KHAU_TM', taxable: 50_000, amount: 55_000 });
+    expect(await owed()).toBe(debt - 55_000);
+    expect((await trial('5211'))!.debit).toBe(before + 50_000);
+    expect((await trial('5213'))!.debit).toBe(a5213.debit);
+    const row = ((await manager.get('/api/receivables').expect(200)).body as { partnerId: string; entries: { typeLabel: string; ref: string }[] }[]).find((r) => r.partnerId === customerId)!;
+    expect(row.entries.find((e) => e.ref === a.code)?.typeLabel).toBe('Chiết khấu thương mại');
+    await create({ kind: 'KHAC', date: DAY, reason: 'x', lines: [{ orderLineId: lineId, taxable: 1_000 }] }).expect(400);
+    await manager.post(`/api/sales-orders/${orderId}/allowances/${a.id}/cancel`, {}).expect(200);
+    expect(await owed()).toBe(debt);
+  });
+
+  it('chiết khấu thanh toán: Nợ 635 / Có 131, tối đa số còn nợ, doanh thu giữ nguyên, huỷ thì khách nợ lại', async () => {
+    const debt = await owed();
+    const revenue = (await trial('511'))!.credit, tax = (await trial('3331'))!.closingCo;
+    const url = `/api/sales-orders/${orderId}/payment-discounts`;
+    const body = { date: DAY, amount: 20_000, reason: 'Khách thanh toán trước hạn' };
+    await sale.post(url, body).expect(403);
+    await manager.post(url, { ...body, amount: 0 }).expect(400);
+    await manager.post(url, { ...body, amount: 1.5 }).expect(400);
+    await manager.post(url, { ...body, date: '2019-02-01' }).expect(400); // trước ngày đặt đơn
+    expect((await manager.post(url, { ...body, amount: debt + 1 }).expect(400)).body.message).toContain('tối đa');
+    const d = (await manager.post(url, body).expect(201)).body;
+    expect(d.code).toMatch(/^CK\d{7}$/);
+    expect(await owed()).toBe(debt - 20_000);
+    expect((await trial('635'))!.debit).toBe(20_000);
+    expect((await trial('511'))!.credit).toBe(revenue);
+    expect((await trial('3331'))!.closingCo).toBe(tax);
+    expect((await manager.get(`/api/sales-orders/${orderId}`).expect(200)).body).toMatchObject({ discountedValue: 20_000, paymentDiscounts: [{ code: d.code, amount: 20_000 }] });
+    await manager.post(`${url}/${d.id}/cancel`, { reason: 'Ghi nhầm' }).expect(200);
+    await manager.post(`${url}/${d.id}/cancel`, {}).expect(400);
+    expect(await owed()).toBe(debt);
+    expect((await trial('635'))!.closingNo).toBe(0);
+    expect(await prisma.auditLog.count({ where: { entityId: orderId, action: { startsWith: 'sales_order.payment_discount' } } })).toBe(2);
+  });
 });

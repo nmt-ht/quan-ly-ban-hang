@@ -117,7 +117,12 @@ export interface WarehouseVoucher {
   createdAt?: string;
   cancelReason?: string;
   cancelledAt?: string;
+  /** Kiểm kê: ngày kế toán đã xử lý chênh lệch (632 / 711); vắng = chưa xử lý. */
+  diffResolvedDate?: string | null;
 }
+
+/** Kiểm kê: giá trị thiếu / thừa đang ghi trên sổ cái (0 cả hai = phiếu không ghi sổ). */
+export interface StocktakeDifference { shortage: number; surplus: number; resolvedDate?: string | null; resolvedBy?: string | null }
 
 export interface WarehouseVoucherLine {
   productId: string;
@@ -376,6 +381,9 @@ export interface SalesOrder {
   allowances?: SalesAllowance[];
   /** Giá trị các phiếu giảm giá chưa huỷ (gồm thuế) — công nợ của đơn = receivedValue − returnedValue − allowedValue. */
   allowedValue?: number;
+  /** Chiết khấu thanh toán (phiếu CK…): giảm số còn nợ như tiền đã thu, không đổi doanh thu. */
+  paymentDiscounts?: PaymentDiscount[];
+  discountedValue?: number;
   /** Khuyến mãi theo tổng đơn đã áp vào Chiết khấu cả đơn (Pha 1.6). */
   promotionId?: string | null;
   /** Báo giá đơn được lập từ (Pha 1.4). */
@@ -447,10 +455,14 @@ export interface SalesReturn {
   lines: { id: string; orderLineId: string; quantity: number; amount: number }[];
 }
 
-/** Giảm giá hàng bán (phiếu GG…): giảm giá cho hàng khách đã nhận, không có hàng đi về. */
+/** GIAM_GIA: giảm giá hàng bán (TK 5213); CHIET_KHAU_TM: chiết khấu thương mại sau bán (TK 5211). */
+export type AllowanceKind = 'GIAM_GIA' | 'CHIET_KHAU_TM';
+
+/** Giảm giá hàng bán, chiết khấu thương mại (phiếu GG…): bớt giá cho hàng khách đã nhận, không có hàng đi về. */
 export interface SalesAllowance {
   id: string;
   code: string; // GG0000001
+  kind: AllowanceKind;
   orderId: string;
   date: string;
   reason: string;
@@ -464,7 +476,22 @@ export interface SalesAllowance {
   lines: { id: string; orderLineId: string; taxable: number; vat: number }[];
 }
 
+/** Chiết khấu thanh toán (phiếu CK…): khách trả sớm được bớt một phần số còn nợ của đơn (Nợ 635 / Có 131). */
+export interface PaymentDiscount {
+  id: string;
+  code: string; // CK0000001
+  orderId: string;
+  date: string;
+  amount: number;
+  reason: string;
+  isCancelled: boolean;
+  cancelReason?: string;
+  createdBy: string;
+  createdAt?: string;
+}
+
 export interface SalesAllowanceDraft {
+  kind: AllowanceKind;
   date: string;
   reason: string;
   note?: string;

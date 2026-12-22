@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, HttpCode, HttpStatus, Injectable, NotFoundException, Param, Post, UseGuards } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsNumber, Matches, Min, ValidateNested } from 'class-validator';
-import { Prisma } from '@prisma/client';
+import { ArrayMinSize, IsArray, IsEnum, IsNumber, IsOptional, Matches, Min, ValidateNested } from 'class-validator';
+import { AllowanceKind, Prisma } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
 import { CurrentUser, RequirePermissions } from '../../auth/permissions.decorator.js';
@@ -24,6 +24,8 @@ export class AllowanceLineDto {
 }
 
 export class SalesAllowanceDto {
+  /** Giảm giá hàng bán (mặc định, TK 5213) hoặc chiết khấu thương mại sau bán (TK 5211). */
+  @IsOptional() @IsEnum(AllowanceKind) kind?: AllowanceKind;
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Ngày phải có dạng YYYY-MM-DD' }) date!: string;
   @Text(300) reason!: string;
   @OptionalText(1000) note?: string;
@@ -52,11 +54,18 @@ export function allowanceToApi({ lines, createdById: _c, createdByName, date, ta
 
 const round = (n: number) => Math.round(n);
 
+/** Tên và TK giảm trừ doanh thu của từng loại phiếu. */
+export const ALLOWANCE_KIND: Record<AllowanceKind, { label: string; account: string }> = {
+  GIAM_GIA: { label: 'Giảm giá hàng bán', account: '5213' },
+  CHIET_KHAU_TM: { label: 'Chiết khấu thương mại', account: '5211' },
+};
+
 /**
  * Giảm giá hàng bán (TK 5213): giảm giá cho hàng khách ĐÃ NHẬN, không có hàng đi hay về. One phiếu GG… per lần giảm, by dòng
  * hàng: the giảm giá chưa thuế leaves doanh thu, plus its VAT it lowers the order's công nợ (an đối trừ in the receivables,
  * negative revenue in the reports) on the phiếu's own date. Per dòng it is capped at what the customer received less what was
- * already returned or allowed. Bút toán: Nợ 5213 + Nợ 3331 / Có 131.
+ * already returned or allowed. Bút toán: Nợ 5213 + Nợ 3331 / Có 131. Chiết khấu thương mại sau bán is the same phiếu with
+ * kind CHIET_KHAU_TM: Nợ 5211 instead.
  */
 @Injectable()
 export class SalesAllowancesService {
@@ -109,10 +118,11 @@ export class SalesAllowancesService {
     return this.prisma.$transaction(async (tx) => {
       await lockOrderFor(tx, orderId, user);
       const { o, left, vatRates } = await this.room(tx, orderId);
+      const kind = ALLOWANCE_KIND[dto.kind ?? 'GIAM_GIA'];
       if (o.status === 'HUY') throw new BadRequestException('Đơn đã huỷ — không giảm giá được.');
       if (dto.date > vnDay()) throw new BadRequestException('Ngày giảm giá không được sau hôm nay.');
       if (dto.date < toDay(o.orderDate)!) throw new BadRequestException('Ngày giảm giá không được trước ngày đặt đơn.');
-      await assertOpenPeriod(tx, dto.date, 'Giảm giá hàng bán');
+      await assertOpenPeriod(tx, dto.date, kind.label);
 
       const rows: { orderLineId: string; taxable: number; vat: number; sortOrder: number }[] = [];
       for (const item of dto.lines.filter((x) => x.taxable > 0)) {
@@ -133,23 +143,23 @@ export class SalesAllowancesService {
       const code = await this.sequences.nextCode('GG', tx);
       const a = await tx.salesAllowance.create({
         data: {
-          code, orderId: o.id, date: fromDay(dto.date)!, reason: dto.reason, note: dto.note ?? null, taxable, amount,
+          code, kind: dto.kind ?? 'GIAM_GIA', orderId: o.id, date: fromDay(dto.date)!, reason: dto.reason, note: dto.note ?? null, taxable, amount,
           createdById: user.id, createdByName: user.name, lines: { create: rows },
         },
         include: ALLOWANCE_INCLUDE,
       });
       await this.audit.log(tx, {
         action: 'sales_order.allowance', entityType: 'SalesOrder', entityId: o.id, entityCode: o.code,
-        summary: `Giảm giá hàng bán ${code} · ${rows.length} dòng · ${vnd(amount)} (giảm công nợ) · ${dto.reason}`,
+        summary: `${kind.label} ${code} · ${rows.length} dòng · ${vnd(amount)} (giảm công nợ) · ${dto.reason}`,
         related: [code],
       });
 
       if (await this.ledger.isLedgerActive(tx, dto.date)) {
         await this.ledger.postEntry(tx, {
           date: dto.date, source: 'SALES_RETURN', refType: 'SalesAllowance', refId: a.id, createdById: user.id,
-          description: `Giảm giá hàng bán - đơn ${o.code} (${code})`,
+          description: `${kind.label} - đơn ${o.code} (${code})`,
           lines: [
-            { accountCode: '5213', debit: taxable },
+            { accountCode: kind.account, debit: taxable },
             { accountCode: '3331', debit: vat },
             { accountCode: '131', credit: amount, partnerType: 'KHACH_HANG', customerId: o.customerId },
           ],
@@ -172,13 +182,13 @@ export class SalesAllowancesService {
         where: { orderId, isCancelled: false, createdAt: { gt: a.createdAt }, lines: { some: { orderLineId: { in: a.lines.map((l) => l.orderLineId) } } } }, select: { code: true },
       });
       if (later) throw new BadRequestException(`Phiếu trả hàng ${later.code} đã tính theo giá sau khi giảm. Huỷ phiếu trả đó trước rồi mới huỷ ${a.code}.`);
-      await this.ledger.reverseEntriesFor(tx, 'SalesAllowance', a.id, { date: toDay(a.date)!, createdById: user.id, description: `Huỷ giảm giá hàng bán ${a.code}` });
+      await this.ledger.reverseEntriesFor(tx, 'SalesAllowance', a.id, { date: toDay(a.date)!, createdById: user.id, description: `Huỷ ${ALLOWANCE_KIND[a.kind].label.toLowerCase()} ${a.code}` });
       const out = await tx.salesAllowance.update({
         where: { id: allowanceId }, data: { isCancelled: true, cancelReason: reason ?? null, cancelledAt: new Date() }, include: ALLOWANCE_INCLUDE,
       });
       await this.audit.log(tx, {
         action: 'sales_order.allowance_cancel', entityType: 'SalesOrder', entityId: a.order.id, entityCode: a.order.code,
-        summary: `Huỷ phiếu giảm giá ${a.code} (${vnd(a.amount.toNumber())} tính lại vào công nợ)${reason ? `: ${reason}` : ''}`,
+        summary: `Huỷ phiếu ${ALLOWANCE_KIND[a.kind].label.toLowerCase()} ${a.code} (${vnd(a.amount.toNumber())} tính lại vào công nợ)${reason ? `: ${reason}` : ''}`,
         related: [a.code],
       });
       return allowanceToApi(out);

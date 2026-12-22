@@ -10,6 +10,7 @@ import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { documentDay } from '../../common/period-lock.js';
 import { fromDay, toDay, vnDay } from '../../common/text.js';
+import { CostingService } from './costing.js';
 import { LedgerService } from './ledger.service.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -42,6 +43,7 @@ export class PeriodClosingService {
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
     private readonly audit: AuditService,
+    private readonly costing: CostingService,
   ) {}
 
   /** Số dư các TK doanh thu / chi phí từ 01/01 đến hết `date`, kể cả các lần kết chuyển trước (đã cấn trừ). */
@@ -110,6 +112,8 @@ export class PeriodClosingService {
       previousYearClosed: !!previous,
       nextYearClosed: !!next,
       yearBlocker: await this.yearBlocker(this.prisma, year),
+      /** Tháng chưa tính (hoặc cần tính lại) giá xuất kho cuối kỳ: phải làm trước khi kết chuyển, sau đó thì bị khoá. */
+      costingPending: await this.costing.pendingMonths(`${year}-12-31`),
     };
   }
 

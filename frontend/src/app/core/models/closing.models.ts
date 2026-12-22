@@ -29,4 +29,6 @@ export interface ClosingOverview {
   nextYearClosed: boolean;
   /** Lý do chưa đóng sổ được năm (null = đóng được). */
   yearBlocker: string | null;
+  /** Tháng (YYYY-MM) chưa tính hoặc cần tính lại giá xuất kho cuối kỳ; rỗng khi dùng bình quân tức thời. */
+  costingPending: string[];
 }

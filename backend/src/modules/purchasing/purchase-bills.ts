@@ -279,6 +279,8 @@ export class PurchaseBillsService {
       const used = await tx.cashAllocation.findFirst({ where: { ref: b.code, voucher: { isCancelled: false } }, select: { voucher: { select: { code: true } } } });
       if (used) throw new BadRequestException(`${b.code} đã được đối trừ bằng phiếu ${used.voucher.code} — huỷ phiếu đó trước.`);
       const reversed = await this.ledger.reverseEntriesFor(tx, 'PurchaseBill', b.id, { date: toDay(b.date)!, createdById: user.id, description: `Huỷ hoá đơn mua hàng ${b.code}` });
+      // Tháng của hoá đơn đã tính giá xuất kho cuối kỳ thì kết quả đó không còn đúng: bỏ đi, tháng hiện "cần tính lại".
+      await tx.purchaseCostAllocation.updateMany({ where: { billId: b.id }, data: { costedValue: null } });
       // Chi phí mua hàng đã cộng vào giá bình quân thì trả lại phần của hàng còn tồn; phần của hàng đã bán thì giảm giá vốn.
       const moved = await this.undoAllocations(tx, b);
       if (reversed && moved.size) {

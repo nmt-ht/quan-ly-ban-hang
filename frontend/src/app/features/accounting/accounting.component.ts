@@ -30,6 +30,7 @@ const GROUPS = [
     { label: 'Hệ thống tài khoản', to: '/ke-toan/tai-khoan' },
     { label: 'Số dư đầu kỳ', to: '/ke-toan/so-du-dau-ky' },
     { label: 'Nhập bút toán', to: '/ke-toan/but-toan' },
+    { label: 'Tính giá xuất kho', to: '/ke-toan/tinh-gia-xuat-kho' },
     { label: 'Kết chuyển cuối kỳ', to: '/ke-toan/ket-chuyen' },
   ] },
 ];

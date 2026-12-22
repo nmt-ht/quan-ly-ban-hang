@@ -8,7 +8,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { DataStore } from '../../../core/services/data-store.service';
-import { Product, WarehouseVoucherType } from '../../../core/models/domain.models';
+import { Product, StocktakeDifference, WarehouseVoucherType } from '../../../core/models/domain.models';
 import { NavIconComponent } from '../../../layout/nav-icon/nav-icon.component';
 import { CopyButtonComponent } from '../../../shared/copy-button/copy-button.component';
 import { MoneyInputDirective } from '../../../shared/money-input.directive';
@@ -304,6 +304,42 @@ export class WarehouseVoucherFormComponent {
       run: (x) => this.svc.cancel(v.id, x['reason']),
     });
     if (done) this.toast.success(`Đã huỷ ${v.code} — tồn kho đã trả về như trước khi lập phiếu.`);
+  }
+
+  // ---------- kiểm kê: chênh lệch trên sổ cái ----------
+  readonly canResolve = this.auth.can('accounting.manual');
+  readonly difference = signal<StocktakeDifference | null>(null);
+  /** Chỉ hiện khi phiếu có chênh lệch đã ghi sổ. */
+  readonly postedDifference = computed(() => { const d = this.difference(); return d && (d.shortage || d.surplus) ? d : null; });
+  private readonly loadDifference = effect(() => {
+    const v = this.voucher();
+    this.difference.set(null);
+    if (!v || v.type !== 'KIEM_KE' || v.isCancelled || !this.auth.can('accounting.view')) return;
+    void this.svc.difference(v.id).then((d) => { if (this.voucher()?.id === v.id) this.difference.set(d); }).catch((e) => this.toast.error(errorText(e)));
+  });
+
+  async askResolve(): Promise<void> {
+    const v = this.voucher(), d = this.postedDifference();
+    if (!v || !d) return;
+    const parts = [d.shortage && `thiếu ${this.money(d.shortage)} tính vào giá vốn (Nợ 632 / Có 1381)`, d.surplus && `thừa ${this.money(d.surplus)} tính vào thu nhập khác (Nợ 3381 / Có 711)`].filter(Boolean);
+    const today = isoDay(new Date());
+    const done = await this.dialogs.form({
+      title: `Xử lý chênh lệch của ${v.code}?`, message: `Phần ${parts.join('; phần ')}.`, confirmLabel: 'Xử lý chênh lệch', tone: 'primary',
+      fields: [{ key: 'date', label: 'Ngày xử lý', type: 'date', required: true, value: today, min: v.date, max: today }],
+      run: async (x) => this.difference.set(await this.svc.resolveDifference(v.id, x['date'])),
+    });
+    if (done) this.toast.success(`Đã xử lý chênh lệch của ${v.code}.`);
+  }
+
+  async askUnresolve(): Promise<void> {
+    const v = this.voucher();
+    if (!v || !(await this.dialogs.ask({ title: `Huỷ xử lý chênh lệch của ${v.code}?`, message: 'Bút toán xử lý được đảo lại, chênh lệch trở về TK 1381 / 3381 chờ xử lý.', confirmLabel: 'Huỷ xử lý', cancelLabel: 'Không huỷ', tone: 'danger' }))) return;
+    try {
+      this.difference.set(await this.svc.unresolveDifference(v.id));
+      this.toast.success(`Đã huỷ xử lý chênh lệch của ${v.code}.`);
+    } catch (e) {
+      this.toast.error(errorText(e));
+    }
   }
 
   /** Mẫu chứng từ TT133: 01-VT phiếu nhập kho, 02-VT phiếu xuất kho. Chuyển kho và kiểm kê là phiếu nội bộ, không có số mẫu. */

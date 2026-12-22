@@ -51,6 +51,9 @@ import { ToastService } from '../../core/services/toast.service';
               <input id="kc-date" appDate [max]="today" [ngModel]="date()" (ngModelChange)="setDate($event)" />
             </div>
           </div>
+          @if (costingPending().length) {
+            <div class="notice is-error" role="alert"><span>Tháng {{ costingPending().join(', ') }} chưa tính giá xuất kho, giá vốn còn là số tạm tính. Làm ở <a routerLink="/ke-toan/tinh-gia-xuat-kho">Tính giá xuất kho</a> trước: kết chuyển rồi thì không tính lại được nữa.</span></div>
+          }
           @if (preview(); as p) {
             <dl class="list-totals">
               <div><dt>Doanh thu</dt><dd class="num">{{ money(p.revenue) }}</dd></div>
@@ -165,6 +168,8 @@ export class AccountingClosingComponent {
   readonly preview = signal<ClosingPreviewView | null>(null);
   readonly failure = signal('');
   readonly busy = signal(false);
+  /** Các tháng đến ngày kết chuyển còn phải tính giá xuất kho (MM/YYYY). */
+  readonly costingPending = computed(() => (this.ov()?.costingPending ?? []).filter((m) => m <= this.date().slice(0, 7)).map((m) => m.split('-').reverse().join('/')));
   readonly yearEnd = computed(() => `${this.year()}-12-31`);
 
   constructor() { void this.load(); }

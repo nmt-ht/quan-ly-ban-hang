@@ -35,7 +35,7 @@ export const KIND_TEXT: Record<WarehouseVoucherType, {
   KIEM_KE: {
     title: 'Phiếu kiểm kê', warehouse: 'Kho kiểm kê', qty: 'Số thực đếm', print: 'BIÊN BẢN KIỂM KÊ',
     reason: 'VD: Kiểm kê định kỳ tháng 9, nhập tồn đầu kỳ',
-    note: 'Nhập số thực đếm được, không phải chênh lệch. Hệ thống tự đối chiếu với tồn sổ sách tại thời điểm lưu và ghi phần chênh lệch — nên chạy lại phiếu với cùng con số là vô hại.',
+    note: 'Nhập số thực đếm được, không phải chênh lệch. Hệ thống tự đối chiếu với tồn sổ sách tại thời điểm lưu và ghi phần chênh lệch — nên chạy lại phiếu với cùng con số là vô hại. Khi sổ kế toán đang bật, phần chênh lệch có giá vốn được ghi sổ (TK 1381 / 3381); nhập tồn đầu kỳ thì để ngày trước ngày bắt đầu ghi sổ.',
   },
 };
 

@@ -8,6 +8,7 @@ import {
   AccountBookView, PartnerSummaryView, VatInputsView, VatOutputsView, VatSummaryView,
 } from '../models/books-vat.models';
 import { PartnerOpeningsView, StockBookView, StockSummaryView } from '../models/stock-book.models';
+import { CostingMethod, CostingOverview, CostingSheet } from '../models/costing.models';
 import { ClosingOverview, ClosingPreviewView } from '../models/closing.models';
 import { CitInput, CitOverview, CitPreview } from '../models/cit.models';
 import { FinancialNotesView, FinancialPositionView, IncomeStatementTt133View, JournalBookView } from '../models/statements.models';
@@ -127,6 +128,31 @@ export class AccountingService {
 
   reopenYear(year: number) {
     return this.api.post<{ ok: boolean }>('/accounting/closing/year/' + year + '/reopen');
+  }
+
+  // ---------- Tính giá xuất kho ----------
+  costingOverview(year: number) {
+    return this.api.get<CostingOverview>('/accounting/costing?year=' + year);
+  }
+
+  costingPreview(month: string) {
+    return this.api.get<CostingSheet>('/accounting/costing/preview?month=' + month);
+  }
+
+  costingResult(month: string) {
+    return this.api.get<CostingSheet>('/accounting/costing/result?month=' + month);
+  }
+
+  costingRun(month: string) {
+    return this.api.post<{ id: string; products: number; skipped: number; cogsDelta: number }>('/accounting/costing/run', { month });
+  }
+
+  costingUndo(id: string) {
+    return this.api.post<{ ok: boolean }>('/accounting/costing/' + id + '/undo');
+  }
+
+  setCostingMethod(method: CostingMethod) {
+    return this.api.post<{ method: CostingMethod }>('/accounting/costing/method', { method });
   }
 
   citOverview(year: number) {
