@@ -31,7 +31,7 @@ export interface PrintSigner {
         <app-company-letterhead class="pd-brand" />
         <div class="pd-ref">
           @if (formNo()) {
-            <div class="pd-formno">
+            <div class="pd-formno k80-hide">
               <strong>Mẫu số {{ formNo() }}</strong>
               <small>{{ formNote() }}</small>
             </div>
@@ -85,7 +85,7 @@ export class PrintDocumentComponent {
 
   readonly title = input.required<string>();
   readonly no = input<string | undefined>();
-  /** Mẫu số theo Thông tư 133 của sổ / báo cáo kế toán (S03a-DNN, B01b-DNN…): in thay cho "Số:". */
+  /** Mẫu số theo Thông tư 133 của chứng từ, sổ, báo cáo kế toán (01-TT, S03a-DNN, B01b-DNN…); không in trên cuộn K80. */
   readonly formNo = input<string | undefined>();
   /** Câu trích dẫn văn bản ban hành dưới mẫu số; mặc định Thông tư 133 (tờ khai thuế truyền TT89/2026). */
   readonly formNote = input<string>('(Ban hành theo Thông tư số 133/2016/TT-BTC ngày 26/8/2016 của Bộ Tài chính)');

@@ -163,10 +163,15 @@ export class SalesAllowancesService {
   async cancel(orderId: string, allowanceId: string, reason: string | undefined, user: AuthUser) {
     return this.prisma.$transaction(async (tx) => {
       await lockOrderFor(tx, orderId, user);
-      const a = await tx.salesAllowance.findUnique({ where: { id: allowanceId }, include: { order: { select: { id: true, code: true } } } });
+      const a = await tx.salesAllowance.findUnique({ where: { id: allowanceId }, include: { order: { select: { id: true, code: true } }, lines: { select: { orderLineId: true } } } });
       if (!a || a.orderId !== orderId) throw new NotFoundException('Không tìm thấy phiếu giảm giá');
       if (a.isCancelled) throw new BadRequestException(`${a.code} đã huỷ rồi.`);
       await assertOpenPeriod(tx, a.date, `Huỷ ${a.code}:`);
+      // Phiếu trả lập sau đã tính theo giá sau giảm: huỷ giảm giá trước thì khách nợ lại tiền của hàng đã trả.
+      const later = await tx.salesReturn.findFirst({
+        where: { orderId, isCancelled: false, createdAt: { gt: a.createdAt }, lines: { some: { orderLineId: { in: a.lines.map((l) => l.orderLineId) } } } }, select: { code: true },
+      });
+      if (later) throw new BadRequestException(`Phiếu trả hàng ${later.code} đã tính theo giá sau khi giảm. Huỷ phiếu trả đó trước rồi mới huỷ ${a.code}.`);
       await this.ledger.reverseEntriesFor(tx, 'SalesAllowance', a.id, { date: toDay(a.date)!, createdById: user.id, description: `Huỷ giảm giá hàng bán ${a.code}` });
       const out = await tx.salesAllowance.update({
         where: { id: allowanceId }, data: { isCancelled: true, cancelReason: reason ?? null, cancelledAt: new Date() }, include: ALLOWANCE_INCLUDE,

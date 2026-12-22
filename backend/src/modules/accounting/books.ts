@@ -20,7 +20,7 @@ function sides(net: number, normal: 'NO' | 'CO') {
   return normal === 'NO' ? { no: onNormal, co: onOpposite } : { no: onOpposite, co: onNormal };
 }
 
-function range(from: string | undefined, to: string | undefined) {
+export function bookRange(from: string | undefined, to: string | undefined) {
   if (!from || !to || !DAY.test(from) || !DAY.test(to)) throw new BadRequestException('Chọn khoảng ngày (từ ngày – đến ngày).');
   if (from > to) throw new BadRequestException('Từ ngày phải trước đến ngày.');
   if (from.slice(0, 4) !== to.slice(0, 4)) throw new BadRequestException('Chọn khoảng trong cùng một năm (số dư đầu kỳ nhập theo năm).');
@@ -37,8 +37,14 @@ function range(from: string | undefined, to: string | undefined) {
 export class BooksService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** Số dư đầu năm (Nợ − Có) của từng đối tượng trên 131 / 331. Phần còn lại của số dư đầu năm TK là "chưa phân đối tượng". */
+  private async partnerOpenings(code: string, year: string): Promise<Map<string, number>> {
+    const rows = await this.prisma.partnerOpeningBalance.findMany({ where: { accountCode: code, period: year } });
+    return new Map(rows.map((r) => [r.partnerId, num(r.debit) - num(r.credit)]));
+  }
+
   async accountBook(q: { code?: string; from?: string; to?: string; partnerId?: string }) {
-    const r = range(q.from, q.to);
+    const r = bookRange(q.from, q.to);
     if (!q.code) throw new BadRequestException('Chọn tài khoản.');
     const account = await this.prisma.account.findUnique({ where: { code: q.code } });
     if (!account) throw new NotFoundException('Tài khoản không tồn tại.');
@@ -49,12 +55,16 @@ export class BooksService {
     const side = account.normalSide;
     const signed = (d: number, c: number) => (side === 'NO' ? d - c : c - d);
 
-    const ob = byPartner ? null : await this.prisma.openingBalance.findUnique({ where: { accountCode_period: { accountCode: account.code, period: r.year } } });
+    const ob = await this.prisma.openingBalance.findUnique({ where: { accountCode_period: { accountCode: account.code, period: r.year } } });
+    const accountOpen = ob ? num(ob.debit) - num(ob.credit) : 0;
+    const partners = byPartner ? await this.partnerOpenings(account.code, r.year) : new Map<string, number>();
+    const yearOpen = byPartner ? (partners.get(q.partnerId!) ?? 0) : accountOpen;
+    const unassigned = byPartner ? Math.round(accountOpen - [...partners.values()].reduce((s, v) => s + v, 0)) : 0;
     const before = await this.prisma.journalLine.aggregate({
       where: { accountCode: account.code, ...partnerWhere, entry: { date: { gte: fromDay(r.yearStart)!, lt: fromDay(r.from)! } } },
       _sum: { debit: true, credit: true },
     });
-    const opening = (ob ? signed(num(ob.debit), num(ob.credit)) : 0) + signed(num(before._sum.debit), num(before._sum.credit));
+    const opening = signed(yearOpen, 0) + signed(num(before._sum.debit), num(before._sum.credit));
 
     const rows = await this.prisma.journalLine.findMany({
       where: { accountCode: account.code, ...partnerWhere, entry: { date: { gte: fromDay(r.from)!, lt: nextDay(r.to) } } },
@@ -86,7 +96,7 @@ export class BooksService {
       from: r.from, to: r.to, partnerId: q.partnerId ?? null,
       openingNo: o.no, openingCo: o.co, rows: items, totalDebit, totalCredit, closingNo: c.no, closingCo: c.co,
       truncated,
-      note: byPartner ? 'Số dư đầu năm nhập theo tài khoản, không theo đối tượng, nên sổ này chỉ gồm các bút toán đã ghi cho đối tượng.' : null,
+      note: unassigned !== 0 ? `Số dư đầu năm ${r.year} của TK ${account.code} còn một phần nhập theo tài khoản, chưa gắn đối tượng nào, nên sổ này có thể thiếu số đầu năm của đối tượng. Nhập chi tiết ở Kế toán › Số dư đầu kỳ.` : null,
     };
   }
 
@@ -111,16 +121,27 @@ export class BooksService {
     };
   }
 
+  /** Tổng dư Nợ và tổng dư Có theo đối tượng tại đầu năm, cho số đầu năm của B01b / B09. */
+  async openingSides(code: string, year: string): Promise<{ debit: number; credit: number }> {
+    const [ob, partners] = await Promise.all([
+      this.prisma.openingBalance.findUnique({ where: { accountCode_period: { accountCode: code, period: year } } }),
+      this.partnerOpenings(code, year),
+    ]);
+    const each = [...partners.values()];
+    each.push((ob ? num(ob.debit) - num(ob.credit) : 0) - each.reduce((s, v) => s + v, 0));
+    return { debit: each.reduce((s, v) => s + Math.max(v, 0), 0), credit: each.reduce((s, v) => s + Math.max(-v, 0), 0) };
+  }
+
   /** Tổng hợp công nợ 131 / 331 theo đối tượng: số dư đầu kỳ, phát sinh Nợ/Có, số dư cuối kỳ. */
   async partnerSummary(q: { code?: string; from?: string; to?: string }) {
-    const r = range(q.from, q.to);
+    const r = bookRange(q.from, q.to);
     if (!q.code || !PARTNER_ACCOUNTS.includes(q.code)) throw new BadRequestException('Chọn TK 131 (phải thu) hoặc 331 (phải trả).');
     const account = await this.prisma.account.findUniqueOrThrow({ where: { code: q.code } });
     const side = account.normalSide;
     const signed = (d: number, c: number) => (side === 'NO' ? d - c : c - d);
     const isCustomer = q.code === '131';
 
-    const [prior, inside, ob] = await Promise.all([
+    const [prior, inside, ob, partnerOpen] = await Promise.all([
       this.prisma.journalLine.groupBy({
         by: ['customerId', 'supplierId'], where: { accountCode: q.code, entry: { date: { gte: fromDay(r.yearStart)!, lt: fromDay(r.from)! } } }, _sum: { debit: true, credit: true },
       }),
@@ -128,14 +149,17 @@ export class BooksService {
         by: ['customerId', 'supplierId'], where: { accountCode: q.code, entry: { date: { gte: fromDay(r.from)!, lt: nextDay(r.to) } } }, _sum: { debit: true, credit: true },
       }),
       this.prisma.openingBalance.findUnique({ where: { accountCode_period: { accountCode: q.code, period: r.year } } }),
+      this.partnerOpenings(q.code, r.year),
     ]);
     const NONE = '__none__';
     const keyOf = (g: { customerId: string | null; supplierId: string | null }) => (isCustomer ? g.customerId : g.supplierId) ?? NONE;
     const acc = new Map<string, { opening: number; debit: number; credit: number }>();
     const slot = (k: string) => { const s = acc.get(k) ?? { opening: 0, debit: 0, credit: 0 }; acc.set(k, s); return s; };
     for (const g of prior) slot(keyOf(g)).opening += signed(num(g._sum.debit), num(g._sum.credit));
-    // Số dư đầu năm nhập theo tài khoản, chưa gắn đối tượng: nằm ở dòng "Chưa phân đối tượng".
-    if (ob) slot(NONE).opening += signed(num(ob.debit), num(ob.credit));
+    // Số dư đầu năm theo đối tượng (đóng sổ năm trước chuyển sang); phần còn lại của số dư TK nằm ở dòng "Chưa phân đối tượng".
+    let unassigned = ob ? num(ob.debit) - num(ob.credit) : 0;
+    for (const [id, v] of partnerOpen) { slot(id).opening += signed(v, 0); unassigned -= v; }
+    if (Math.round(unassigned) !== 0) slot(NONE).opening += signed(unassigned, 0);
     for (const g of inside) { const s = slot(keyOf(g)); s.debit += num(g._sum.debit); s.credit += num(g._sum.credit); }
 
     const ids = [...acc.keys()].filter((k) => k !== NONE);

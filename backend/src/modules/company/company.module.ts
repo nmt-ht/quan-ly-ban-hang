@@ -93,6 +93,11 @@ export class CompanyService {
     const before = toDay((await this.prisma.companyInfo.findUnique({ where: { id: 1 }, select: { lockDate: true } }))?.lockDate ?? null);
     const show = (d: string | null) => (d ? d.split('-').reverse().join('/') : null);
     await this.prisma.$transaction(async (tx) => {
+      // Năm đã đóng sổ thì số dư đầu năm sau đã chốt: không mở khoá để sửa chứng từ năm đó, phải mở lại năm trước.
+      const closed = await tx.fiscalYearClose.findFirst({ orderBy: { year: 'desc' }, select: { year: true } });
+      if (closed && (!lockDate || lockDate < `${closed.year}-12-31`)) {
+        throw new BadRequestException(`Năm ${closed.year} đã đóng sổ nên ngày khoá sổ không được trước 31/12/${closed.year}. Muốn sửa số liệu năm đó thì mở lại năm ở Kế toán › Kết chuyển cuối kỳ.`);
+      }
       await tx.companyInfo.upsert({ where: { id: 1 }, update: { lockDate: fromDay(lockDate) }, create: { id: 1, name: '', lockDate: fromDay(lockDate) } });
       await this.audit.log(tx, {
         action: 'company.lock_period', entityType: 'CompanyInfo', entityId: '1',

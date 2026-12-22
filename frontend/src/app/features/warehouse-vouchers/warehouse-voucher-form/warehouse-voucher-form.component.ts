@@ -20,6 +20,7 @@ import { tagClass } from '../../../shared/tag-class';
 import { round4 } from '../../purchase-orders/purchase-order.rules';
 import { KIND_SLUG, KIND_TEXT, SLUG_KIND, VOUCHER_KIND_LABEL, kindOf, sourceOf } from '../warehouse-voucher.rules';
 import { WarehouseVoucherService } from '../warehouse-voucher.service';
+import { vndInWords } from '../../../shared/vnd-words';
 import { PrintDocumentComponent, PrintSigner } from '../../../shared/print/print-document.component';
 import { PrintMenuComponent } from '../../../shared/print/print-menu.component';
 import { AllowedLinkDirective } from '../../../shared/allowed-link.directive';
@@ -304,6 +305,10 @@ export class WarehouseVoucherFormComponent {
     });
     if (done) this.toast.success(`Đã huỷ ${v.code} — tồn kho đã trả về như trước khi lập phiếu.`);
   }
+
+  /** Mẫu chứng từ TT133: 01-VT phiếu nhập kho, 02-VT phiếu xuất kho. Chuyển kho và kiểm kê là phiếu nội bộ, không có số mẫu. */
+  readonly formNo = computed(() => ({ NHAP: '01-VT', XUAT: '02-VT', CHUYEN: undefined, KIEM_KE: undefined })[this.voucher()?.type ?? 'CHUYEN']);
+  readonly words = vndInWords;
 
   /** Signature block by document type. The maker's name is printed under the signature space. */
   readonly printSigners = computed<PrintSigner[]>(() => {

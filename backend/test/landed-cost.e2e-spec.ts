@@ -190,4 +190,77 @@ describe('Chi phí mua hàng phân bổ vào giá nhập (e2e)', () => {
     expect((await trial('642')).closingNo - before642).toBe(50_000);
     expect((await trial('133')).closingNo - before133).toBe(15_000);
   });
+
+  it('lưu chi phí trong lúc phiếu khác đang đổi giá bình quân: chờ phiếu đó xong rồi cộng lên giá mới', async () => {
+    let saving: Promise<request.Response> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.product.update({ where: { id: productB }, data: { avgCost: 300_000 } });
+      saving = bill({ date: '2019-03-15', allocationBasis: 'GIA_TRI' }, [{ accountCode: 'GIA_NHAP', description: 'Cước', amount: 100_000, vatRate: 0 }]).expect(201).then((r) => r);
+      await new Promise((done) => setTimeout(done, 1500)); // yêu cầu lưu tới được chỗ đọc giá trong khi dòng hàng còn khoá
+    }, { timeout: 20_000 });
+    await saving;
+    expect(await avg(productB)).toBe(310_000); // 300.000 + 50.000 / 5
+  });
+
+  it('bán hết rồi huỷ hoá đơn chi phí: 156 không âm, phần đã theo hàng bán giảm giá vốn', async () => {
+    const b = (await bill({ date: '2019-03-20', allocationBasis: 'GIA_TRI' }, [{ accountCode: 'GIA_NHAP', description: 'Bốc xếp', amount: 100_000, vatRate: 0 }]).expect(201)).body;
+    const a = b.allocations.find((x: { productId: string }) => x.productId === productA);
+    expect(a).toMatchObject({ toStock: 30_000, toCogs: 20_000 }); // A còn 6 / 10
+    const customerId = (await manager.post('/api/customers', { name: 'E2E Khách mua hết A', type: 'LE', creditDays: 0, tagIds: [] }).expect(201)).body.id;
+    const so = (await manager.post('/api/sales-orders', {
+      customerId, tagIds: [], orderDate: '2019-03-21', discountAmount: 0,
+      lines: [{ productId: productA, unit: 'Cái', quantity: 6, unitPrice: 300_000, vatRate: 10, warehouseId: WH }],
+    }).expect(201)).body;
+    await manager.post(`/api/sales-orders/${so.id}/deliver`, { date: '2019-03-21', items: [{ lineIndex: 0, quantity: 6, warehouseId: WH }] }).expect(200);
+
+    const before156 = (await trial('156')).closingNo;
+    const before632 = (await trial('632')).closingNo;
+    await manager.post(`/api/purchase-bills/${b.id}/cancel`, { reason: 'Nhập nhầm' }).expect(200);
+    expect(before156 - (await trial('156')).closingNo).toBe(50_000); // chỉ phần của B còn trong kho
+    expect(before632 - (await trial('632')).closingNo).toBe(50_000); // 20.000 lúc phân bổ + 30.000 đã theo 6 cái A bán ra
+  });
+
+  it('sổ chi tiết vật tư khớp TK 156 trên sổ cái, kể cả chi phí mua hàng và hoá đơn đã huỷ', async () => {
+    await sale.get('/api/accounting/stock-book?from=2019-01-01&to=2019-12-31').expect(403);
+    const s = (await manager.get('/api/accounting/stock-book?from=2019-01-01&to=2019-12-31').expect(200)).body as {
+      rows: { productId: string; closingQuantity: number; closingValue: number }[]; ledger: { account: string; ledger: number; difference: number }[]; uncosted: number;
+    };
+    const mine = s.rows.filter((r) => [productA, productB].includes(r.productId));
+    expect(mine.map((r) => r.closingQuantity).sort()).toEqual([0, 5]);
+    // Sổ cái chỉ ghi từ 2019, trong đó chỉ có chứng từ của hai mặt hàng này.
+    expect(s.ledger.find((l) => l.account === '156')!.ledger).toBe(mine.reduce((t, r) => t + r.closingValue, 0));
+
+    const book = (await manager.get(`/api/accounting/stock-book/${productA}?from=2019-03-01&to=2019-12-31`).expect(200)).body as {
+      rows: { counterAccount: string; inValue: number; outQuantity: number; balanceQuantity: number; balanceValue: number }[]; sum: Record<string, number>;
+    };
+    expect(book.sum).toMatchObject({ openingQuantity: 10, openingValue: 1_000_000, outQuantity: 10, closingQuantity: 0 });
+    expect(book.rows.at(-1)).toMatchObject({ balanceQuantity: book.sum.closingQuantity, balanceValue: book.sum.closingValue });
+    expect(new Set(book.rows.map((r) => r.counterAccount))).toEqual(new Set(['331', '632']));
+    expect(book.sum.closingValue).toBe(mine.find((r) => r.productId === productA)!.closingValue);
+    await manager.get('/api/accounting/stock-book/khong-co?from=2019-01-01&to=2019-12-31').expect(404);
+  });
+
+  it('số dư đầu kỳ theo nhà cung cấp: cộng thành số dư TK 331, vào sổ công nợ và B01b hai bên', async () => {
+    const post = (rows: object[], who = manager) => who.post('/api/accounting/partner-openings/331', { period: '2019', rows });
+    await post([], sale).expect(403);
+    await post([{ partnerId: goodsSupplier, debit: 1, credit: 1 }]).expect(400);
+    await post([{ partnerId: goodsSupplier, credit: 1 }, { partnerId: goodsSupplier, credit: 2 }]).expect(400);
+    await post([{ partnerId: 'khong-co', credit: 1 }]).expect(400);
+    await manager.post('/api/accounting/partner-openings/111', { period: '2019', rows: [] }).expect(400);
+
+    const v = (await post([{ partnerId: goodsSupplier, credit: 1_000_000 }, { partnerId: freightSupplier, debit: 200_000 }]).expect(201)).body;
+    expect(v).toMatchObject({ locked: false, account: { debit: 200_000, credit: 1_000_000 } });
+    const rows = (await manager.get('/api/accounting/books/partners?code=331&from=2019-01-01&to=2019-12-31').expect(200)).body.rows as { partnerId: string | null; openingNo: number; openingCo: number }[];
+    expect(rows.find((x) => x.partnerId === goodsSupplier)).toMatchObject({ openingNo: 0, openingCo: 1_000_000 });
+    expect(rows.find((x) => x.partnerId === freightSupplier)).toMatchObject({ openingNo: 200_000, openingCo: 0 });
+    expect(rows.some((x) => x.partnerId === null)).toBe(false);
+    const p = (await manager.get('/api/accounting/statements/financial-position?date=2019-12-31').expect(200)).body as { lines: { code: string; prior: number }[] };
+    expect(p.lines.find((l) => l.code === '132')!.prior).toBe(200_000);
+    expect(p.lines.find((l) => l.code === '411')!.prior).toBe(1_000_000);
+  });
+
+  it('TK Nợ / Có của một chứng từ để in: bỏ bút toán đảo', async () => {
+    const a = (await manager.get(`/api/accounting/document-accounts/PurchaseBill/${lastBill.id}`).expect(200)).body;
+    expect(a).toEqual({ debit: ['156', '632'], credit: ['331'] });
+  });
 });

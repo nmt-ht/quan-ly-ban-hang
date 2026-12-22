@@ -12,7 +12,7 @@ import { OptionalText } from '../../common/dto.js';
 import { documentDay } from '../../common/period-lock.js';
 import { fromDay, toDay, vnDay } from '../../common/text.js';
 import { LedgerService } from './ledger.service.js';
-import { CIT_PERIODS, PERIOD_LABEL, computeCit, lossAvailable, periodEnd, periodOrder, suggestedRate } from './corporate-tax.rules.js';
+import { CIT_PERIODS, PERIOD_LABEL, computeCit, lossAvailable, periodEnd, periodOrder, rateBasis, suggestedRate } from './corporate-tax.rules.js';
 import type { CitPeriod, PastYear } from './corporate-tax.rules.js';
 
 const num = (d: Prisma.Decimal | null | undefined) => (d ? d.toNumber() : 0);
@@ -99,18 +99,21 @@ export class CorporateTaxService {
 
   private async calc(db: Db, q: CitQuery) {
     const end = periodEnd(q.year, q.period);
-    const [fig, active, past] = await Promise.all([
+    const [fig, prior, info, active, past] = await Promise.all([
       this.figures(db, end),
+      this.figures(db, `${q.year - 1}-12-31`),
+      db.companyInfo.findUnique({ where: { id: 1 }, select: { ledgerStartDate: true } }),
       db.citAssessment.findMany({ where: { year: q.year, reversedAt: null } }),
       this.pastYears(db, q.year),
     ]);
     const available = lossAvailable(q.year, past);
-    const suggested = suggestedRate(q.year, fig.revenue);
+    const basis = rateBasis(q.year, toDay(info?.ledgerStartDate ?? null), prior.revenue, fig.revenue);
+    const suggested = suggestedRate(q.year, basis.revenue);
     const rate = q.rate ?? suggested;
     const annual = q.period === 'Y';
     const taxPrior = active.reduce((s, a) => s + num(a.taxBooked), 0);
     const res = computeCit({ accountingProfit: fig.profit, addbacks: q.addbacks, deductions: q.deductions, lossRequested: q.lossUsed ?? available, rate, taxPrior, annual });
-    return { year: q.year, period: q.period, periodEnd: end, rate, suggestedRate: suggested, revenue: fig.revenue, accountingProfit: fig.profit, addbacks: q.addbacks, deductions: q.deductions, lossAvailable: available, taxPrior, ...res };
+    return { year: q.year, period: q.period, periodEnd: end, rate, suggestedRate: suggested, rateBasis: basis, revenue: fig.revenue, accountingProfit: fig.profit, addbacks: q.addbacks, deductions: q.deductions, lossAvailable: available, taxPrior, ...res };
   }
 
   async preview(q: CitQuery) {

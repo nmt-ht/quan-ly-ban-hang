@@ -14,6 +14,7 @@ import { fromDay, toDay } from '../../common/text.js';
 import { documentDay } from '../../common/period-lock.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
+import { groupMove, unmappedIncome } from './account-groups.js';
 import { LedgerService } from './ledger.service.js';
 import { FixedAssetsController, FixedAssetsService } from './fixed-assets.js';
 import { PrepaidItemsController, PrepaidItemsService } from './prepaid-items.js';
@@ -25,6 +26,8 @@ import { CashFlowController, CashFlowService } from './cash-flow.js';
 import { PeriodClosingController, PeriodClosingService } from './period-closing.js';
 import { CorporateTaxController, CorporateTaxService } from './corporate-tax.js';
 import { StatementsController, StatementsService } from './statements.js';
+import { StockBookController, StockBookService } from './stock-book.js';
+import { PartnerOpeningsController, PartnerOpeningsService } from './partner-openings.js';
 import { AccountsController, AccountsService } from './accounts.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -162,28 +165,30 @@ export class AccountingService {
     const ob = new Map(openings.map((o) => [o.accountCode, { d: num(o.debit), c: num(o.credit) }]));
     const sideOf = new Map(accounts.map((a) => [a.code, a.normalSide]));
     // Net phát sinh theo chiều doanh thu (Có−Nợ) / chi phí (Nợ−Có)
-    const revenue = (code: string) => { const m = mv.get(code) ?? { d: 0, c: 0 }; return m.c - m.d; };
-    const expense = (code: string) => { const m = mv.get(code) ?? { d: 0, c: 0 }; return m.d - m.c; };
+    const operatingMoves = Object.fromEntries(mv);
+    const revenue = (code: string) => { const m = groupMove(operatingMoves, code); return m.c - m.d; };
+    const expense = (code: string) => { const m = groupMove(operatingMoves, code); return m.d - m.c; };
     // Lãi lỗ còn nằm ở các TK doanh thu, chi phí (chưa kết chuyển sang 421)
     const unclosedProfit = accounts.reduce((s, a) => {
       const m = all.get(a.code) ?? { d: 0, c: 0 };
       return a.kind === 'DOANH_THU' ? s + m.c - m.d : a.kind === 'CHI_PHI' ? s - (m.d - m.c) : s;
     }, 0);
-    // Số dư cuối kỳ theo chiều số dư thường của TK
+    // Số dư cuối kỳ của TK và các TK chi tiết tự thêm của nó, theo chiều số dư thường của TK chuẩn
+    const [openAll, moveAll] = [Object.fromEntries(ob), Object.fromEntries(all)];
     const closing = (code: string) => {
       const side = sideOf.get(code); if (!side) return 0;
-      const o = ob.get(code) ?? { d: 0, c: 0 }; const m = all.get(code) ?? { d: 0, c: 0 };
+      const o = groupMove(openAll, code); const m = groupMove(moveAll, code);
       return (side === 'NO' ? o.d - o.c : o.c - o.d) + (side === 'NO' ? m.d - m.c : m.c - m.d);
     };
-    return { revenue, expense, closing, unclosedProfit };
+    return { revenue, expense, closing, unclosedProfit, unmapped: unmappedIncome(accounts, operatingMoves) };
   }
 
   /** Báo cáo Kết quả hoạt động kinh doanh (B02-DNN, TT133). */
   async incomeStatement(period: string) {
-    const { revenue, expense } = await this.periodMaps(period);
+    const { revenue, expense, unmapped } = await this.periodMaps(period);
     const doanhThu = revenue('511');
     // Các khoản giảm trừ doanh thu (521: chiết khấu thương mại, hàng bán bị trả lại, giảm giá hàng bán).
-    const giamTru = expense('5211') + expense('5212') + expense('5213');
+    const giamTru = expense('521');
     const doanhThuThuan = doanhThu - giamTru;
     const giaVon = expense('632');
     const loiNhuanGop = doanhThuThuan - giaVon;
@@ -214,7 +219,7 @@ export class AccountingService {
       { label: '13. Chi phí thuế thu nhập doanh nghiệp', amount: thueTNDN },
       { label: '14. Lợi nhuận sau thuế TNDN', amount: lnSauThue, strong: true },
     ];
-    return { period, items, profitAfterTax: lnSauThue };
+    return { period, items, profitAfterTax: lnSauThue, unmapped };
   }
 
   /** Bảng cân đối kế toán (B01-DNN, TT133) — rút gọn theo các TK đang dùng. */
@@ -271,6 +276,13 @@ export class AccountingService {
       await this.audit.log(tx, { action: 'accounting.opening', entityType: 'OpeningBalance', entityId: dto.period, summary: `Cập nhật số dư đầu kỳ ${dto.period}` });
     });
     return this.openingBalances(dto.period);
+  }
+
+  /** Các TK Nợ / Có của một chứng từ, để in lên chứng từ. Bút toán đảo không tính. */
+  async documentAccounts(refType: string, refId: string) {
+    const lines = await this.prisma.journalLine.findMany({ where: { entry: { refType, refId, isReversal: false } }, select: { accountCode: true, debit: true, credit: true } });
+    const codes = (side: 'debit' | 'credit') => [...new Set(lines.filter((l) => l[side].toNumber() > 0).map((l) => l.accountCode))].sort();
+    return { debit: codes('debit'), credit: codes('credit') };
   }
 
   async createManual(dto: ManualEntryDto, user: AuthUser) {
@@ -366,6 +378,12 @@ export class AccountingController {
     return this.svc.openingBalances(period?.trim() || String(new Date().getFullYear()));
   }
 
+  @RequirePermissions('accounting.view')
+  @Get('document-accounts/:refType/:refId')
+  documentAccounts(@Param('refType') refType: string, @Param('refId') refId: string) {
+    return this.svc.documentAccounts(refType, refId);
+  }
+
   @RequirePermissions('accounting.opening')
   @Post('opening-balances')
   saveOpening(@Body() dto: OpeningBalancesDto, @CurrentUser() user: AuthUser) {
@@ -387,8 +405,8 @@ export class AccountingController {
 }
 
 @Module({
-  controllers: [AccountingController, AccountsController, PeriodClosingController, CorporateTaxController, StatementsController, FixedAssetsController, PrepaidItemsController, ProductionCostsController, EmployeesController, PayrollController, BooksController, VatController, CashFlowController],
-  providers: [AccountingService, AccountsService, PeriodClosingService, CorporateTaxService, StatementsService, LedgerService, FixedAssetsService, PrepaidItemsService, ProductionAccountingService, ProductionCostsService, PayrollService, BooksService, VatService, CashFlowService],
+  controllers: [AccountingController, AccountsController, PeriodClosingController, CorporateTaxController, StatementsController, FixedAssetsController, PrepaidItemsController, ProductionCostsController, EmployeesController, PayrollController, BooksController, VatController, CashFlowController, StockBookController, PartnerOpeningsController],
+  providers: [AccountingService, AccountsService, PeriodClosingService, CorporateTaxService, StatementsService, LedgerService, FixedAssetsService, PrepaidItemsService, ProductionAccountingService, ProductionCostsService, PayrollService, BooksService, VatService, CashFlowService, StockBookService, PartnerOpeningsService],
   exports: [LedgerService, ProductionAccountingService],
 })
 export class AccountingModule {}

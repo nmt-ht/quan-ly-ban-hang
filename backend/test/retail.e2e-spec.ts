@@ -318,4 +318,25 @@ describe('Bán lẻ tại quầy (e2e)', () => {
       + await prisma.eInvoice.count({ where: { number: '970', status: 'ISSUED' } });
     expect(holders).toBe(1);
   });
+
+  it('hoá đơn gộp chỉ ghi phần khách thực mua: trừ hàng trả và giảm giá, bỏ đơn đã trả hết', async () => {
+    const DAY4 = '2019-03-08';
+    const make = async (quantity: number) => (await sell({ date: DAY4, amount: quantity * 110_000, lines: [line(goods, quantity)] }).expect(201)).body.order as { id: string; code: string; lines: { id: string }[] };
+    const back = (o: { id: string; lines: { id: string }[] }, quantity: number) =>
+      manager.post(`/api/sales-orders/${o.id}/returns`, { date: DAY4, warehouseId: WH, reason: 'Khách trả', lines: [{ orderLineId: o.lines[0].id, quantity }] }).expect(201);
+    const plain = await make(1), partly = await make(3), gone = await make(2);
+    await back(gone, 2);
+    await manager.post(`/api/sales-orders/${partly.id}/allowances`, { date: DAY4, reason: 'Hàng xước', lines: [{ orderLineId: partly.lines[0].id, taxable: 30_000 }] }).expect(201);
+    await back(partly, 1); // (330.000 − 33.000) / 3 = 99.000
+
+    const d = (await manager.get(`/api/einvoice/daily?date=${DAY4}`).expect(200)).body as { items: { orderCode: string; deliveryId: string; amount: number; reduced: number }[]; total: number };
+    expect(d.items.map((i) => [i.orderCode, i.amount, i.reduced])).toEqual([[plain.code, 110_000, 0], [partly.code, 198_000, 132_000]]);
+    expect(d.total).toBe(308_000);
+    const deliveryIds = d.items.map((i) => i.deliveryId);
+    const { invoice } = (await manager.post('/api/einvoice/daily/export-data', { date: DAY4, deliveryIds }).expect(200)).body;
+    expect(invoice.total).toBe(308_000);
+    expect(invoice.groups).toEqual([{ vat: '10', taxable: 280_000, vatAmount: 28_000 }]);
+    const b = (await manager.post('/api/einvoice/daily/record', { date: DAY4, deliveryIds, templateCode: '1', series: 'C19TAA', number: '980', issueDate: DAY4 }).expect(200)).body;
+    expect(b).toMatchObject({ orderCount: 2, total: 308_000 });
+  });
 });

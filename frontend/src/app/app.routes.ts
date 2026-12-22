@@ -107,6 +107,7 @@ export const routes: Routes = [
       { path: 'ke-toan/cong-cu-dung-cu', loadComponent: () => import('./features/accounting/prepaid-items.component').then((m) => m.AccountingPrepaidItemsComponent) },
       { path: 'ke-toan/luu-chuyen-tien-te', loadComponent: () => import('./features/accounting/cash-flow.component').then((m) => m.AccountingCashFlowComponent) },
       { path: 'ke-toan/so-chi-tiet', loadComponent: () => import('./features/accounting/account-book.component').then((m) => m.AccountingAccountBookComponent) },
+      { path: 'ke-toan/so-vat-tu', loadComponent: () => import('./features/accounting/stock-book.component').then((m) => m.AccountingStockBookComponent) },
       { path: 'ke-toan/tong-hop-cong-no', loadComponent: () => import('./features/accounting/partner-summary.component').then((m) => m.AccountingPartnerSummaryComponent) },
       { path: 'ke-toan/thue-gtgt', loadComponent: () => import('./features/accounting/vat.component').then((m) => m.AccountingVatComponent) },
       { path: 'hoa-don-ban', loadComponent: () => import('./features/einvoice/sales-invoices.component').then((m) => m.SalesInvoicesComponent) },

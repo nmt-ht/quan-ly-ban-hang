@@ -24,6 +24,12 @@ export function addToCart(cart: CartLine[], p: Product, list: PriceListItem[], k
   return cart.map((l, k) => (k === i ? { ...l, quantity: l.quantity + 1 } : l));
 }
 
+/** Số cần xuất của một mặt hàng trong cả giỏ, quy về ĐVT chính: mỗi dòng theo tỷ lệ của ĐVT ghi trên chính dòng đó. */
+export function neededInBase(cart: CartLine[], p: Product): number {
+  const ratio = (unit: string) => (unit ? p.unitConversions.find((u) => u.unitName === unit)?.ratioToBaseUnit ?? 1 : 1);
+  return cart.filter((l) => l.productId === p.id).reduce((s, l) => s + l.quantity * ratio(l.unitName), 0);
+}
+
 const asOrderLine = (l: CartLine): SalesOrderLine =>
   ({ id: l.key, productId: l.productId, unit: '', quantity: l.quantity, unitPrice: l.unitPrice, lineTotal: 0, discountAmount: l.discountAmount, vatRate: l.vatRate });
 

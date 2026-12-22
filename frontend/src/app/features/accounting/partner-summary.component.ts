@@ -79,7 +79,7 @@ import { ToastService } from '../../core/services/toast.service';
           </tfoot>
         </table>
       </div>
-      <p class="rp-notes">Số dư đầu năm nhập theo tài khoản (không theo đối tượng) nằm ở dòng "Chưa phân đối tượng". Công nợ chi tiết từng chứng từ xem ở Công nợ phải thu / phải trả.</p>
+      <p class="rp-notes">Số dư đầu năm chưa gắn đối tượng nằm ở dòng "Chưa phân đối tượng": nhập theo từng khách, nhà cung cấp ở Số dư đầu kỳ. Công nợ chi tiết từng chứng từ xem ở Công nợ phải thu / phải trả.</p>
     }
   `,
 })

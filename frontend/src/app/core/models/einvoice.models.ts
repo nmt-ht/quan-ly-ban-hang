@@ -86,7 +86,10 @@ export interface DailyItem {
   deliveryId: string;
   orderId: string;
   orderCode: string;
+  /** Giá trị lên hoá đơn: đã trừ hàng trả và giảm giá. */
   amount: number;
+  /** Tiền hàng trả và giảm giá đã trừ (gồm thuế). */
+  reduced: number;
   at: string;
 }
 

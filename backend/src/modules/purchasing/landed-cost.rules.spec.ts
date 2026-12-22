@@ -1,4 +1,4 @@
-import { allocateCost, avgAfterCost, avgBeforeCost, splitStockCogs } from './landed-cost.rules.js';
+import { allocateCost, avgAfterCost, avgBeforeCost, splitStockCogs, undoStockCost } from './landed-cost.rules.js';
 
 const items = [
   { key: 'A', quantity: 10, value: 1_000_000 },
@@ -48,6 +48,21 @@ describe('Phần vào tồn kho và phần vào giá vốn', () => {
 
   it('hết hàng: toàn bộ vào giá vốn hàng bán', () => {
     expect(splitStockCogs(100_000, 10, 0)).toEqual({ toStock: 0, toCogs: 100_000 });
+  });
+});
+
+describe('Huỷ chi phí đã phân bổ', () => {
+  it('còn đủ hàng: trả hết khỏi tồn kho', () => {
+    expect(undoStockCost(110_000, 10, 10, 100_000)).toEqual({ avg: 100_000, fromStock: 100_000, fromCogs: 0 });
+  });
+  it('đã bán một phần: phần của hàng đã bán giảm giá vốn', () => {
+    expect(undoStockCost(110_000, 4, 10, 100_000)).toEqual({ avg: 100_000, fromStock: 40_000, fromCogs: 60_000 });
+  });
+  it('bán hết: toàn bộ giảm giá vốn, giá bình quân giữ nguyên', () => {
+    expect(undoStockCost(110_000, 0, 10, 100_000)).toEqual({ avg: 110_000, fromStock: 0, fromCogs: 100_000 });
+  });
+  it('giá bình quân không xuống dưới 0: tồn kho chỉ giảm bằng giá trị đang có', () => {
+    expect(undoStockCost(5_000, 10, 10, 100_000)).toEqual({ avg: 0, fromStock: 50_000, fromCogs: 50_000 });
   });
 });
 

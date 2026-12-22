@@ -236,6 +236,7 @@ export class PeriodClosingService {
 
       await tx.openingBalance.deleteMany({ where: { period: String(year + 1) } });
       await tx.openingBalance.createMany({ data: carried });
+      await this.carryPartners(tx, year);
 
       const info = await tx.companyInfo.findUnique({ where: { id: 1 }, select: { lockDate: true } });
       const previousLock = toDay(info?.lockDate ?? null);
@@ -251,6 +252,27 @@ export class PeriodClosingService {
         summary: `Đóng sổ năm ${year}: ${profit >= 0 ? 'lãi' : 'lỗ'} ${vnd(Math.abs(profit))}, chuyển ${carried.length} số dư sang đầu năm ${year + 1}, khoá sổ đến ${dmy(end)}`,
       });
       return { year, profit, carriedAccounts: carried.length };
+    });
+  }
+
+  /** Chuyển công nợ 131 / 331 của từng khách, nhà cung cấp sang đầu năm sau: số đầu năm của họ + phát sinh cả năm. */
+  private async carryPartners(tx: Prisma.TransactionClient, year: number): Promise<void> {
+    const inYear = { date: { gte: fromDay(`${year}-01-01`)!, lt: dayAfter(`${year}-12-31`) } };
+    const [opens, ar, ap] = await Promise.all([
+      tx.partnerOpeningBalance.findMany({ where: { period: String(year) } }),
+      tx.journalLine.groupBy({ by: ['customerId'], where: { accountCode: '131', customerId: { not: null }, entry: inYear }, _sum: { debit: true, credit: true } }),
+      tx.journalLine.groupBy({ by: ['supplierId'], where: { accountCode: '331', supplierId: { not: null }, entry: inYear }, _sum: { debit: true, credit: true } }),
+    ]);
+    const net = new Map<string, number>();
+    const add = (code: string, id: string, v: number) => net.set(`${code}|${id}`, (net.get(`${code}|${id}`) ?? 0) + v);
+    for (const o of opens) add(o.accountCode, o.partnerId, num(o.debit) - num(o.credit));
+    for (const m of ar) add('131', m.customerId!, num(m._sum.debit) - num(m._sum.credit));
+    for (const m of ap) add('331', m.supplierId!, num(m._sum.debit) - num(m._sum.credit));
+    const period = String(year + 1);
+    await tx.partnerOpeningBalance.deleteMany({ where: { period } });
+    await tx.partnerOpeningBalance.createMany({
+      data: [...net].map(([k, v]) => ({ k: k.split('|'), v: r0(v) })).filter((x) => x.v !== 0)
+        .map(({ k, v }) => ({ accountCode: k[0], partnerId: k[1], period, debit: v > 0 ? v : 0, credit: v < 0 ? -v : 0 })),
     });
   }
 

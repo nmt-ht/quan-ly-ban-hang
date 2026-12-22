@@ -9,20 +9,21 @@ import { ACCOUNT_KIND_LABEL as KIND, ACCOUNT_KIND_ORDER as KIND_ORDER } from './
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { formatVnd } from '../../shared/format.util';
 import { MoneyInputDirective } from '../../shared/money-input.directive';
+import { OpeningPartnersComponent } from './opening-partners.component';
 import { ToastService } from '../../core/services/toast.service';
 
 /** /ke-toan/so-du-dau-ky — nhập số dư đầu kỳ cho từng tài khoản. */
 @Component({
   selector: 'app-accounting-opening',
   standalone: true,
-  imports: [FormsModule, NavIconComponent, MoneyInputDirective],
+  imports: [FormsModule, NavIconComponent, MoneyInputDirective, OpeningPartnersComponent],
   template: `
     <div class="page-header">
       <div>
         <h1>Số dư đầu kỳ</h1>
         <p class="subtitle">Nhập số dư Nợ/Có đầu kỳ cho từng tài khoản. Tổng Nợ nên bằng tổng Có.</p>
       </div>
-      @if (canEdit) {
+      @if (canEdit && view() === 'tk') {
         <div class="toolbar">
           <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="save()"><app-nav-icon name="check" />Lưu số dư đầu kỳ</button>
         </div>
@@ -31,7 +32,16 @@ import { ToastService } from '../../core/services/toast.service';
 
     <div class="filters-bar">
       <input type="number" class="year-input" aria-label="Năm" min="2000" max="2100" [value]="period()" (change)="period.set(+$any($event.target).value); load()" />
+      <div class="segmented" role="group" aria-label="Cách nhập">
+        <button type="button" [attr.aria-pressed]="view() === 'tk'" (click)="view.set('tk')">Theo tài khoản</button>
+        <button type="button" [attr.aria-pressed]="view() === '131'" (click)="view.set('131')">Khách hàng (131)</button>
+        <button type="button" [attr.aria-pressed]="view() === '331'" (click)="view.set('331')">Nhà cung cấp (331)</button>
+      </div>
     </div>
+
+    @if (partnerCode(); as code) {
+      <app-opening-partners [code]="code" [period]="period()" [canEdit]="canEdit" (saved)="onPartnersSaved($event)" />
+    } @else {
 
     <dl class="list-totals">
       <div><dt>Tổng Nợ</dt><dd class="num">{{ money(totalDebit()) }}</dd></div>
@@ -67,6 +77,7 @@ import { ToastService } from '../../core/services/toast.service';
         </tfoot>
       </table>
     </div>
+    }
   `,
   styles: [`
     .money-cell { width: 11rem; text-align: right; }
@@ -80,6 +91,8 @@ export class AccountingOpeningComponent {
   readonly canEdit = inject(AuthService).can('accounting.opening');
   readonly rows = signal<OpeningRow[]>([]);
   readonly saving = signal(false);
+  readonly view = signal<'tk' | '131' | '331'>('tk');
+  readonly partnerCode = computed(() => { const v = this.view(); return v === 'tk' ? null : v; });
   readonly money = formatVnd;
   readonly period = signal(new Date().getFullYear());
 
@@ -101,6 +114,11 @@ export class AccountingOpeningComponent {
   async load() {
     try { this.rows.set((await this.svc.openingBalances(String(this.period()))).rows); }
     catch (e) { this.rows.set([]); this.toast.error(errorText(e)); }
+  }
+
+  /** Số dư 131 / 331 vừa lưu theo đối tượng: cập nhật dòng đó, giữ các ô khác đang nhập dở. */
+  onPartnersSaved(a: { code: string; debit: number; credit: number }) {
+    this.rows.update((rs) => rs.map((r) => (r.code === a.code ? { ...r, debit: a.debit, credit: a.credit } : r)));
   }
 
   async save() {

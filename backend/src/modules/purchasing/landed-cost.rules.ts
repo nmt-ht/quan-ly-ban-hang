@@ -64,6 +64,22 @@ export function avgAfterCost(avg: number, onHand: number, toStock: number): numb
   return round4(avg + toStock / onHand);
 }
 
+/**
+ * Huỷ chi phí đã phân bổ: phần `toStock` nào còn nằm trong hàng tồn thì bớt khỏi giá bình quân, phần đã theo hàng bán ra thì giảm giá
+ * vốn (632). `stocked` = số hàng đã nhận phần chi phí đó khi phân bổ, `onHand` = tồn hiện có. `fromStock` là đúng số tiền tồn kho giảm
+ * đi khi giá bình quân thành `avg`, nên sổ cái và báo cáo tồn không lệch nhau.
+ */
+export function undoStockCost(avg: number, onHand: number, stocked: number, toStock: number): { avg: number; fromStock: number; fromCogs: number } {
+  if (toStock <= 0) return { avg, fromStock: 0, fromCogs: 0 };
+  if (onHand <= 0) return { avg, fromStock: 0, fromCogs: toStock };
+  const share = stocked > 0 ? Math.min(1, onHand / stocked) : 1;
+  const part = Math.round(toStock * share);
+  const next = avgBeforeCost(avg, onHand, part);
+  // Giá bình quân chạm 0 thì tồn kho chỉ giảm được bằng giá trị đang có.
+  const fromStock = next > 0 ? part : Math.min(part, Math.round(avg * onHand));
+  return { avg: next, fromStock, fromCogs: toStock - fromStock };
+}
+
 /** Hoàn lại khi huỷ: bớt phần chi phí đã cộng, không xuống dưới 0. */
 export function avgBeforeCost(avg: number, onHand: number, toStock: number): number {
   if (onHand <= 0 || toStock <= 0) return avg;

@@ -804,7 +804,14 @@ export class SalesOrderVoucherComponent implements HasUnsavedChanges {
     };
     const id = this.id();
     const o = await this.attempt(() => (this.mode() === 'edit' && id ? this.orders.update(id, draft) : this.orders.create(draft)));
-    if (!o) return;
+    if (!o) {
+      // Vượt hạn mức công nợ: người có quyền duyệt công nợ được hỏi lại và lưu tiếp; người khác chỉ thấy lý do.
+      if (!overrideCredit && this.failure().startsWith('Vượt hạn mức công nợ') && this.auth.can('debt.adjust')) {
+        const message = this.failure();
+        if (await this.dialogs.ask({ title: 'Vẫn lưu đơn vượt hạn mức?', message, confirmLabel: 'Vẫn lưu đơn', cancelLabel: 'Quay lại sửa', tone: 'danger' })) await this.save(true);
+      }
+      return;
+    }
     if (draft.quotationId) await this.quotations.reload(draft.quotationId).catch(() => undefined);
     this.baseline = this.snapshot(); // saved: leaving the page must not ask again
     this.router.navigate(['/don-hang', o.id], { state: { notice: this.mode() === 'edit' ? 'Đã lưu thay đổi.' : `Đã tạo đơn ${o.code}. ${this.nextCode.noteIfChanged('DH', o.code)}`.trim() } });

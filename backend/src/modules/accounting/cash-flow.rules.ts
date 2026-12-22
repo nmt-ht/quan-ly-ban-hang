@@ -5,6 +5,8 @@
 // Bút toán chỉ gồm các TK tiền với nhau (chuyển tiền nội bộ qua 113) có biến động tiền bằng 0 nên không vào báo cáo.
 
 export const CASH_ACCOUNTS = ['111', '112', '113'];
+/** TK tiền, kể cả TK chi tiết tự thêm (1121…), cùng phạm vi với mã số 110 của B01b. */
+export const isCash = (code: string): boolean => CASH_ACCOUNTS.some((c) => code.startsWith(c));
 
 export interface FlowLine {
   accountCode: string;
@@ -80,9 +82,9 @@ export function classifyEntries(entries: FlowLine[][]): FlowResult {
   const detail: Record<string, Record<string, number>> = {};
   for (const lines of entries) {
     // Bút toán không có dòng tiền, hoặc chỉ gồm các TK tiền với nhau (chuyển tiền nội bộ), không có dòng đối ứng để phân loại.
-    if (!lines.some((l) => CASH_ACCOUNTS.includes(l.accountCode))) continue;
+    if (!lines.some((l) => isCash(l.accountCode))) continue;
     for (const l of lines) {
-      if (CASH_ACCOUNTS.includes(l.accountCode)) continue;
+      if (isCash(l.accountCode)) continue;
       const amount = l.credit - l.debit;
       if (amount === 0) continue;
       const code = indicatorOf(l.accountCode, amount);

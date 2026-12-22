@@ -688,7 +688,11 @@ export interface TrialBalanceView { period: string; rows: TrialBalanceRow[]; tot
 export interface OpeningRow { code: string; name: string; kind: AccountKind; normalSide: 'NO' | 'CO'; debit: number; credit: number; }
 export interface OpeningBalancesView { period: string; rows: OpeningRow[]; }
 export interface StatementItem { label: string; amount: number; strong?: boolean; }
-export interface IncomeStatementView { period: string; items: StatementItem[]; profitAfterTax: number; }
+export interface IncomeStatementView {
+  period: string; items: StatementItem[]; profitAfterTax: number;
+  /** TK doanh thu, chi phí có phát sinh nhưng báo cáo không có chỉ tiêu: lợi nhuận chưa gồm chúng. */
+  unmapped: string[];
+}
 export interface BalanceSheetView {
   period: string;
   assets: { label: string; amount: number }[];

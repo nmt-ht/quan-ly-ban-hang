@@ -111,7 +111,13 @@ const PERIODS: { value: CitPeriod; label: string }[] = [
               </table>
             </div>
             @if (p.blocker) { <p class="subtitle">{{ p.blocker }}</p> }
-            @if (p.rate !== p.suggestedRate) { <p class="subtitle">Thuế suất gợi ý theo doanh thu năm là {{ p.suggestedRate }}% (từ kỳ tính thuế 2025; kế toán xác nhận).</p> }
+            @if (p.year >= 2025) {
+              @if (p.rateBasis.source === 'NAM_TRUOC') {
+                <p class="subtitle">Thuế suất gợi ý {{ p.suggestedRate }}% theo doanh thu năm {{ p.year - 1 }} là {{ money(p.rateBasis.revenue) }}. Kế toán xác nhận.</p>
+              } @else {
+                <p class="subtitle">Thuế suất gợi ý {{ p.suggestedRate }}% chỉ là tạm tính: sổ không có đủ doanh thu năm {{ p.year - 1 }}, mà luật xét theo doanh thu năm trước. Kế toán tự nhập thuế suất đúng.</p>
+              }
+            }
           }
           <div class="toolbar">
             <button type="button" class="btn btn-primary" [disabled]="busy() || !pv() || !!pv()!.blocker" (click)="create()"><app-nav-icon name="check" />Ghi nhận thuế TNDN</button>

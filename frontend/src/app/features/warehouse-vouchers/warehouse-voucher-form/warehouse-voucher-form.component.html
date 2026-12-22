@@ -227,7 +227,7 @@
   </div>
 
   @if (voucher(); as v) {
-    <app-print-document [title]="text().print" [no]="v.code" [date]="v.date" [status]="v.isCancelled ? 'ĐÃ HUỶ' : undefined" [signers]="printSigners()">
+    <app-print-document [formNo]="formNo()" [title]="text().print" [no]="v.code" [date]="v.date" [status]="v.isCancelled ? 'ĐÃ HUỶ' : undefined" [signers]="printSigners()">
       <dl pdMeta class="pd-meta">
         <div><dt>{{ text().warehouse }}</dt><dd>{{ warehouseName(v.warehouseId) }}</dd></div>
         @if (v.type === 'CHUYEN') {
@@ -247,7 +247,7 @@
         <thead>
           <tr>
             <th class="stt">STT</th><th>Mã hàng</th><th>Tên hàng</th><th>ĐVT</th>
-            @if (v.type === 'KIEM_KE') { <th class="nw">Số sổ sách</th><th class="nw">Thực đếm</th><th class="nw">Chênh lệch</th> } @else { <th class="nw">Số lượng</th> }
+            @if (v.type === 'KIEM_KE') { <th class="nw">Số sổ sách</th><th class="nw">Thực đếm</th><th class="nw">Chênh lệch</th> } @else { @if (formNo()) { <th class="nw k80-hide">SL theo chứng từ</th> }<th class="nw">{{ v.type === 'NHAP' ? 'SL thực nhập' : v.type === 'XUAT' ? 'SL thực xuất' : 'Số lượng' }}</th> }
             @if (showPrice()) { <th class="nw k80-hide">Đơn giá</th><th class="nw">Thành tiền</th> }
           </tr>
         </thead>
@@ -263,6 +263,7 @@
                 <td class="r">{{ qty(l.qty) }}</td>
                 <td class="r">{{ signed(l.delta) }}</td>
               } @else {
+                @if (formNo()) { <td class="r k80-hide">{{ qty(l.qty) }}</td> }
                 <td class="r">{{ qty(l.qty) }}</td>
               }
               @if (showPrice()) {
@@ -275,7 +276,9 @@
       </table>
       @if (showPrice() && viewTotals().value) {
         <div class="pd-totals"><div class="grand"><span>Tổng giá trị nhập</span><span>{{ money(viewTotals().value) }}</span></div></div>
+        <p class="pd-note">Tổng số tiền (viết bằng chữ): {{ words(viewTotals().value) }}</p>
       }
+      @if (formNo()) { <p class="pd-note k80-hide">Nợ: …………… · Có: …………… · Kèm theo: …………… chứng từ gốc</p> }
     </app-print-document>
   }
 }

@@ -1,7 +1,7 @@
 import { AccountBookView } from '../../../core/models/books-vat.models';
 import { JournalBookView } from '../../../core/models/statements.models';
 import { BookRow } from './book-print.component';
-import { BookSpec, accountBookSpec, atDayText, cashFlowLines, journalBookSpec, ledgerBookSpec, yearBefore } from './tt133-books';
+import { BookSpec, accountBookSpec, atDayText, cashFlowLines, journalBookSpec, ledgerBookSpec, stockBookSpec, stockSummarySpec, yearBefore } from './tt133-books';
 
 /** Mỗi dòng của sổ phải phủ đúng số cột của mẫu (kể cả ô gộp), nếu không bảng in bị lệch. */
 const covered = (r: BookRow) => r.cells.reduce<number>((n, c) => n + (typeof c === 'object' && c !== null ? c.span : 1), 0);
@@ -24,6 +24,21 @@ describe('Sổ kế toán theo mẫu TT133', () => {
     expect(accountBookSpec(book('131', { partnerId: 'kh1' }), 'Khách A').formNo).toBe('S12-DNN');
     expect(accountBookSpec(book('131')).formNo).toBe('S19-DNN');
     expect(accountBookSpec(book('642')).formNo).toBe('S19-DNN');
+  });
+
+  it('sổ vật tư S06, bảng tổng hợp S07: đủ cột, số lượng giữ phần lẻ', () => {
+    const sum = { openingQuantity: 10, openingValue: 1_000, inQuantity: 0, inValue: 0, outQuantity: 2.5, outValue: 250, closingQuantity: 7.5, closingValue: 750 };
+    const s06 = stockBookSpec({
+      product: { id: 'p', code: 'VT1', name: 'Dây', unit: 'm', account: '156' }, from: '2026-01-01', to: '2026-12-31', uncosted: 0, sum,
+      rows: [{ date: '2026-02-01', code: 'XK1', link: 'v', description: 'Giao', counterAccount: '632', unitCost: 100, inQuantity: 0, inValue: 0, outQuantity: 2.5, outValue: 250, balanceQuantity: 7.5, balanceValue: 750 }],
+    });
+    const s07 = stockSummarySpec({
+      from: '2026-01-01', to: '2026-12-31', uncosted: 0, ledger: [], rows: [{ ...sum, productId: 'p', code: 'VT1', name: 'Dây', unit: 'm', account: '156' }],
+      totals: { openingValue: 1_000, inValue: 0, outValue: 250, closingValue: 750 },
+    });
+    for (const s of [s06, s07]) expectAligned(s);
+    expect([s06.formNo, s07.formNo]).toEqual(['S06-DNN', 'S07-DNN']);
+    expect(s06.rows[1].cells[7]).toBe('2,5');
   });
 
   it('mọi dòng phủ đủ số cột của mẫu', () => {

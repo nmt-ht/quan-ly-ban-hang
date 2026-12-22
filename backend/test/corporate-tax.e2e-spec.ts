@@ -175,4 +175,11 @@ describe('Thuế TNDN (e2e)', () => {
     await manager.post(`/api/accounting/cit/${last.id}/reverse`).expect(200);
     expect((await overview(2019)).nextPeriod).toBe('Q3'); // kỳ gần nhất còn lại là Q2
   });
+
+  it('thuế suất gợi ý xét doanh thu năm trước liền kề, không xét số luỹ kế của năm đang tính', async () => {
+    expect((await preview(2025, 'Q1')).rateBasis).toEqual({ source: 'TAM_TINH', revenue: 0 }); // năm 2024 không có doanh thu trong sổ
+    await entry('2024-06-01', '111', '511', 4_000_000_000).expect(201);
+    await entry('2025-02-01', '111', '511', 200_000_000).expect(201);
+    expect(await preview(2025, 'Q1')).toMatchObject({ suggestedRate: 17, rateBasis: { source: 'NAM_TRUOC', revenue: 4_000_000_000 } });
+  });
 });

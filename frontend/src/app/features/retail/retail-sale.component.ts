@@ -19,7 +19,7 @@ import { VietQrComponent, qrReady } from '../../shared/vietqr/vietqr.component';
 import { FrozenColsDirective } from '../../shared/frozen-cols.directive';
 import { priceFor } from '../sales-orders/sales-order.rules';
 import { BuyerForm, buyerFormIssue, buyerLine, cleanBuyer, emptyBuyer } from '../einvoice/invoice-buyer';
-import { CartLine, RetailReceipt, addToCart, cartTotals, change, payIssue, receiptOf, retailTransferNote } from './retail.rules';
+import { CartLine, RetailReceipt, addToCart, neededInBase, cartTotals, change, payIssue, receiptOf, retailTransferNote } from './retail.rules';
 import { RetailConfig, RetailService } from './retail.service';
 
 const KEEP_WAREHOUSE = 'nt.retail.warehouseId';
@@ -135,8 +135,7 @@ export class RetailSaleComponent implements HasUnsavedChanges {
   lineStock(l: CartLine): { available: number; short: number } | null {
     const p = this.product(l.productId);
     if (!p || p.type === 'DICH_VU') return null;
-    const ratio = l.unitName ? p.unitConversions.find((u) => u.unitName === l.unitName)?.ratioToBaseUnit ?? 1 : 1;
-    const needed = this.cart().filter((x) => x.productId === l.productId).reduce((s, x) => s + x.quantity * (x.unitName === l.unitName ? ratio : 1), 0);
+    const needed = neededInBase(this.cart(), p);
     const available = this.stock().get(l.productId) ?? 0;
     return { available, short: Math.max(0, needed - available) };
   }

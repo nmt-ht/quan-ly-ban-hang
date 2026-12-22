@@ -7,9 +7,10 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { fromDay, toDay } from '../../common/text.js';
 import { BooksService } from './books.js';
 import {
-  IncomeInput, MAPPED_ACCOUNTS, PositionInput, buildFinancialPosition, buildIncomeStatement, isBalanced,
+  IncomeInput, PositionInput, buildFinancialPosition, buildIncomeStatement, isBalanced, isMapped,
 } from './statements.rules.js';
 import { Moves, buildNotes } from './notes.rules.js';
+import { groupMove, unmappedIncome } from './account-groups.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const num = (d: Prisma.Decimal | null | undefined) => (d ? d.toNumber() : 0);
@@ -35,12 +36,14 @@ export class StatementsService {
   private async positions(date: string) {
     const year = date.slice(0, 4);
     const yearStart = `${year}-01-01`;
-    const [accounts, openings, moves, ar, ap] = await Promise.all([
+    const [accounts, openings, moves, ar, ap, openAr, openAp] = await Promise.all([
       this.prisma.account.findMany({ where: { isDetail: true }, select: { code: true, kind: true } }),
       this.prisma.openingBalance.findMany({ where: { period: year } }),
       this.prisma.journalLine.groupBy({ by: ['accountCode'], where: { entry: { date: { gte: fromDay(yearStart)!, lt: nextDay(date) } } }, _sum: { debit: true, credit: true } }),
       this.books.partnerSummary({ code: '131', from: yearStart, to: date }),
       this.books.partnerSummary({ code: '331', from: yearStart, to: date }),
+      this.books.openingSides('131', year),
+      this.books.openingSides('331', year),
     ]);
     const open: Record<string, number> = {};
     for (const o of openings) open[o.accountCode] = num(o.debit) - num(o.credit);
@@ -57,13 +60,7 @@ export class StatementsService {
     const current: PositionInput = {
       net, receivable: { debit: ar.totals.closingNo, credit: ar.totals.closingCo }, payable: { debit: ap.totals.closingNo, credit: ap.totals.closingCo }, unclosedProfit,
     };
-    const o131 = open['131'] ?? 0;
-    const o331 = open['331'] ?? 0;
-    const opening: PositionInput = {
-      net: open, unclosedProfit: 0,
-      receivable: { debit: Math.max(o131, 0), credit: Math.max(-o131, 0) },
-      payable: { debit: Math.max(o331, 0), credit: Math.max(-o331, 0) },
-    };
+    const opening: PositionInput = { net: open, unclosedProfit: 0, receivable: openAr, payable: openAp };
     const moveSides: Moves = Object.fromEntries(moves.map((m) => [m.accountCode, { d: num(m._sum.debit), c: num(m._sum.credit) }]));
     return { yearStart, accounts, net, current, opening, moves: moveSides };
   }
@@ -74,7 +71,7 @@ export class StatementsService {
     const { yearStart, accounts, net, current, opening } = await this.positions(date);
     const lines = buildFinancialPosition(current, opening);
     const unmapped = accounts
-      .filter((a) => BALANCE_KINDS.includes(a.kind) && !MAPPED_ACCOUNTS.includes(a.code) && Math.round(net[a.code] ?? 0) !== 0)
+      .filter((a) => BALANCE_KINDS.includes(a.kind) && !isMapped(a.code) && Math.round(net[a.code] ?? 0) !== 0)
       .map((a) => a.code);
     return { date, openingDate: yearStart, lines, balanced: isBalanced(lines), unmapped };
   }
@@ -96,7 +93,7 @@ export class StatementsService {
     const [paidRows, income, incomePrior, info] = await Promise.all([
       this.prisma.journalLine.groupBy({
         by: ['accountCode'],
-        where: { accountCode: { in: ['3331', '3334', '3335'] }, entry: { source: 'CASH_VOUCHER', date: { gte: fromDay(yearStart)!, lt: nextDay(date) } } },
+        where: { accountCode: { startsWith: '333' }, entry: { source: 'CASH_VOUCHER', date: { gte: fromDay(yearStart)!, lt: nextDay(date) } } },
         _sum: { debit: true },
       }),
       this.incomeMoves(yearStart, date),
@@ -108,17 +105,12 @@ export class StatementsService {
     return { date, yearStart, ledgerStartDate: toDay(info?.ledgerStartDate ?? null), balance, income: incomeNotes };
   }
 
-  private async incomeInput(from: string, to: string): Promise<IncomeInput> {
-    const rows = await this.prisma.journalLine.groupBy({
-      by: ['accountCode'],
-      where: { entry: { source: { not: 'CLOSING' }, date: { gte: fromDay(from)!, lt: nextDay(to) } } },
-      _sum: { debit: true, credit: true },
-    });
-    const by = new Map(rows.map((r) => [r.accountCode, { d: num(r._sum.debit), c: num(r._sum.credit) }]));
-    const revenue = (code: string) => { const m = by.get(code); return m ? m.c - m.d : 0; };
-    const expense = (code: string) => { const m = by.get(code); return m ? m.d - m.c : 0; };
+  /** Các chỉ tiêu gốc của B02, gộp theo đầu số hiệu TK để TK chi tiết tự thêm (6421…) cũng được tính. */
+  private incomeInput(moves: Moves): IncomeInput {
+    const revenue = (code: string) => { const m = groupMove(moves, code); return m.c - m.d; };
+    const expense = (code: string) => { const m = groupMove(moves, code); return m.d - m.c; };
     return {
-      revenue: revenue('511'), deductions: expense('5211') + expense('5212') + expense('5213'), cogs: expense('632'), financeIncome: revenue('515'), financeExpense: expense('635'),
+      revenue: revenue('511'), deductions: expense('521'), cogs: expense('632'), financeIncome: revenue('515'), financeExpense: expense('635'),
       management: expense('641') + expense('642'), otherIncome: revenue('711'), otherExpense: expense('811'), incomeTax: expense('821'),
     };
   }
@@ -129,8 +121,14 @@ export class StatementsService {
     if (from > to) throw new BadRequestException('Từ ngày phải trước đến ngày.');
     const priorFrom = yearBefore(from);
     const priorTo = yearBefore(to);
-    const [current, prior] = await Promise.all([this.incomeInput(from, to), this.incomeInput(priorFrom, priorTo)]);
-    return { from, to, priorFrom, priorTo, lines: buildIncomeStatement(current, prior) };
+    const [current, prior, accounts] = await Promise.all([
+      this.incomeMoves(from, to), this.incomeMoves(priorFrom, priorTo),
+      this.prisma.account.findMany({ where: { kind: { in: ['DOANH_THU', 'CHI_PHI'] } }, select: { code: true, kind: true } }),
+    ]);
+    return {
+      from, to, priorFrom, priorTo, lines: buildIncomeStatement(this.incomeInput(current), this.incomeInput(prior)),
+      unmapped: unmappedIncome(accounts, current),
+    };
   }
 }
 

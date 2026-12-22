@@ -23,6 +23,7 @@ import {
   EINVOICE_PROVIDERS, EXTERNAL_PROVIDER, EInvoiceStatus, INVOICE_NUMBER, ProviderInvoice, SERIES, NO_BUYER, type Buyer, buyerIssue, buyerLabel, buyerOf, canMove, storedBuyer, invoiceRef, isLive,
   numberKey, parseInvoiceRef, partnerKey, seriesIssue, toProviderInvoice,
 } from './einvoice.rules.js';
+import { LineCuts, keptSlices, netInvoice } from './net-invoice.js';
 import { assertNotBatched, invoiceNumberHolder, lockInvoiceNumber } from './einvoice-guards.js';
 import { FakeProvider } from './providers/fake.provider.js';
 import { EInvoiceProvider, ProviderResult, ProviderUnreachableError } from './providers/provider.js';
@@ -106,6 +107,8 @@ const ORDER_FOR_INVOICE = {
   lines: { orderBy: { sortOrder: 'asc' } },
   deliveries: { include: { lines: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
   customer: { include: { addresses: { orderBy: [{ isDefault: 'desc' }, { sortOrder: 'asc' }] } } },
+  returns: { where: { isCancelled: false }, include: { lines: true } },
+  allowances: { where: { isCancelled: false }, include: { lines: true } },
 } as const satisfies Prisma.SalesOrderInclude;
 
 type OrderForInvoice = Prisma.SalesOrderGetPayload<{ include: typeof ORDER_FOR_INVOICE }>;
@@ -124,6 +127,23 @@ function invoiceOrder(o: Pick<OrderForInvoice, 'lines' | 'discountAmount' | 'del
     lines, discountAmount: o.discountAmount.toNumber(),
     deliveries: o.deliveries.map((d) => ({ id: d.id, lines: d.lines.map((x) => ({ orderLineId: x.orderLineId, quantity: x.quantity.toNumber() })) })),
   };
+}
+
+/** Hàng đã trả và giảm giá còn hiệu lực của đơn, cộng theo dòng. */
+export function lineCuts(o: {
+  returns: { lines: { orderLineId: string; quantity: Prisma.Decimal; amount: Prisma.Decimal }[] }[];
+  allowances: { lines: { orderLineId: string; taxable: Prisma.Decimal; vat: Prisma.Decimal }[] }[];
+}): LineCuts {
+  const cuts: LineCuts = { returned: new Map(), allowed: new Map() };
+  for (const l of o.returns.flatMap((x) => x.lines)) {
+    const c = cuts.returned.get(l.orderLineId) ?? { quantity: 0, amount: 0 };
+    cuts.returned.set(l.orderLineId, { quantity: c.quantity + l.quantity.toNumber(), amount: c.amount + l.amount.toNumber() });
+  }
+  for (const l of o.allowances.flatMap((x) => x.lines)) {
+    const c = cuts.allowed.get(l.orderLineId) ?? { taxable: 0, total: 0 };
+    cuts.allowed.set(l.orderLineId, { taxable: c.taxable + l.taxable.toNumber(), total: c.total + l.taxable.toNumber() + l.vat.toNumber() });
+  }
+  return cuts;
 }
 
 type EInvoiceRow = Prisma.EInvoiceGetPayload<object>;
@@ -224,7 +244,7 @@ export class EInvoiceService {
    */
   private async build(
     o: OrderForInvoice, deliveryId: string | undefined, settings: { templateCode: string; series: string | null }, key: string,
-    opts: { lenient?: boolean; issueDate?: string } = {},
+    opts: { lenient?: boolean; issueDate?: string; net?: boolean } = {},
   ) {
     if (o.status === 'HUY') throw new BadRequestException(`${o.code} đã huỷ — không xuất hoá đơn.`);
     const io = invoiceOrder(o);
@@ -265,6 +285,16 @@ export class EInvoiceService {
     const code = foreignCurrency(o.currency);
     const rate = code && (o.exchangeRate?.toNumber() ?? 0) > 0 ? o.exchangeRate!.toNumber() : null;
     const name = (id: string) => products.get(id) ?? id;
+    if (opts.net && (o.returns.length || o.allowances.length)) {
+      if (rate || o.deliveries.length !== 1) throw new BadRequestException(`${o.code} đã trả hàng hoặc giảm giá — lập hoá đơn riêng cho đơn này.`);
+      const cuts = lineCuts(o);
+      if (!keptSlices(io, slices, cuts).length) throw new BadRequestException(`${o.code}: khách đã trả hết hàng — không còn gì để lập hoá đơn.`);
+      const net = netInvoice(io, slices, name, cuts);
+      const inv = toProviderInvoice(net, {
+        key, kind: 'ORIGINAL', templateCode: settings.templateCode, series: settings.series ?? '', issueDate, buyer, currency: 'VND', exchangeRate: 1,
+      });
+      return { inv, vnd: net, fxTotal: null, rate, currency: null };
+    }
     const data = invoiceData(io, slices, name, 1, rate);
     // The VND figures (what công nợ and the reports hold), whatever currency the hoá đơn is in.
     const vnd = rate ? invoiceData(io, slices, name, 1, null) : data;
@@ -479,12 +509,12 @@ export class EInvoiceService {
   }
 
   /** The hoá đơn to be keyed or imported into the cổng of the nhà cung cấp, one per item, as the screen turns them into the Excel file. */
-  async exportData(items: { orderId: string; deliveryId?: string }[], user: AuthUser) {
+  async exportData(items: { orderId: string; deliveryId?: string }[], user: AuthUser, opts: { net?: boolean } = {}) {
     const out: { orderId: string; deliveryId: string | null; ref?: string; orderCode?: string; invoice?: ProviderInvoice; error?: string }[] = [];
     for (const it of items) {
       try {
         const o = await this.orderFor(this.prisma, it.orderId, user);
-        const b = await this.build(o, it.deliveryId, { templateCode: '1', series: null }, 'xuat-du-lieu', { lenient: true });
+        const b = await this.build(o, it.deliveryId, { templateCode: '1', series: null }, 'xuat-du-lieu', { lenient: true, net: opts.net });
         out.push({ orderId: o.id, deliveryId: it.deliveryId ?? null, ref: invoiceRef(o.code, this.deliveryIndex(o, it.deliveryId)), orderCode: o.code, invoice: b.inv });
       } catch (e) {
         out.push({ orderId: it.orderId, deliveryId: it.deliveryId ?? null, error: (e as { message?: string }).message ?? String(e) });

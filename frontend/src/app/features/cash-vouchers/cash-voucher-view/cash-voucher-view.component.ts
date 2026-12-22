@@ -1,5 +1,6 @@
 import { ConfirmService } from '../../../shared/confirm/confirm.service';
 import { Component, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { AccountingService } from '../../../core/services/accounting.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { EmailComposeComponent } from '../../../shared/email-compose/email-compose.component';
 import { pdfName } from '../../../shared/print/print-pdf';
@@ -63,6 +64,7 @@ export class CashVoucherViewComponent {
   // ---------- gửi email: phiếu thu (biên nhận) cho khách + PDF ----------
   private readonly emailDlg = viewChild<EmailComposeComponent>('emailDlg');
   private readonly auth = inject(AuthService);
+  private readonly accounting = inject(AccountingService);
   readonly canEmail = computed(() => this.auth.can('email.send') && this.voucher()?.kind === 'THU' && !this.voucher()?.isCancelled);
 
   email(): void {
@@ -93,6 +95,15 @@ export class CashVoucherViewComponent {
   orderOf(ref: string) {
     return this.data.salesOrders().find((o) => o.code === ref);
   }
+
+  /** TK Nợ / Có đã ghi sổ cho phiếu, in lên mẫu 01-TT / 02-TT; để trống khi chưa ghi sổ hoặc người xem không có quyền kế toán. */
+  readonly entry = signal<{ debit: string[]; credit: string[] } | null>(null);
+  private readonly loadEntry = effect(() => {
+    const id = this.id();
+    this.entry.set(null);
+    if (!id || !this.auth.can('accounting.view')) return;
+    this.accounting.documentAccounts('CashVoucher', id).then((e) => { if (id === this.id()) this.entry.set(e); }).catch(() => undefined);
+  });
 
   readonly isThu = computed(() => this.voucher()?.kind === 'THU');
   readonly title = computed(() => (this.isThu() ? 'Phiếu thu' : 'Phiếu chi'));

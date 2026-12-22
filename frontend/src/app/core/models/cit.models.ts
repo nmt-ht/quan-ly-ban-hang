@@ -43,6 +43,8 @@ export interface CitPreview {
   periodEnd: string;
   rate: number;
   suggestedRate: number;
+  /** Doanh thu làm căn cứ gợi ý thuế suất: năm trước, hoặc tạm theo năm đang tính khi sổ chưa có đủ năm trước. */
+  rateBasis: { source: 'NAM_TRUOC' | 'TAM_TINH'; revenue: number };
   revenue: number;
   accountingProfit: number;
   addbacks: number;

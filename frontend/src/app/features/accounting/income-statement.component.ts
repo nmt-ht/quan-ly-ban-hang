@@ -11,6 +11,7 @@ import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { formatVnd } from '../../shared/format.util';
 import { PrintService } from '../../shared/print/print.service';
 import { StatementPrintComponent } from '../../shared/print/tt133/statement-print.component';
+import { ConfirmService } from '../../shared/confirm/confirm.service';
 import { ToastService } from '../../core/services/toast.service';
 
 type PrintPeriod = 'Y' | 'Q1' | 'Q2' | 'Q3' | 'Q4';
@@ -68,6 +69,9 @@ const PERIODS: { value: PrintPeriod; label: string; from: string; to: string }[]
         </tbody>
       </table>
     </div>
+    @if (data()?.unmapped?.length) {
+      <div class="notice is-error" role="alert">Tài khoản {{ data()!.unmapped.join(', ') }} có phát sinh nhưng không thuộc chỉ tiêu nào, nên lợi nhuận ở trên chưa gồm số đó.</div>
+    }
    </div>
 
    @if (doc(); as p) {
@@ -79,6 +83,7 @@ export class AccountingIncomeStatementComponent {
   protected readonly toast = inject(ToastService);
   private readonly svc = inject(AccountingService);
   private readonly printer = inject(PrintService);
+  private readonly confirmer = inject(ConfirmService);
   readonly canClose = inject(AuthService).can('accounting.manual');
   readonly data = signal<IncomeStatementView | null>(null);
   readonly money = formatVnd;
@@ -103,6 +108,9 @@ export class AccountingIncomeStatementComponent {
     this.busy.set(true);
     try {
       const v = await this.svc.incomeStatementTt133(`${year}-${p.from}`, `${year}-${p.to}`);
+      if (v.unmapped.length && !(await this.confirmer.ask({
+        title: 'Báo cáo chưa đủ số. Vẫn in?', message: `Tài khoản ${v.unmapped.join(', ')} có phát sinh nhưng chưa có chỉ tiêu trên B02-DNN.`, confirmLabel: 'Vẫn in', cancelLabel: 'Không in', tone: 'danger',
+      }))) return;
       this.docTitle.set(p.value === 'Y' ? `Năm ${year}` : `${p.label} năm ${year}`);
       this.docHeads.set(p.value === 'Y' ? ['Năm nay', 'Năm trước'] : ['Kỳ này', 'Kỳ trước']);
       await this.printer.print('tt133-b02', 'A4', () => this.doc.set(v), () => this.doc.set(null));

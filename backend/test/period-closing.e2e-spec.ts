@@ -3,9 +3,11 @@
 import 'dotenv/config';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
 import { createDatabase } from '../src/platform/platform-db.service.js';
 import { withDatabase } from '../src/platform/secret-box.js';
 import { errorTail, migrateDeploy, runScript } from '../src/platform/tenant-commands.js';
@@ -37,12 +39,13 @@ interface Closing { id: string; date: string; profit: number; reversedAt: string
 
 describe('Kết chuyển lãi lỗ và đóng sổ năm (e2e)', () => {
   let app: INestApplication;
+  let prisma: PrismaService;
   let savedUrl: string | undefined;
   const api = () => request(app.getHttpServer());
   async function as(email: string) {
     const token = (await api().post('/api/auth/login').send({ email, password: PASSWORD }).expect(200)).body.accessToken;
     const auth = (r: request.Test) => r.set('Authorization', `Bearer ${token}`);
-    return { get: (url: string) => auth(api().get(url)), post: (url: string, body: object = {}) => auth(api().post(url)).send(body) };
+    return { get: (url: string) => auth(api().get(url)), post: (url: string, body: object = {}) => auth(api().post(url)).send(body), put: (url: string, body: object = {}) => auth(api().put(url)).send(body) };
   }
   let manager: Awaited<ReturnType<typeof as>>;
   let sale: Awaited<ReturnType<typeof as>>;
@@ -70,6 +73,7 @@ describe('Kết chuyển lãi lỗ và đóng sổ năm (e2e)', () => {
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
     app.setGlobalPrefix('api');
     await app.init();
+    prisma = app.get(PrismaService);
     manager = await as('quan.ly@ninhtrang.local');
     sale = await as('sale1@ninhtrang.local');
 
@@ -193,5 +197,62 @@ describe('Kết chuyển lãi lỗ và đóng sổ năm (e2e)', () => {
     const again = (await manager.post('/api/accounting/closing/year/2019/close').expect(200)).body;
     expect(again.profit).toBe(950_000);
     expect(await opening(2020)).toMatchObject({ '111': { debit: 6_250_000 }, '421': { credit: 950_000 } });
+  });
+
+  it('năm đã đóng: không bỏ hay lùi ngày khoá sổ được, kéo tới sau thì được', async () => {
+    const lock = (lockDate: string | null) => manager.put('/api/company/lock-date', { lockDate });
+    expect((await lock(null).expect(400)).body.message).toContain('Năm 2019 đã đóng sổ');
+    await lock('2019-12-30').expect(400);
+    await lock('2020-01-31').expect(200);
+    await lock('2019-12-31').expect(200);
+  });
+
+  type Partners = { rows: { partnerId: string | null; openingNo: number; closingNo: number; closingCo: number }[] };
+  const partners = async (year: number) => ((await manager.get(`/api/accounting/books/partners?code=131&from=${year}-01-01&to=${year}-12-31`).expect(200)).body as Partners).rows;
+  let customerId = '';
+
+  it('đóng sổ năm chuyển công nợ của từng khách sang năm sau; thu xong thì khách hết nợ, B01b không phồng', async () => {
+    customerId = (await manager.post('/api/customers', { name: 'E2E Khách nợ qua năm', type: 'LE', creditDays: 0, tagIds: [] }).expect(201)).body.id;
+    const tag = (year: number) => prisma.journalLine.updateMany({ where: { accountCode: '131', entry: { date: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } } }, data: { customerId } });
+    // Năm 2020 đã mở lại ở bài trước: huỷ kết chuyển 31/12 của nó rồi mới đóng lại với số mới.
+    const old = (await overview(2020)).closings.filter((c) => !c.reversedAt).at(-1)!;
+    await manager.post(`/api/accounting/closing/${old.id}/reverse`).expect(200);
+    await entry('2020-06-01', '131', '511', 50_000).expect(201);
+    await tag(2020);
+    await manager.post('/api/accounting/closing/year/2020/close').expect(200);
+    expect(await partners(2021)).toEqual([expect.objectContaining({ partnerId: customerId, openingNo: 50_000, closingNo: 50_000 })]);
+
+    await entry('2021-01-10', '111', '131', 50_000).expect(201);
+    await tag(2021);
+    expect(await partners(2021)).toEqual([expect.objectContaining({ partnerId: customerId, openingNo: 50_000, closingNo: 0, closingCo: 0 })]);
+    const book = (await manager.get(`/api/accounting/books/account?code=131&from=2021-01-01&to=2021-12-31&partnerId=${customerId}`).expect(200)).body as { note: string | null };
+    expect(book.note).toBeNull();
+    const p = (await manager.get('/api/accounting/statements/financial-position?date=2021-12-31').expect(200)).body as { balanced: boolean; lines: { code: string; amount: number; prior: number }[] };
+    expect(p.balanced).toBe(true);
+    expect(p.lines.find((l) => l.code === '131')).toMatchObject({ amount: 0, prior: 50_000 });
+  });
+
+  it('dữ liệu của bản trước: migration lập lại công nợ đầu năm theo khách và cho huỷ được kết chuyển cũ', async () => {
+    const [, partnerSql, closingSql] = /(INSERT INTO "PartnerOpeningBalance"[\s\S]*?;)[\s\S]*?(WITH legacy AS[\s\S]*?;)/.exec(
+      readFileSync('prisma/migrations/20261222100000_partner_opening_balance/migration.sql', 'utf8'),
+    )!;
+    const saved = await prisma.partnerOpeningBalance.findMany({ where: { period: '2021' } });
+    await prisma.partnerOpeningBalance.deleteMany({});
+    await prisma.$executeRawUnsafe(partnerSql);
+    expect(await prisma.partnerOpeningBalance.findMany({ where: { period: '2021' } })).toEqual(saved);
+
+    await entry('2021-03-01', '111', '511', 70_000).expect(201);
+    await manager.post('/api/accounting/closing', { date: '2021-12-31' }).expect(200);
+    const row = await prisma.periodClosing.findFirstOrThrow({ where: { year: 2021, reversedAt: null } });
+    await prisma.journalEntry.updateMany({ where: { refType: 'PeriodClosing', refId: row.id }, data: { refType: 'ClosePeriod', refId: '2021' } });
+    await prisma.periodClosing.delete({ where: { id: row.id } });
+    expect((await overview(2021)).closings).toEqual([]);
+
+    await prisma.$executeRawUnsafe(closingSql);
+    const { closings } = await overview(2021);
+    expect(closings).toMatchObject([{ date: '2021-12-31', profit: 70_000, canReverse: true }]);
+    await manager.post(`/api/accounting/closing/${closings[0].id}/reverse`).expect(200);
+    await prisma.$executeRawUnsafe(closingSql); // chạy lại không tạo thêm
+    expect((await overview(2021)).closings.filter((c) => !c.reversedAt)).toEqual([]);
   });
 });

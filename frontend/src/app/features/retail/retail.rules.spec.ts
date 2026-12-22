@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Product } from '../../core/models/domain.models';
-import { CartLine, addToCart, cartTotals, change, payIssue, receiptOf, retailTransferNote } from './retail.rules';
+import { CartLine, addToCart, cartTotals, change, neededInBase, payIssue, receiptOf, retailTransferNote } from './retail.rules';
 
 const product = (over: Partial<Product> = {}): Product => ({
   id: 'p1', code: 'VT0001', name: 'Hàng', type: 'VAT_TU', baseUnit: 'Cái', minStock: 0, vatRate: 10, warrantyMonths: 0,
@@ -21,6 +21,11 @@ describe('retail rules', () => {
   it('takes the walk-in customer price list before the retail price', () => {
     const cart = addToCart([], product(), [{ productId: 'p1', unitName: '', price: 80_000 }], 'a');
     expect(cart[0].unitPrice).toBe(80_000);
+  });
+
+  it('counts the stock a product needs across lines in different units', () => {
+    const p = product({ unitConversions: [{ unitName: 'Thùng', ratioToBaseUnit: 12 }] as Product['unitConversions'] });
+    expect(neededInBase([line({ unitName: 'Thùng', quantity: 2 }), line({ key: 'k2' }), line({ key: 'k3', productId: 'p2', quantity: 9 })], p)).toBe(25);
   });
 
   it('totals goods, discounts and VAT as the order does', () => {

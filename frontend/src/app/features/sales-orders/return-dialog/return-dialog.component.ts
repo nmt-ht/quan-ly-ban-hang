@@ -26,7 +26,7 @@ interface ReturnRow {
   stocked: boolean; // false = dịch vụ: không nhập kho, chỉ giảm công nợ
   /** Kho the line's goods left from — the default kho nhập lại. */
   warehouseId: string;
-  valuePerUnit: number; // giá trị 1 ĐVT (sau chiết khấu, gồm thuế) — the server fixes the exact amount
+  valuePerUnit: number; // giá trị 1 ĐVT (sau chiết khấu và giảm giá, gồm thuế) — the server fixes the exact amount
 }
 
 /** Common reasons, offered as suggestions — any text is accepted. */
@@ -69,15 +69,22 @@ export class ReturnDialogComponent {
     const calc = orderTotals(o.lines, o.discountAmount).lines;
     const back = new Map<string, number>();
     for (const r of o.returns ?? []) if (!r.isCancelled) for (const l of r.lines) back.set(l.orderLineId, round4((back.get(l.orderLineId) ?? 0) + l.quantity));
+    // Dòng đã giảm giá: giá trị còn lại của hàng khách đang giữ (đã nhận − giảm giá − đã trả), như máy chủ tính.
+    const paidBack = (id: string) => (o.returns ?? []).filter((r) => !r.isCancelled).flatMap((r) => r.lines).filter((l) => l.orderLineId === id).reduce((s, l) => s + l.amount, 0);
+    const cut = (id: string) => (o.allowances ?? []).filter((a) => !a.isCancelled).flatMap((a) => a.lines).filter((l) => l.orderLineId === id).reduce((s, l) => s + l.taxable + l.vat, 0);
     const rows = o.lines
       .map((l, i): ReturnRow => {
         const p = products.get(l.productId);
         const received = l.receivedQuantity ?? 0;
         const returned = back.get(l.id ?? '') ?? 0;
+        const left = round4(received - returned);
+        const perUnit = l.quantity > 0 ? calc[i].total / l.quantity : 0;
+        const allowed = cut(l.id ?? '');
+        const valuePerUnit = allowed > 0 && left > 0 ? Math.max(0, perUnit * received - allowed - paidBack(l.id ?? '')) / left : perUnit;
         return {
           lineId: l.id ?? '', productCode: p?.code ?? l.productId, productName: p?.name ?? '—', unit: l.unit || p?.baseUnit || '',
-          received, returned, left: round4(received - returned), quantity: null, stocked: movesStock(p),
-          valuePerUnit: l.quantity > 0 ? calc[i].total / l.quantity : 0, warehouseId: l.warehouseId || defaultWarehouse(p) || '',
+          received, returned, left, quantity: null, stocked: movesStock(p),
+          valuePerUnit, warehouseId: l.warehouseId || defaultWarehouse(p) || '',
         };
       })
       .filter((r) => r.left > 0);

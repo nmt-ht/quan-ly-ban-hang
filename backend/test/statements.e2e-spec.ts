@@ -149,4 +149,31 @@ describe('Báo cáo tài chính theo mẫu TT133 (e2e)', () => {
     expect(j.rows.some((r) => r.description?.startsWith('Kết chuyển'))).toBe(true);
     await manager.get('/api/accounting/books/journal?from=2019-01-01').expect(400);
   });
+
+  it('TK chi tiết tự thêm (6421, 1121) lên đúng chỉ tiêu của TK chuẩn; TK không có chỉ tiêu được nêu ra', async () => {
+    const add = (code: string, kind: string, normalSide: string) => manager.post('/api/accounting/accounts', { code, name: `TK ${code}`, kind, normalSide, isDetail: true }).expect(201);
+    await add('6421', 'CHI_PHI', 'NO');
+    await add('1121', 'TAI_SAN', 'NO');
+    await entry('2019-07-05', '6421', '1121', 20_000).expect(201);
+
+    type Statement = { lines: Line[]; unmapped: string[] };
+    const b02 = async () => (await manager.get('/api/accounting/statements/income-statement?from=2019-01-01&to=2019-12-31').expect(200)).body as Statement;
+    const r = await b02();
+    expect(at(r.lines, '24').amount).toBe(320_000);
+    expect(at(r.lines, '60').amount).toBe(680_000);
+    expect(r.unmapped).toEqual([]);
+    const view = (await manager.get('/api/accounting/income-statement?period=2019').expect(200)).body as { profitAfterTax: number; unmapped: string[] };
+    expect(view).toMatchObject({ profitAfterTax: 680_000, unmapped: [] });
+
+    const p = await position('2019-12-31');
+    expect(p).toMatchObject({ balanced: true, unmapped: [] });
+    expect(at(p.lines, '110').amount).toBe(5_980_000);
+    expect((await manager.get('/api/accounting/balance-sheet?period=2019').expect(200)).body.balanced).toBe(true);
+    const n = (await manager.get('/api/accounting/statements/notes?date=2019-12-31').expect(200)).body as { income: { no: string; rows: { label: string; values: number[] }[] }[] };
+    expect(n.income.find((t) => t.no === '14')!.rows.find((x) => x.label === 'Chi phí quản lý doanh nghiệp')!.values).toEqual([320_000, 0]);
+
+    await add('6991', 'CHI_PHI', 'NO');
+    await entry('2019-07-06', '6991', '111', 1_000).expect(201);
+    expect((await b02()).unmapped).toEqual(['6991']);
+  });
 });

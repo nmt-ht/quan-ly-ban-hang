@@ -108,12 +108,12 @@ function savedSeries(): string {
         </div>
         <div class="rp-surface rp-grid">
           <table class="book-table">
-            <thead><tr><th scope="col">Đơn bán lẻ</th><th scope="col">Giờ bán</th><th scope="col" class="r">Giá trị (gồm thuế)</th></tr></thead>
+            <thead><tr><th scope="col">Đơn bán lẻ</th><th scope="col">Giờ bán</th><th scope="col" class="r">Đã trả, giảm giá</th><th scope="col" class="r">Lên hoá đơn (gồm thuế)</th></tr></thead>
             <tbody>
               @for (i of d.items; track i.deliveryId) {
-                <tr><td class="code">{{ i.orderCode }}</td><td class="num">{{ timeOf(i.at) }}</td><td class="r num">{{ money(i.amount) }}</td></tr>
+                <tr><td class="code">{{ i.orderCode }}</td><td class="num">{{ timeOf(i.at) }}</td><td class="r num">{{ money(i.reduced) }}</td><td class="r num">{{ money(i.amount) }}</td></tr>
               } @empty {
-                <tr><td class="book-none" colspan="3">Không còn đơn bán lẻ nào chờ gộp trong ngày này.</td></tr>
+                <tr><td class="book-none" colspan="4">Không còn đơn bán lẻ nào chờ gộp trong ngày này.</td></tr>
               }
             </tbody>
           </table>

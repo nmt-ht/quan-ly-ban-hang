@@ -1263,6 +1263,18 @@ model OpeningBalance {
   @@id([accountCode, period])
 }
 
+// Số dư đầu năm của 131 / 331 theo từng khách hàng, nhà cung cấp. Tổng của một TK nằm ở OpeningBalance; phần OpeningBalance trừ các
+// dòng ở đây là số chưa phân đối tượng. Đóng sổ năm ghi các dòng này cho năm sau.
+model PartnerOpeningBalance {
+  accountCode String
+  period      String
+  partnerId   String // Customer.id (131) hoặc Supplier.id (331)
+  debit       Decimal @default(0)
+  credit      Decimal @default(0)
+
+  @@id([accountCode, period, partnerId])
+}
+
 enum FixedAssetStatus {
   DANG_DUNG // đang sử dụng
   DA_THANH_LY // đã thanh lý / ngừng
@@ -1840,6 +1852,7 @@ model PurchaseCostAllocation {
   amount    Decimal // chi phí chưa thuế phân bổ cho mặt hàng
   toStock   Decimal
   toCogs    Decimal
+  undoneToCogs Decimal @default(0) // lúc huỷ hoá đơn: phần của toStock đã theo hàng bán ra (Có 632), không còn trong kho để hoàn
 
   @@index([billId])
 }

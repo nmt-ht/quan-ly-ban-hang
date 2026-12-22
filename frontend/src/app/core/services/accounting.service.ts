@@ -7,6 +7,7 @@ import {
 import {
   AccountBookView, PartnerSummaryView, VatInputsView, VatOutputsView, VatSummaryView,
 } from '../models/books-vat.models';
+import { PartnerOpeningsView, StockBookView, StockSummaryView } from '../models/stock-book.models';
 import { ClosingOverview, ClosingPreviewView } from '../models/closing.models';
 import { CitInput, CitOverview, CitPreview } from '../models/cit.models';
 import { FinancialNotesView, FinancialPositionView, IncomeStatementTt133View, JournalBookView } from '../models/statements.models';
@@ -74,6 +75,14 @@ export class AccountingService {
 
   openingBalances(period?: string) {
     return this.api.get<OpeningBalancesView>('/accounting/opening-balances' + (period ? '?period=' + period : ''));
+  }
+
+  partnerOpenings(code: string, period: string) {
+    return this.api.get<PartnerOpeningsView>('/accounting/partner-openings/' + code + '?period=' + period);
+  }
+
+  savePartnerOpenings(code: string, period: string, rows: { partnerId: string; debit: number; credit: number }[]) {
+    return this.api.post<PartnerOpeningsView>('/accounting/partner-openings/' + code, { period, rows });
   }
 
   saveOpening(period: string, rows: { accountCode: string; debit: number; credit: number }[]) {
@@ -224,6 +233,19 @@ export class AccountingService {
   /** Sổ nhật ký chung S03a-DNN cho khoảng ngày (theo ngày tăng dần, đủ dòng Nợ / Có). */
   journalBook(from: string, to: string) {
     return this.api.get<JournalBookView>('/accounting/books/journal?' + new URLSearchParams({ from, to }).toString());
+  }
+
+  stockSummary(from: string, to: string) {
+    return this.api.get<StockSummaryView>('/accounting/stock-book?' + new URLSearchParams({ from, to }).toString());
+  }
+
+  stockBook(productId: string, from: string, to: string) {
+    return this.api.get<StockBookView>('/accounting/stock-book/' + productId + '?' + new URLSearchParams({ from, to }).toString());
+  }
+
+  /** TK Nợ / Có của một chứng từ đã ghi sổ, để in lên chứng từ. */
+  documentAccounts(refType: string, refId: string) {
+    return this.api.get<{ debit: string[]; credit: string[] }>('/accounting/document-accounts/' + refType + '/' + refId);
   }
 
   // ---------- Báo cáo tài chính theo mẫu TT133 ----------

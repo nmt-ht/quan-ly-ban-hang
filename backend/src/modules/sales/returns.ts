@@ -15,6 +15,7 @@ import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { InventoryService, VoucherLineInput } from '../inventory/inventory.service.js';
 import { SaleLine, orderTotals, round4 } from './sales-order.rules.js';
+import { returnValue } from './returns.rules.js';
 import { lockOrderFor } from './order-access.js';
 import { assertOpenPeriod } from '../../common/period-lock.js';
 import { assertReturnNotInvoiced } from '../einvoice/einvoice-guards.js';
@@ -82,7 +83,7 @@ export class SalesReturnsService {
       await lockOrderFor(tx, orderId, user);
       const o = await tx.salesOrder.findUnique({
         where: { id: orderId },
-        include: { lines: { orderBy: { sortOrder: 'asc' }, include: { product: { select: { code: true, type: true } } } }, returns: { where: { isCancelled: false }, include: { lines: true } } },
+        include: { lines: { orderBy: { sortOrder: 'asc' }, include: { product: { select: { code: true, type: true } } } }, returns: { where: { isCancelled: false }, include: { lines: true } }, allowances: { where: { isCancelled: false }, include: { lines: true } } },
       });
       if (!o) throw new NotFoundException('Không tìm thấy đơn hàng');
       if (o.status === 'HUY') throw new BadRequestException('Đơn đã huỷ — không nhận trả hàng.');
@@ -103,6 +104,7 @@ export class SalesReturnsService {
       for (const r of o.returns) for (const l of r.lines) returned.set(l.orderLineId, round4((returned.get(l.orderLineId) ?? 0) + l.quantity.toNumber()));
 
       const rows: { orderLineId: string; quantity: number; amount: number; sortOrder: number }[] = [];
+      let taxable = 0; // chưa thuế của các dòng trả, cho bút toán
       const stock = new Map<string, number>(); // productId → base quantity going back into the kho
       for (const item of dto.lines.filter((x) => x.quantity > 0)) {
         const i = o.lines.findIndex((l) => l.id === item.orderLineId);
@@ -111,7 +113,17 @@ export class SalesReturnsService {
         const can = round4(l.receivedQuantity.toNumber() - (returned.get(l.id) ?? 0));
         const qty = round4(item.quantity);
         if (qty > can) throw new BadRequestException(`${l.product.code}: khách mới nhận ${can} ${l.unitName ?? l.unit} chưa trả — không trả được ${qty}.`);
-        const amount = Math.round((totals.lines[i].total * qty) / l.quantity.toNumber());
+        // Dòng đã giảm giá thì chỉ trả phần giá trị còn lại, nếu không khách được trừ hai lần cho cùng hàng.
+        const back = o.returns.flatMap((r) => r.lines).filter((x) => x.orderLineId === l.id);
+        const cut = o.allowances.flatMap((a) => a.lines).filter((x) => x.orderLineId === l.id);
+        const value = returnValue({
+          taxable: totals.lines[i].taxable, total: totals.lines[i].total, ordered: l.quantity.toNumber(), received: l.receivedQuantity.toNumber(),
+          returned: { quantity: returned.get(l.id) ?? 0, amount: back.reduce((s, x) => s + x.amount.toNumber(), 0) },
+          allowed: { taxable: cut.reduce((s, x) => s + x.taxable.toNumber(), 0), total: cut.reduce((s, x) => s + x.taxable.toNumber() + x.vat.toNumber(), 0) },
+          vatRate: l.vatRate.toNumber(), quantity: qty,
+        });
+        const amount = value.total;
+        taxable += value.taxable;
         rows.push({ orderLineId: l.id, quantity: qty, amount, sortOrder: rows.length });
         if (l.product.type !== 'DICH_VU') stock.set(l.productId, round4((stock.get(l.productId) ?? 0) + qty * l.ratioToBase.toNumber()));
       }
@@ -145,12 +157,8 @@ export class SalesReturnsService {
 
       // Kế toán: đảo doanh thu + VAT (giảm phải thu), và đảo giá vốn (hàng nhập lại kho).
       if (await this.ledger.isLedgerActive(tx, dto.date)) {
-        let taxable = 0;
-        for (const row of rows) {
-          const i = o.lines.findIndex((l) => l.id === row.orderLineId);
-          taxable += Math.round((totals.lines[i].taxable * row.quantity) / o.lines[i].quantity.toNumber());
-        }
-        await this.ledger.postEntry(tx, {
+        // Hàng đã được giảm giá 100% trả lại thì không còn tiền để ghi, chỉ còn giá vốn.
+        if (amount > 0) await this.ledger.postEntry(tx, {
           date: dto.date, source: 'SALES_RETURN', refType: 'SalesReturn', refId: r.id, createdById: user.id,
           description: `Trả hàng bán - đơn ${o.code} (${code})`,
           lines: [

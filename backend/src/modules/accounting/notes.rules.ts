@@ -2,6 +2,7 @@
 // kết quả hoạt động kinh doanh). Phần tính thuần, không chạm cơ sở dữ liệu (notes.rules.spec.ts). Các mục lời văn (I–IV) do
 // giao diện in, kế toán điền nốt phần phần mềm không biết (hình thức sở hữu, ngành nghề…).
 import type { PositionInput } from './statements.rules.js';
+import { groupMove, groupSum } from './account-groups.js';
 
 export interface NoteRow {
   label: string;
@@ -35,7 +36,7 @@ export interface NotesInput {
 }
 
 const r0 = (n: number) => Math.round(n);
-const net = (p: PositionInput, code: string) => p.net[code] ?? 0;
+const net = (p: PositionInput, code: string) => groupSum(p.net, code);
 /** Số dư bên Có (nguồn vốn, nợ phải trả) là số dương. */
 const credit = (p: PositionInput, code: string) => -net(p, code);
 const total = (rows: NoteRow[], label = 'Cộng'): NoteRow => ({
@@ -49,7 +50,7 @@ const TAXES: [string, string][] = [
 
 /** Mục V và VI của B09-DNN. */
 export function buildNotes(i: NotesInput): { balance: NoteTable[]; income: NoteTable[] } {
-  const mv = (code: string) => i.moves[code] ?? { d: 0, c: 0 };
+  const mv = (code: string) => groupMove(i.moves, code);
   /** Bảng hai cột Cuối năm | Đầu năm. */
   const balanceTable = (no: string, title: string, rows: [string, (p: PositionInput) => number][], withTotal = true): NoteTable => {
     const body = rows.map(([label, f]): NoteRow => ({ label, values: [r0(f(i.current)), r0(f(i.opening))] }));
@@ -97,7 +98,7 @@ export function buildNotes(i: NotesInput): { balance: NoteTable[]; income: NoteT
   const taxRows = TAXES.map(([code, label]): NoteRow => {
     const open = credit(i.opening, code);
     const close = credit(i.current, code);
-    const paid = i.paid[code] ?? 0;
+    const paid = groupSum(i.paid, code);
     return { label, values: [open, close - open + paid, paid, close].map(r0) };
   });
   const taxes: NoteTable = {
@@ -128,19 +129,22 @@ export function buildNotes(i: NotesInput): { balance: NoteTable[]; income: NoteT
   };
 
   // Mục VI: phát sinh theo chiều tự nhiên, năm nay | năm trước.
-  const rev = (m: Moves, code: string) => (m[code] ? m[code].c - m[code].d : 0);
-  const exp = (m: Moves, code: string) => (m[code] ? m[code].d - m[code].c : 0);
+  const rev = (m: Moves, code: string) => { const x = groupMove(m, code); return x.c - x.d; };
+  const exp = (m: Moves, code: string) => { const x = groupMove(m, code); return x.d - x.c; };
   const pair = (f: (m: Moves) => number) => [r0(f(i.income)), r0(f(i.incomePrior))];
   const incomeTable = (no: string, title: string, rows: [string, (m: Moves) => number][], withTotal = false): NoteTable => {
     const body = rows.map(([label, f]): NoteRow => ({ label, values: pair(f) }));
     return { no, title, heads: ['Năm nay', 'Năm trước'], rows: withTotal ? [...body, total(body)] : body };
   };
+  const otherDeductions = (m: Moves) => exp(m, '521') - exp(m, '5211') - exp(m, '5212') - exp(m, '5213');
   const income = [
     incomeTable('10', 'Doanh thu bán hàng và cung cấp dịch vụ', [['Doanh thu bán hàng và cung cấp dịch vụ', (m) => rev(m, '511')]]),
     incomeTable('11', 'Các khoản giảm trừ doanh thu', [
       ['Chiết khấu thương mại', (m) => exp(m, '5211')],
       ['Hàng bán bị trả lại', (m) => exp(m, '5212')],
       ['Giảm giá hàng bán', (m) => exp(m, '5213')],
+      // TK 521 tự thêm ngoài ba TK chuẩn: chỉ hiện khi có số, để tổng luôn bằng chỉ tiêu 02 của B02.
+      ...(pair(otherDeductions).some((v) => v !== 0) ? [['Giảm trừ khác', otherDeductions] as [string, (m: Moves) => number]] : []),
     ], true),
     incomeTable('12', 'Giá vốn hàng bán', [['Giá vốn của hàng hóa, thành phẩm, dịch vụ đã bán', (m) => exp(m, '632')]]),
     incomeTable('13', 'Doanh thu và chi phí hoạt động tài chính', [

@@ -4,6 +4,8 @@
 // Chỉ tiêu và mã số theo mẫu đăng trên các trang hướng dẫn lập báo cáo (đối chiếu với văn bản gốc trước khi nộp cho cơ quan
 // thuế). Cách chuyển số dư tài khoản vào chỉ tiêu là quy ước của phần mềm (xem MAPPED_ACCOUNTS): kế toán xác nhận.
 
+import { groupSum, inGroup } from './account-groups.js';
+
 export interface StatementLine {
   code: string;
   label: string;
@@ -31,7 +33,11 @@ export const MAPPED_ACCOUNTS = [
   '331', '3331', '3334', '3335', '3381', '3382', '3383', '3384', '3385', '334', '411', '421',
 ];
 
-const n = (input: PositionInput, code: string) => input.net[code] ?? 0;
+/** TK `code` đã nằm trong một chỉ tiêu: chính TK đó, hoặc TK chi tiết tự thêm của nó. Công nợ 131, 331 chỉ lấy đúng TK đó (theo đối tượng). */
+export const isMapped = (code: string): boolean =>
+  MAPPED_ACCOUNTS.some((m) => (m === '131' || m === '331' ? code === m : inGroup(code, m)));
+
+const n = (input: PositionInput, code: string) => groupSum(input.net, code);
 const sum = (input: PositionInput, codes: string[]) => codes.reduce((s, c) => s + n(input, c), 0);
 
 interface Def {

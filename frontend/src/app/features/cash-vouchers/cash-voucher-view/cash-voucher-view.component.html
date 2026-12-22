@@ -102,7 +102,7 @@
 
   <!-- Mẫu in phiếu thu / phiếu chi -->
   <app-print-document
-    [title]="title().toUpperCase()" [no]="v.code" [date]="v.date" [status]="v.isCancelled ? 'ĐÃ HUỶ' : undefined"
+    [formNo]="isThu() ? '01-TT' : '02-TT'" [title]="title().toUpperCase()" [no]="v.code" [date]="v.date" [status]="v.isCancelled ? 'ĐÃ HUỶ' : undefined"
     [signers]="[
       { role: 'Giám đốc', hint: '(Ký, đóng dấu)' },
       { role: 'Kế toán trưởng' },
@@ -111,6 +111,7 @@
       { role: 'Thủ quỹ' }
     ]"
   >
+    <p class="pd-sub k80-hide">Quyển số: …………… · Nợ: {{ entry()?.debit?.join(', ') || '……………' }} · Có: {{ entry()?.credit?.join(', ') || '……………' }}</p>
     <dl class="pd-form">
       <div><dt>{{ isThu() ? 'Họ và tên người nộp tiền:' : 'Họ và tên người nhận tiền:' }}</dt><dd>{{ partner()?.contact || '' }}</dd></div>
       <div><dt>Đơn vị:</dt><dd>{{ partner()?.name || '' }}</dd></div>
@@ -118,6 +119,8 @@
       <div><dt>{{ isThu() ? 'Lý do nộp:' : 'Lý do chi:' }}</dt><dd>{{ v.description || v.category }}</dd></div>
       <div><dt>Số tiền:</dt><dd><strong>{{ money(v.amount) }}</strong> ({{ method() }})</dd></div>
       <div><dt>Viết bằng chữ:</dt><dd>{{ words(v.amount) }}</dd></div>
+      <div class="k80-hide"><dt>Kèm theo:</dt><dd>…………… chứng từ gốc</dd></div>
+      <div class="k80-hide"><dt>Đã nhận đủ số tiền:</dt><dd>(viết bằng chữ) ………………………………………</dd></div>
     </dl>
   </app-print-document>
 } @else if (fetching()) {

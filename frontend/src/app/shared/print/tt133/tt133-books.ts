@@ -1,9 +1,10 @@
 // Cách bày các sổ và báo cáo kế toán theo mẫu Thông tư 133/2016/TT-BTC từ dữ liệu sổ cái đã có. Số hiệu mẫu theo danh mục sổ kế toán
 // của Thông tư 133 (đối chiếu trước khi nộp hồ sơ): S03a-DNN Sổ nhật ký chung, S03b-DNN Sổ Cái, S04a-DNN Sổ quỹ tiền mặt,
-// S05-DNN Sổ tiền gửi ngân hàng, S12-DNN Sổ chi tiết thanh toán với người mua (người bán), S19-DNN Sổ chi tiết các tài khoản.
+// S05-DNN Sổ tiền gửi ngân hàng, S06-DNN Sổ chi tiết vật tư hàng hoá, S07-DNN Bảng tổng hợp chi tiết vật tư hàng hoá, S12-DNN Sổ chi tiết thanh toán với người mua (người bán), S19-DNN Sổ chi tiết các tài khoản.
 import { AccountBookView } from '../../../core/models/books-vat.models';
 import { CashFlowView } from '../../../core/models/cash-ops.models';
 import { JournalBookView } from '../../../core/models/statements.models';
+import { StockBookView, StockSummaryView } from '../../../core/models/stock-book.models';
 import { formatDay } from '../../period';
 import { BookColumn, BookRow } from './book-print.component';
 import { StatementPrintLine } from './statement-print.component';
@@ -127,6 +128,43 @@ export function journalBookSpec(d: JournalBookView): BookSpec {
   }
   rows.push({ kind: 'sum', cells: [{ text: 'Cộng phát sinh trong kỳ', span: 7 }, debit, credit] });
   return { formNo: 'S03a-DNN', title: 'SỔ NHẬT KÝ CHUNG', sub: range(d.from, d.to), sub2: 'Đơn vị tính: đồng', columns, rows };
+}
+
+/** Số lượng in ra: giữ phần lẻ, 0 để trống. */
+const qty = (n: number) => (n ? n.toLocaleString('vi-VN', { maximumFractionDigits: 4 }) : '');
+const pair = (group: string): BookColumn[] => [{ head: 'Số lượng', group, num: true }, { head: 'Thành tiền', group, num: true }];
+
+/** S06-DNN: nhập, xuất, tồn của một mặt hàng theo từng chứng từ. */
+export function stockBookSpec(d: StockBookView): BookSpec {
+  const s = d.sum;
+  return {
+    formNo: 'S06-DNN', title: 'SỔ CHI TIẾT VẬT LIỆU, DỤNG CỤ (SẢN PHẨM, HÀNG HÓA)', sub: range(d.from, d.to),
+    sub2: `Tài khoản: ${d.product.account} · ${d.product.code} - ${d.product.name} · Đơn vị tính: ${d.product.unit}`,
+    columns: [CODE, CODE_DATE, TEXT, COUNTER, { head: 'Đơn giá', num: true }, ...pair('Nhập'), ...pair('Xuất'), ...pair('Tồn')],
+    rows: [
+      { kind: 'open', cells: [{ text: 'Số dư đầu kỳ', span: 9 }, qty(s.openingQuantity), s.openingValue] },
+      ...d.rows.map((r): BookRow => ({
+        cells: [r.code, formatDay(r.date), r.description, r.counterAccount, r.unitCost, qty(r.inQuantity), nz(r.inValue), qty(r.outQuantity), nz(r.outValue), qty(r.balanceQuantity), r.balanceValue],
+      })),
+      { kind: 'sum', cells: [{ text: 'Cộng', span: 5 }, qty(s.inQuantity), s.inValue, qty(s.outQuantity), s.outValue, qty(s.closingQuantity), s.closingValue] },
+    ],
+  };
+}
+
+/** S07-DNN: tổng hợp nhập, xuất, tồn theo giá trị của mọi mặt hàng. */
+export function stockSummarySpec(d: StockSummaryView): BookSpec {
+  const t = d.totals;
+  return {
+    formNo: 'S07-DNN', title: 'BẢNG TỔNG HỢP CHI TIẾT VẬT LIỆU, DỤNG CỤ, SẢN PHẨM, HÀNG HÓA', sub: range(d.from, d.to), sub2: 'Tài khoản: 155, 156 · Đơn vị tính: đồng',
+    columns: [
+      { head: 'STT', center: true }, { head: 'Tên, quy cách vật liệu, dụng cụ, sản phẩm, hàng hóa' },
+      ...['Tồn đầu kỳ', 'Nhập trong kỳ', 'Xuất trong kỳ', 'Tồn cuối kỳ'].map((head): BookColumn => ({ head, group: 'Số tiền', num: true })),
+    ],
+    rows: [
+      ...d.rows.map((r, i): BookRow => ({ cells: [String(i + 1), `${r.code} - ${r.name}`, nz(r.openingValue), nz(r.inValue), nz(r.outValue), nz(r.closingValue)] })),
+      { kind: 'sum', cells: [{ text: 'Cộng', span: 2 }, t.openingValue, t.inValue, t.outValue, t.closingValue] },
+    ],
+  };
 }
 
 const FLOW_SECTIONS: { title: string; codes: string[]; total: string }[] = [

@@ -187,4 +187,17 @@ describe('Hệ thống tài khoản — CRUD (e2e)', () => {
   it('người không có quyền manage_account bị từ chối', async () => {
     await sale.post('/api/accounting/accounts', { code: '9990', name: 'x', kind: 'TAI_SAN', normalSide: 'NO', isDetail: true }).expect(403);
   });
+
+  it('không ngừng dùng TK đang là TK chi phí của khoản mục thu chi hay tài sản còn khấu hao', async () => {
+    const year = new Date().getFullYear();
+    const off = () => manager.patch('/api/accounting/accounts/9985/active', { isActive: false });
+    await manager.post('/api/accounting/accounts', { code: '9985', name: 'TK chi phí riêng', kind: 'CHI_PHI', normalSide: 'NO', isDetail: true }).expect(201);
+    await prisma.cashCategory.update({ where: { code: 'CHI_NOIBO' }, data: { defaultAccountCode: '9985' } });
+    expect((await off().expect(409)).body.message).toContain('khoản mục thu chi');
+    await prisma.cashCategory.update({ where: { code: 'CHI_NOIBO' }, data: { defaultAccountCode: '113' } });
+    const asset = (await manager.post('/api/accounting/assets', { name: 'Máy riêng', cost: 1_200_000, usageStartDate: `${year}-01-10`, usefulLifeMonths: 12, expenseAccount: '9985' }).expect(201)).body;
+    expect((await off().expect(409)).body.message).toContain('tài sản cố định');
+    await prisma.fixedAsset.update({ where: { id: asset.id }, data: { expenseAccount: '642' } });
+    await off().expect(200);
+  });
 });

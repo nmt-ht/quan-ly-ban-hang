@@ -182,4 +182,23 @@ describe('Giảm giá hàng bán (e2e)', () => {
     expect(await income('2.')).toBe(1_000_000);
     expect(((await manager.post(`/api/sales-orders/${orderId}/allowances/limits`).expect(200)).body as { max: number }[])[0].max).toBe(1_000_000);
   });
+
+  it('trả hàng sau giảm giá: chỉ trừ phần giá trị còn lại, công nợ về 0 chứ không âm; huỷ theo đúng thứ tự', async () => {
+    const a = (await create({ date: DAY, reason: 'Hàng xước', lines: [{ orderLineId: lineId, taxable: 300_000 }] }).expect(201)).body;
+    expect(await owed()).toBe(770_000);
+    const back = (quantity: number) => manager.post(`/api/sales-orders/${orderId}/returns`, { date: DAY, warehouseId: WH, reason: 'Khách trả', lines: [{ orderLineId: lineId, quantity }] });
+    await back(4).expect(201);
+    expect(await owed()).toBe(462_000); // 770.000 × 6 / 10
+    await back(6).expect(201);
+    expect(await owed()).toBe(0);
+    expect(await trial('131')).toMatchObject({ closingNo: 0, closingCo: 0 });
+    expect(await trial('3331')).toMatchObject({ closingNo: 0, closingCo: 0 });
+    expect(await income('2.')).toBe(0);
+
+    const cancel = (kind: string, id: string) => manager.post(`/api/sales-orders/${orderId}/${kind}/${id}/cancel`, { reason: 'Nhập nhầm' });
+    expect((await cancel('allowances', a.id).expect(400)).body.message).toContain('Huỷ phiếu trả đó trước');
+    for (const r of await prisma.salesReturn.findMany({ where: { orderId, isCancelled: false }, orderBy: { createdAt: 'desc' } })) await cancel('returns', r.id).expect(200);
+    await cancel('allowances', a.id).expect(200);
+    expect(await owed()).toBe(1_100_000);
+  });
 });

@@ -15,14 +15,26 @@ export function periodEnd(year: number, period: CitPeriod): string {
 }
 
 /**
- * Thuế suất gợi ý theo doanh thu cả năm. Từ kỳ tính thuế 2025 (Luật Thuế TNDN số 67/2025/QH15): doanh thu năm không quá 3 tỷ
- * đồng 15%, trên 3 đến 50 tỷ 17%, còn lại 20%. Trước 2025 là 20%. Chỉ là gợi ý để điền sẵn: kế toán xác nhận và sửa được.
+ * Thuế suất gợi ý. Từ kỳ tính thuế 2025 (Luật Thuế TNDN số 67/2025/QH15, Điều 10): tổng doanh thu của kỳ tính thuế TRƯỚC LIỀN KỀ không
+ * quá 3 tỷ đồng 15%, trên 3 đến 50 tỷ 17%, còn lại 20%. Trước 2025 là 20%. Chỉ là gợi ý để điền sẵn: kế toán xác nhận và sửa được.
  */
 export function suggestedRate(year: number, revenue: number): number {
   if (year < 2025) return 20;
   if (revenue <= 3_000_000_000) return 15;
   if (revenue <= 50_000_000_000) return 17;
   return 20;
+}
+
+export interface RateBasis {
+  /** NAM_TRUOC: theo doanh thu năm trước trong sổ. TAM_TINH: sổ không có đủ năm trước nên tạm theo doanh thu năm đang tính. */
+  source: 'NAM_TRUOC' | 'TAM_TINH';
+  revenue: number;
+}
+
+/** Căn cứ doanh thu để gợi ý thuế suất: năm trước, nếu sổ ghi từ ngày 01/01 năm đó trở về trước và có doanh thu. */
+export function rateBasis(year: number, ledgerStart: string | null, priorRevenue: number, currentRevenue: number): RateBasis {
+  const covered = !!ledgerStart && ledgerStart <= `${year - 1}-01-01`;
+  return covered && priorRevenue > 0 ? { source: 'NAM_TRUOC', revenue: priorRevenue } : { source: 'TAM_TINH', revenue: currentRevenue };
 }
 
 export interface CitInput {

@@ -16,7 +16,7 @@ import { assertOpenPeriod } from '../../common/period-lock.js';
 import { toDay, vnDay } from '../../common/text.js';
 import { orderVisibleTo } from '../sales/order-access.js';
 import { INVOICE_NUMBER, NO_BUYER, ProviderInvoice, SERIES, batchRef, mergeInvoices, numberKey, seriesIssue } from './einvoice.rules.js';
-import { EInvoiceModule, EInvoiceService } from './einvoice.module.js';
+import { EInvoiceModule, EInvoiceService, lineCuts } from './einvoice.module.js';
 import { invoiceNumberHolder, lockInvoiceNumber } from './einvoice-guards.js';
 
 type Db = Prisma.TransactionClient | PrismaService;
@@ -51,8 +51,8 @@ export class EInvoiceBatchService {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly einvoices: EInvoiceService) {}
 
   /** Đợt giao bán lẻ ngày `date` của khách không lấy hoá đơn lẻ, chưa có hoá đơn lẻ và chưa nằm trong hoá đơn gộp nào còn hiệu lực. */
-  private pending(db: Db, date: string, user: AuthUser) {
-    return db.salesOrderDelivery.findMany({
+  private async pending(db: Db, date: string, user: AuthUser) {
+    const rows = await db.salesOrderDelivery.findMany({
       where: {
         date: new Date(`${date}T00:00:00Z`), lines: { some: {} },
         einvoices: { none: { kind: 'ORIGINAL', status: LIVE_STATUS } },
@@ -62,8 +62,25 @@ export class EInvoiceBatchService {
           einvoices: { none: { kind: 'ORIGINAL', deliveryId: null, status: LIVE_STATUS } },
         },
       },
-      select: { id: true, amount: true, createdAt: true, order: { select: { id: true, code: true } } },
+      select: {
+        id: true, amount: true, createdAt: true, lines: { select: { orderLineId: true, quantity: true } },
+        order: {
+          select: {
+            id: true, code: true,
+            returns: { where: { isCancelled: false }, select: { amount: true, lines: { select: { orderLineId: true, quantity: true, amount: true } } } },
+            allowances: { where: { isCancelled: false }, select: { amount: true, lines: { select: { orderLineId: true, taxable: true, vat: true } } } },
+          },
+        },
+      },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    // Hàng khách đã trả và phần giảm giá không lên hoá đơn; đơn đã trả hết hàng thì không còn gì để gộp.
+    return rows.flatMap((d) => {
+      const { returned } = lineCuts(d.order);
+      if (!d.lines.some((l) => l.quantity.toNumber() - (returned.get(l.orderLineId)?.quantity ?? 0) > 0.00005)) return [];
+      const reduced = [...d.order.returns, ...d.order.allowances].reduce((s, x) => s + x.amount.toNumber(), 0);
+      const amount = d.amount.toNumber() - reduced;
+      return amount > 0 ? [{ id: d.id, amount, reduced, createdAt: d.createdAt, order: { id: d.order.id, code: d.order.code } }] : [];
     });
   }
 
@@ -72,7 +89,7 @@ export class EInvoiceBatchService {
       this.pending(this.prisma, date, user),
       this.prisma.eInvoiceBatch.findMany({ where: { date: new Date(`${date}T00:00:00Z`) }, include: { _count: { select: { items: true } } }, orderBy: { createdAt: 'asc' } }),
     ]);
-    const rows = items.map((d) => ({ deliveryId: d.id, orderId: d.order.id, orderCode: d.order.code, amount: d.amount.toNumber(), at: d.createdAt.toISOString() }));
+    const rows = items.map((d) => ({ deliveryId: d.id, orderId: d.order.id, orderCode: d.order.code, amount: d.amount, reduced: d.reduced, at: d.createdAt.toISOString() }));
     return { date, items: rows, total: rows.reduce((s, r) => s + r.amount, 0), batches: batches.map(batchToApi) };
   }
 
@@ -83,15 +100,17 @@ export class EInvoiceBatchService {
     const gone = deliveryIds.filter((id) => !byId.has(id));
     if (gone.length) throw new ConflictException(`${gone.length} đợt giao không còn chờ hoá đơn gộp ngày này (đã có hoá đơn hoặc đơn đã đổi) — tải lại danh sách.`);
     const chosen = deliveryIds.map((id) => byId.get(id)!);
-    const built = await this.einvoices.exportData(chosen.map((d) => ({ orderId: d.order.id, deliveryId: d.id })), user);
+    const built = await this.einvoices.exportData(chosen.map((d) => ({ orderId: d.order.id, deliveryId: d.id })), user, { net: true });
     const bad = built.filter((b) => !b.invoice);
     if (bad.length) throw new BadRequestException(`Không gộp được ${bad.length} đợt giao: ${bad.slice(0, 3).map((b) => b.error).join('; ')}`);
     const invoices = built.map((b) => b.invoice as ProviderInvoice);
     if (invoices.some((i) => i.currency !== 'VND')) throw new BadRequestException('Hoá đơn gộp chỉ dành cho đơn bán lẻ bằng VND.');
     const m = mergeInvoices(invoices);
-    const booked = chosen.reduce((s, d) => s + d.amount.toNumber(), 0);
-    if (m.total !== booked) throw new BadRequestException(`Tổng hoá đơn gộp ${m.total.toLocaleString('vi-VN')} ₫ khác số đã ghi công nợ ${booked.toLocaleString('vi-VN')} ₫ — kiểm tra lại các đợt giao.`);
-    return { m, chosen };
+    // Đơn trả một phần: tiền trả và tiền còn lại làm tròn riêng từng dòng nên có thể lệch 1 ₫ mỗi dòng; đơn khác phải khớp đúng.
+    const booked = chosen.reduce((s, d) => s + d.amount, 0);
+    const slack = chosen.reduce((s, d, i) => s + (d.reduced ? invoices[i].lines.length : 0), 0);
+    if (Math.abs(m.total - booked) > slack) throw new BadRequestException(`Tổng hoá đơn gộp ${m.total.toLocaleString('vi-VN')} ₫ khác số đã ghi công nợ ${booked.toLocaleString('vi-VN')} ₫ — kiểm tra lại các đợt giao.`);
+    return { m, chosen: chosen.map((d, i) => ({ ...d, amount: invoices[i].total })) };
   }
 
   async exportData(dto: DailyExportDto, user: AuthUser) {

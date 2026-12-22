@@ -25,6 +25,8 @@ export interface IncomeStatementTt133View {
   priorFrom: string;
   priorTo: string;
   lines: StatementLineView[];
+  /** TK doanh thu, chi phí có phát sinh trong kỳ nhưng báo cáo chưa có chỉ tiêu. */
+  unmapped: string[];
 }
 
 /** Một bảng số liệu của B09-DNN: mỗi dòng có một số cho mỗi cột trong `heads`. */

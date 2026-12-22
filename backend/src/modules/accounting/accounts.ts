@@ -63,6 +63,19 @@ export class AccountsService {
     return counts.reduce((s, n) => s + n, 0);
   }
 
+  /** Nơi còn dùng số hiệu TK cho các lần ghi sổ SẮP TỚI (khác defaultRefs: chứng từ đã ghi xong không tính). */
+  private async upcomingUses(code: string): Promise<string[]> {
+    const [categories, assets, prepaid] = await Promise.all([
+      this.prisma.cashCategory.findMany({ where: { defaultAccountCode: code, isActive: true }, select: { name: true } }),
+      this.prisma.fixedAsset.findMany({ where: { expenseAccount: code, status: 'DANG_DUNG' }, select: { code: true } }),
+      this.prisma.prepaidItem.findMany({ where: { expenseAccount: code, status: 'DANG_PHAN_BO' }, select: { code: true } }),
+    ]);
+    const list = (label: string, xs: string[]) => (xs.length ? [`${label} ${xs.slice(0, 3).join(', ')}${xs.length > 3 ? ` và ${xs.length - 3} mục khác` : ''}`] : []);
+    return [
+      ...list('khoản mục thu chi', categories.map((c) => c.name)), ...list('tài sản cố định', assets.map((a) => a.code)), ...list('công cụ dụng cụ', prepaid.map((p) => p.code)),
+    ];
+  }
+
   private async requireParent(parentCode: string, selfCode?: string): Promise<void> {
     if (parentCode === selfCode) throw new ConflictException('Tài khoản không thể là tài khoản cha của chính nó.');
     const parent = await this.prisma.account.findUnique({ where: { code: parentCode }, select: { isDetail: true } });
@@ -147,6 +160,8 @@ export class AccountsService {
       if (before.isSystem && AUTO_POSTED.has(code)) {
         throw new ConflictException(`TK ${code} được phần mềm tự ghi sổ (bán hàng, mua hàng, lương, thuế, kết chuyển) — không ngừng dùng được.`);
       }
+      const uses = await this.upcomingUses(code);
+      if (uses.length) throw new ConflictException(`TK ${code} đang dùng cho ${uses.join('; ')}. Đổi các mục đó sang tài khoản khác trước khi ngừng dùng.`);
       if ((await this.balance(code)) !== 0) throw new ConflictException(`TK ${code} còn số dư — đưa số dư về 0 trước khi ngừng dùng.`);
     }
     return this.prisma.$transaction(async (tx) => {

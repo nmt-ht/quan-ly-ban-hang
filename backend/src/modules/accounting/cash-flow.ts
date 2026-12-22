@@ -8,6 +8,8 @@ import { fromDay } from '../../common/text.js';
 import { CASH_ACCOUNTS, buildStatement, classifyEntries } from './cash-flow.rules.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** Dòng của TK tiền và TK chi tiết tự thêm của nó. */
+const CASH_LINES = CASH_ACCOUNTS.map((c) => ({ accountCode: { startsWith: c } }));
 const num = (d: Prisma.Decimal | null | undefined) => (d ? d.toNumber() : 0);
 const nextDay = (d: string) => new Date(fromDay(d)!.getTime() + 86_400_000);
 
@@ -23,9 +25,9 @@ export class CashFlowService {
   /** Số dư các TK tiền (Nợ − Có) cuối ngày `until` (hoặc trước `from` khi `exclusive`): số dư đầu năm + phát sinh từ đầu năm. */
   private async cashBalance(year: string, lt: Date): Promise<number> {
     const [ob, mv] = await Promise.all([
-      this.prisma.openingBalance.findMany({ where: { accountCode: { in: CASH_ACCOUNTS }, period: year } }),
+      this.prisma.openingBalance.findMany({ where: { OR: CASH_LINES, period: year } }),
       this.prisma.journalLine.aggregate({
-        where: { accountCode: { in: CASH_ACCOUNTS }, entry: { date: { gte: fromDay(`${year}-01-01`)!, lt } } }, _sum: { debit: true, credit: true },
+        where: { OR: CASH_LINES, entry: { date: { gte: fromDay(`${year}-01-01`)!, lt } } }, _sum: { debit: true, credit: true },
       }),
     ]);
     return ob.reduce((s, o) => s + num(o.debit) - num(o.credit), 0) + num(mv._sum.debit) - num(mv._sum.credit);
@@ -39,7 +41,7 @@ export class CashFlowService {
     const gte = fromDay(from)!, lt = nextDay(to);
 
     const entries = await this.prisma.journalEntry.findMany({
-      where: { date: { gte, lt }, lines: { some: { accountCode: { in: CASH_ACCOUNTS } } } },
+      where: { date: { gte, lt }, lines: { some: { OR: CASH_LINES } } },
       select: { lines: { select: { accountCode: true, debit: true, credit: true } } },
     });
     const result = classifyEntries(entries.map((e) => e.lines.map((l) => ({ accountCode: l.accountCode, debit: num(l.debit), credit: num(l.credit) }))));

@@ -17,7 +17,7 @@ import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { LedgerLineInput, LedgerService } from '../accounting/ledger.service.js';
 import { SupplierInvoiceDto, cleanSupplierInvoice } from './supplier-invoice.dto.js';
-import { allocateCost, avgAfterCost, avgBeforeCost, splitStockCogs } from './landed-cost.rules.js';
+import { allocateCost, avgAfterCost, splitStockCogs, undoStockCost } from './landed-cost.rules.js';
 import type { AllocationBasis } from './landed-cost.rules.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -199,20 +199,22 @@ export class PurchaseBillsService {
     const o = await tx.purchaseOrder.findUnique({
       where: { id: orderId },
       include: {
-        lines: { include: { product: { select: { type: true, avgCost: true } } } },
+        lines: { include: { product: { select: { type: true } } } },
         returns: { where: { isCancelled: false }, include: { lines: true } },
       },
     });
     if (!o) throw new BadRequestException('Đơn nhập hàng không tồn tại.');
     if (o.status === 'HUY') throw new BadRequestException(`Đơn ${o.code} đã huỷ — không phân bổ chi phí được.`);
 
+    // Khoá dòng hàng (cùng thứ tự id như InventoryService) rồi mới đọc giá bình quân và tồn: phiếu kho lưu cùng lúc phải chờ.
+    const avgCost = await this.lockCosts(tx, o.lines.filter((l) => l.product.type !== 'DICH_VU').map((l) => l.productId));
     const byProduct = new Map<string, { quantity: number; value: number; type: string; avg: number }>();
     for (const l of o.lines) {
       if (l.product.type === 'DICH_VU') continue;
       const back = o.returns.flatMap((r) => r.lines).filter((x) => x.orderLineId === l.id).reduce((s, x) => s + x.quantity.toNumber(), 0);
       const got = l.receivedQuantity.toNumber() - back;
       if (got <= 0) continue;
-      const prev = byProduct.get(l.productId) ?? { quantity: 0, value: 0, type: l.product.type, avg: l.product.avgCost.toNumber() };
+      const prev = byProduct.get(l.productId) ?? { quantity: 0, value: 0, type: l.product.type, avg: avgCost.get(l.productId) ?? 0 };
       byProduct.set(l.productId, { ...prev, quantity: prev.quantity + got * l.ratioToBase.toNumber(), value: prev.value + got * l.unitPrice.toNumber() });
     }
     if (!byProduct.size) throw new BadRequestException(`Đơn ${o.code} chưa nhận hàng nhập kho nào (hoặc đã trả hết) — chưa có hàng để phân bổ chi phí.`);
@@ -227,6 +229,40 @@ export class PurchaseBillsService {
     });
   }
 
+  /** Bớt chi phí đã phân bổ khỏi giá bình quân; trả về phần đã theo hàng bán ra, theo tài khoản kho (155 / 156). */
+  private async undoAllocations(tx: Prisma.TransactionClient, b: Row): Promise<Map<string, number>> {
+    const moved = new Map<string, number>();
+    const rows = b.allocations.filter((a) => a.toStock.toNumber() > 0);
+    if (!rows.length) return moved;
+    const ids = rows.map((a) => a.productId);
+    const avg = await this.lockCosts(tx, ids);
+    const [products, stock, received] = await Promise.all([
+      tx.product.findMany({ where: { id: { in: ids } }, select: { id: true, type: true } }),
+      tx.stockLevel.groupBy({ by: ['productId'], where: { productId: { in: ids } }, _sum: { quantity: true } }),
+      b.purchaseOrderId ? tx.purchaseOrderLine.findMany({ where: { orderId: b.purchaseOrderId, productId: { in: ids } }, select: { productId: true, receivedQuantity: true, ratioToBase: true } }) : [],
+    ]);
+    for (const a of rows) {
+      const toStock = a.toStock.toNumber();
+      const onHand = Math.max(0, stock.find((s) => s.productId === a.productId)?._sum.quantity?.toNumber() ?? 0);
+      const got = received.filter((l) => l.productId === a.productId).reduce((s, l) => s + l.receivedQuantity.toNumber() * l.ratioToBase.toNumber(), 0);
+      const undo = undoStockCost(avg.get(a.productId) ?? 0, onHand, (got * toStock) / a.amount.toNumber(), toStock);
+      await tx.product.update({ where: { id: a.productId }, data: { avgCost: undo.avg } });
+      if (!undo.fromCogs) continue;
+      await tx.purchaseCostAllocation.update({ where: { id: a.id }, data: { undoneToCogs: undo.fromCogs } });
+      const account = products.find((p) => p.id === a.productId)?.type === 'THANH_PHAM' ? '155' : '156';
+      moved.set(account, (moved.get(account) ?? 0) + undo.fromCogs);
+    }
+    return moved;
+  }
+
+  /** Giá bình quân hiện tại của các mặt hàng, dòng Product được khoá đến hết giao dịch. */
+  private async lockCosts(tx: Prisma.TransactionClient, ids: string[]): Promise<Map<string, number>> {
+    if (!ids.length) return new Map();
+    const rows = await tx.$queryRaw<{ id: string; avgCost: Prisma.Decimal }[]>`
+      SELECT "id", "avgCost" FROM "Product" WHERE "id" IN (${Prisma.join([...new Set(ids)])}) ORDER BY "id" FOR UPDATE`;
+    return new Map(rows.map((r) => [r.id, Number(r.avgCost)]));
+  }
+
   async cancel(id: string, reason: string | undefined, user: AuthUser) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "PurchaseBill" WHERE "id" = ${id} FOR UPDATE`;
@@ -237,16 +273,17 @@ export class PurchaseBillsService {
       // Phiếu chi đã chọn tay đối trừ hoá đơn này thì phải huỷ phiếu chi trước, nếu không công nợ lệch.
       const used = await tx.cashAllocation.findFirst({ where: { ref: b.code, voucher: { isCancelled: false } }, select: { voucher: { select: { code: true } } } });
       if (used) throw new BadRequestException(`${b.code} đã được đối trừ bằng phiếu ${used.voucher.code} — huỷ phiếu đó trước.`);
-      await this.ledger.reverseEntriesFor(tx, 'PurchaseBill', b.id, { date: toDay(b.date)!, createdById: user.id, description: `Huỷ hoá đơn mua hàng ${b.code}` });
-      // Chi phí mua hàng đã cộng vào giá bình quân thì trả lại phần đó (theo tồn hiện tại).
-      for (const a of b.allocations) {
-        const toStock = a.toStock.toNumber();
-        if (!toStock) continue;
-        const [p, stock] = await Promise.all([
-          tx.product.findUnique({ where: { id: a.productId }, select: { avgCost: true } }),
-          tx.stockLevel.aggregate({ where: { productId: a.productId }, _sum: { quantity: true } }),
-        ]);
-        if (p) await tx.product.update({ where: { id: a.productId }, data: { avgCost: avgBeforeCost(p.avgCost.toNumber(), Math.max(0, stock._sum.quantity?.toNumber() ?? 0), toStock) } });
+      const reversed = await this.ledger.reverseEntriesFor(tx, 'PurchaseBill', b.id, { date: toDay(b.date)!, createdById: user.id, description: `Huỷ hoá đơn mua hàng ${b.code}` });
+      // Chi phí mua hàng đã cộng vào giá bình quân thì trả lại phần của hàng còn tồn; phần của hàng đã bán thì giảm giá vốn.
+      const moved = await this.undoAllocations(tx, b);
+      if (reversed && moved.size) {
+        // Bút toán đảo ở trên trả cả phần vào kho khỏi 155/156: ghi lại phần không còn trong kho sang 632.
+        const total = [...moved.values()].reduce((s, v) => s + v, 0);
+        await this.ledger.postEntry(tx, {
+          date: toDay(b.date)!, source: 'REVERSAL', refType: 'PurchaseBill', refId: b.id, createdById: user.id, isReversal: true,
+          description: `Huỷ hoá đơn mua hàng ${b.code}: giảm giá vốn phần hàng đã bán`,
+          lines: [...[...moved].map(([accountCode, debit]) => ({ accountCode, debit })), { accountCode: '632', credit: total }],
+        });
       }
       const out = await tx.purchaseBill.update({ where: { id }, data: { isCancelled: true, cancelReason: reason ?? null, cancelledAt: new Date() }, include: INCLUDE });
       await this.audit.log(tx, {
