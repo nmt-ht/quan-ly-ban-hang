@@ -151,9 +151,12 @@ export function revenueLines(orders: Order[]): RevenueLine[] {
         if (i < 0 || !l.quantity) continue;
         const share = rl.quantity / l.quantity;
         const total = -rl.amount;
-        const vat = -Math.round(t.lines[i].vat * share);
+        // Dòng đã giảm giá: phiếu trả chỉ còn phần giá trị sau giảm, nên thuế tách từ chính số tiền đó và tiền hàng giảm theo.
+        const fullTotal = Math.round(t.lines[i].total * share);
+        const fullVat = Math.round(t.lines[i].vat * share);
+        const vat = rl.amount === fullTotal ? -fullVat : -(rl.amount - Math.round(rl.amount / (1 + (l.vatRate ?? 0) / 100)));
         const net = total - vat;
-        const gross = -Math.round(lineGross(l) * share);
+        const gross = -(Math.round(lineGross(l) * share) - (fullTotal - fullVat + net));
         out.push({
           orderId: o.id, orderCode: o.code, date: r.date.slice(0, 10), customerId: o.customerId, salesRep: o.salesRep, productId: l.productId,
           baseQty: -Math.round(rl.quantity * (l.ratioToBase ?? 1) * 10000) / 10000, gross, discount: gross - net, net, vat, total, returnCode: r.code,

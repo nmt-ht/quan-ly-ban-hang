@@ -1852,6 +1852,7 @@ model PurchaseCostAllocation {
   amount    Decimal // chi phí chưa thuế phân bổ cho mặt hàng
   toStock   Decimal
   toCogs    Decimal
+  stockedQuantity Decimal? // số lượng (ĐVT chính) đã nhận toStock lúc phân bổ; null = ghi trước khi có cột này
   undoneToCogs Decimal @default(0) // lúc huỷ hoá đơn: phần của toStock đã theo hàng bán ra (Có 632), không còn trong kho để hoàn
 
   @@index([billId])

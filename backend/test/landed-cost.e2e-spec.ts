@@ -257,6 +257,62 @@ describe('Chi phí mua hàng phân bổ vào giá nhập (e2e)', () => {
     const p = (await manager.get('/api/accounting/statements/financial-position?date=2019-12-31').expect(200)).body as { lines: { code: string; prior: number }[] };
     expect(p.lines.find((l) => l.code === '132')!.prior).toBe(200_000);
     expect(p.lines.find((l) => l.code === '411')!.prior).toBe(1_000_000);
+
+    // Đã có chi tiết theo đối tượng: không sửa được số tổng ở mục theo tài khoản, trừ khi vẫn bằng tổng các đối tượng.
+    const whole = (row: object) => manager.post('/api/accounting/opening-balances', { period: '2019', rows: [{ accountCode: '331', debit: 0, credit: 0, ...row }] });
+    expect((await whole({ credit: 500_000 }).expect(400)).body.message).toContain('nhà cung cấp');
+    await whole({ debit: 200_000, credit: 1_000_000 }).expect(201);
+    await whole({ credit: 800_000 }).expect(201);
+  });
+
+  it('huỷ chi phí khi đơn có hàng trả NCC và hàng nhận thêm sau lúc phân bổ: chưa bán gì thì giá vốn không đổi', async () => {
+    const productC = (await manager.post('/api/products', { name: 'E2E Hàng C', type: 'VAT_TU', baseUnit: 'Cái' }).expect(201)).body.id;
+    const o = (await manager.post('/api/purchase-orders', {
+      supplierId: goodsSupplier, date: '2019-04-01', lines: [{ productId: productC, quantity: 150, unitPrice: 100_000, vatRate: 10, warehouseId: WH }],
+    }).expect(201)).body;
+    await manager.post(`/api/purchase-orders/${o.id}/send`).expect(200);
+    const receive = (quantity: number) => manager.post(`/api/purchase-orders/${o.id}/receive`, { date: '2019-04-01', items: [{ lineIndex: 0, quantity, warehouseId: WH }] }).expect(200);
+    await receive(100);
+    await manager.post(`/api/purchase-orders/${o.id}/returns`, { date: '2019-04-02', warehouseId: WH, reason: 'Hàng lỗi', lines: [{ orderLineId: o.lines[0].id, quantity: 20 }] }).expect(201);
+    const before632 = (await trial('632')).closingNo;
+    const landed = async () => (await bill({ date: '2019-04-03', purchaseOrderId: o.id, allocationBasis: 'GIA_TRI' }, [{ accountCode: 'GIA_NHAP', description: 'Cước', amount: 8_000_000, vatRate: 0 }]).expect(201)).body.id;
+    const first = await landed();
+    expect(await avg(productC)).toBe(200_000); // 100.000 + 8.000.000 / 80
+    await manager.post(`/api/purchase-bills/${first}/cancel`, {}).expect(200);
+    expect(await avg(productC)).toBe(100_000);
+    // Hoá đơn ghi trước khi có cột stockedQuantity: suy lại từ hàng đã nhận trừ hàng đã trả.
+    const old = await landed();
+    await prisma.purchaseCostAllocation.updateMany({ where: { billId: old }, data: { stockedQuantity: null } });
+    await manager.post(`/api/purchase-bills/${old}/cancel`, {}).expect(200);
+    expect(await avg(productC)).toBe(100_000);
+    // Nhận thêm 50 rồi bán 50: tồn vẫn 80 như lúc phân bổ.
+    const second = await landed();
+    await receive(50);
+    const customerId = (await manager.post('/api/customers', { name: 'E2E Khách mua C', type: 'LE', creditDays: 0, tagIds: [] }).expect(201)).body.id;
+    const so = (await manager.post('/api/sales-orders', {
+      customerId, tagIds: [], orderDate: '2019-04-04', discountAmount: 0, lines: [{ productId: productC, unit: 'Cái', quantity: 50, unitPrice: 300_000, vatRate: 10, warehouseId: WH }],
+    }).expect(201)).body;
+    const beforeSale = (await trial('632')).closingNo;
+    expect(beforeSale).toBe(before632);
+    await manager.post(`/api/sales-orders/${so.id}/deliver`, { date: '2019-04-04', items: [{ lineIndex: 0, quantity: 50, warehouseId: WH }] }).expect(200);
+    const afterSale = (await trial('632')).closingNo;
+    await manager.post(`/api/purchase-bills/${second}/cancel`, {}).expect(200);
+    expect((await trial('632')).closingNo).toBe(afterSale);
+  });
+
+  it('sổ vật tư: lệch vài đồng do sổ cái làm tròn cả phiếu thì vẫn là khớp, lệch thật thì không', async () => {
+    const url = '/api/accounting/stock-book?from=2019-01-01&to=2019-12-31';
+    const line = async () => ((await manager.get(url).expect(200)).body.ledger as { account: string; difference: number; matched: boolean }[]).find((l) => l.account === '156')!;
+    const start = await line();
+    const adjust = (amount: number) => manager.post('/api/accounting/journal', {
+      date: '2019-05-01', description: 'E2E lệch', lines: [{ accountCode: '156', debit: amount > 0 ? amount : 0, credit: amount < 0 ? -amount : 0 }, { accountCode: '642', debit: amount < 0 ? -amount : 0, credit: amount > 0 ? amount : 0 }],
+    }).expect(201);
+    if (start.difference) await adjust(start.difference);
+    expect(await line()).toMatchObject({ difference: 0, matched: true });
+    await adjust(1);
+    expect(await line()).toMatchObject({ difference: -1, matched: true });
+    await adjust(1_000);
+    expect(await line()).toMatchObject({ difference: -1_001, matched: false });
   });
 
   it('TK Nợ / Có của một chứng từ để in: bỏ bút toán đảo', async () => {

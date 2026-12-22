@@ -114,7 +114,34 @@ export interface InvoiceSource {
   date: string; // ngày lập: ngày khách nhận hàng của đợt; chưa giao thì ngày đặt; trả hàng thì ngày trả
   slices: LineSlice[];
   /** Hoá đơn điều chỉnh giảm cho hàng khách trả lại (phiếu TH…): số âm, ghi lý do và chứng từ gốc. */
-  adjust?: { code: string; reason: string };
+  adjust?: { code: string; reason: string; /** Tiền gồm thuế của từng phần dòng trong `slices`, đúng như phiếu trả. */ amounts: number[] };
+}
+
+/**
+ * Hoá đơn của một nguồn. Hàng trả của dòng đã được giảm giá chỉ còn phần giá trị sau giảm (số tiền trên phiếu trả), nên phần chênh so
+ * với giá trên đơn ghi vào dòng chiết khấu và tổng hoá đơn điều chỉnh bằng đúng số tiền phiếu trả.
+ */
+export function sourceInvoice(o: SalesOrder, source: InvoiceSource, productName: (id: string) => string, fxRate?: number | null): InvoiceData {
+  const { slices, adjust } = source;
+  if (!adjust) return invoiceData(o, slices, productName, 1, fxRate);
+  const d = invoiceData(o, slices, productName, -1);
+  sliceCalc(o, slices).forEach((c, i) => {
+    const less = c.total - adjust.amounts[i];
+    if (!less) return;
+    const rate = o.lines[slices[i].index].vatRate ?? 0;
+    const lessTaxable = c.taxable - Math.round(adjust.amounts[i] / (1 + rate / 100));
+    const group = d.groups.find((g) => g.vatRate === rate);
+    if (!group) return;
+    group.taxable += lessTaxable;
+    group.vat += less - lessTaxable;
+    d.taxable += lessTaxable;
+    d.vat += less - lessTaxable;
+    d.total += less;
+    const row = d.rows.find((r) => r.kind === 'discount' && r.vatRate === rate);
+    if (row) row.amount += lessTaxable;
+    else d.rows.push({ no: d.rows.length + 1, lineId: null, name: d.groups.length > 1 ? `Chiết khấu thương mại (hàng thuế suất ${rate}%)` : 'Chiết khấu thương mại', unit: '', quantity: null, unitPrice: null, amount: lessTaxable, vatRate: rate, kind: 'discount' });
+  });
+  return fxRate ? inForeignCurrency(o, slices, d, fxRate) : d;
 }
 
 const dmy = (d: string) => d.slice(0, 10).split('-').reverse().join('/');
@@ -132,14 +159,17 @@ export function invoiceSources(o: SalesOrder): InvoiceSource[] {
  * đổi bởi NĐ 70/2025), dated the ngày trả. Its tiền equal the phiếu's giá trị (phần của từng dòng theo số trả).
  */
 function returnSources(o: SalesOrder): InvoiceSource[] {
-  return (o.returns ?? []).filter((r) => !r.isCancelled).map((r) => ({
-    key: r.id, label: `Điều chỉnh giảm · ${r.code} · ${dmy(r.date)} · −${r.amount.toLocaleString('vi-VN')} ₫`, date: r.date,
-    slices: r.lines.flatMap((x) => {
+  return (o.returns ?? []).filter((r) => !r.isCancelled).map((r) => {
+    const parts = r.lines.flatMap((x) => {
       const index = o.lines.findIndex((l) => l.id === x.orderLineId);
-      return index < 0 || !(x.quantity > 0) ? [] : [{ index, before: 0, quantity: x.quantity }];
-    }),
-    adjust: { code: r.code, reason: r.reason },
-  }));
+      return index < 0 || !(x.quantity > 0) ? [] : [{ slice: { index, before: 0, quantity: x.quantity }, amount: x.amount }];
+    });
+    return {
+    key: r.id, label: `Điều chỉnh giảm · ${r.code} · ${dmy(r.date)} · −${r.amount.toLocaleString('vi-VN')} ₫`, date: r.date,
+    slices: parts.map((p) => p.slice),
+    adjust: { code: r.code, reason: r.reason, amounts: parts.map((p) => p.amount) },
+    };
+  });
 }
 
 function saleSources(o: SalesOrder): InvoiceSource[] {

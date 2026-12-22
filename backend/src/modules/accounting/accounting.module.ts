@@ -266,6 +266,7 @@ export class AccountingService {
       if (await tx.fiscalYearClose.findUnique({ where: { year: carriedFrom } })) {
         throw new BadRequestException(`Số dư đầu năm ${dto.period} lấy từ cuối năm ${carriedFrom} đã đóng sổ. Mở lại năm ${carriedFrom} nếu cần sửa.`);
       }
+      await this.assertPartnerTotals(tx, dto);
       for (const r of dto.rows) {
         await tx.openingBalance.upsert({
           where: { accountCode_period: { accountCode: r.accountCode, period: dto.period } },
@@ -276,6 +277,22 @@ export class AccountingService {
       await this.audit.log(tx, { action: 'accounting.opening', entityType: 'OpeningBalance', entityId: dto.period, summary: `Cập nhật số dư đầu kỳ ${dto.period}` });
     });
     return this.openingBalances(dto.period);
+  }
+
+  /** TK 131 / 331 đã nhập số dư theo đối tượng: không cho sửa số tổng khác tổng các đối tượng (dòng không đổi thì bỏ qua). */
+  private async assertPartnerTotals(tx: Prisma.TransactionClient, dto: OpeningBalancesDto) {
+    const [partners, saved] = await Promise.all([
+      tx.partnerOpeningBalance.groupBy({ by: ['accountCode'], where: { period: dto.period }, _sum: { debit: true, credit: true } }),
+      tx.openingBalance.findMany({ where: { period: dto.period } }),
+    ]);
+    for (const p of partners) {
+      const r = dto.rows.find((x) => x.accountCode === p.accountCode);
+      const old = saved.find((x) => x.accountCode === p.accountCode);
+      if (!r || (r.debit === num(old?.debit) && r.credit === num(old?.credit))) continue;
+      if (Math.round(r.debit - r.credit) === Math.round(num(p._sum.debit) - num(p._sum.credit))) continue;
+      const who = p.accountCode === '131' ? 'khách hàng' : 'nhà cung cấp';
+      throw new BadRequestException(`Số dư đầu kỳ TK ${p.accountCode} đã nhập theo từng ${who}: dư Nợ ${vnd(num(p._sum.debit))}, dư Có ${vnd(num(p._sum.credit))}. Sửa ở mục theo ${who}, không sửa số tổng ở đây.`);
+    }
   }
 
   /** Các TK Nợ / Có của một chứng từ, để in lên chứng từ. Bút toán đảo không tính. */

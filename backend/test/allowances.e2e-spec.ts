@@ -194,6 +194,10 @@ describe('Giảm giá hàng bán (e2e)', () => {
     expect(await trial('131')).toMatchObject({ closingNo: 0, closingCo: 0 });
     expect(await trial('3331')).toMatchObject({ closingNo: 0, closingCo: 0 });
     expect(await income('2.')).toBe(0);
+    // Báo cáo doanh thu: bán, giảm giá và trả hết cộng lại bằng 0 ở cả tiền hàng, doanh thu thuần và thuế.
+    const lines = ((await manager.get('/api/reports/revenue-lines').expect(200)).body.lines as { orderId: string; gross: number; net: number; vat: number; total: number }[]).filter((l) => l.orderId === orderId);
+    const sum = (k: 'gross' | 'net' | 'vat' | 'total') => lines.reduce((s, l) => s + l[k], 0);
+    expect([sum('gross'), sum('net'), sum('vat'), sum('total')]).toEqual([0, 0, 0, 0]);
 
     const cancel = (kind: string, id: string) => manager.post(`/api/sales-orders/${orderId}/${kind}/${id}/cancel`, { reason: 'Nhập nhầm' });
     expect((await cancel('allowances', a.id).expect(400)).body.message).toContain('Huỷ phiếu trả đó trước');

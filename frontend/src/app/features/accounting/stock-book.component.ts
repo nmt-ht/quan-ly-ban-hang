@@ -50,8 +50,8 @@ import { SearchOption, SearchSelectComponent } from '../../shared/search-select/
       </dl>
       @for (l of d.ledger; track l.account) {
         @if (l.book || l.ledger) {
-          <div class="notice" [class.is-error]="l.difference !== 0" [attr.role]="l.difference ? 'alert' : 'status'">
-            TK {{ l.account }}: tồn cuối kỳ theo sổ này {{ money(l.book) }}, theo sổ cái {{ money(l.ledger) }}{{ l.difference ? ', lệch ' + money(l.difference) + '. Kiểm tra số dư đầu năm của TK này trước.' : '. Khớp.' }}
+          <div class="notice" [class.is-error]="!l.matched" [attr.role]="l.matched ? 'status' : 'alert'">
+            TK {{ l.account }}: tồn cuối kỳ theo sổ này {{ money(l.book) }}, theo sổ cái {{ money(l.ledger) }}{{ !l.matched ? ', lệch ' + money(l.difference) + '. Kiểm tra số dư đầu năm của TK này trước.' : l.difference ? '. Khớp (chênh ' + money(l.difference) + ' do làm tròn).' : '. Khớp.' }}
           </div>
         }
       }

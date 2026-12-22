@@ -14,7 +14,7 @@ const accountOf = (type: string) => (type === 'THANH_PHAM' ? '155' : '156');
 const nextDay = (d: string) => new Date(fromDay(d)!.getTime() + 86_400_000);
 const r4 = (x: number) => Math.round(x * 10_000) / 10_000;
 
-interface SumRow { productId: string; openQ: number; openV: number; inQ: number; inV: number; outQ: number; outV: number; uncosted: number }
+interface SumRow { productId: string; openQ: number; openV: number; inQ: number; inV: number; outQ: number; outV: number; uncosted: number; slack: number }
 
 @Injectable()
 export class StockBookService {
@@ -29,7 +29,9 @@ export class StockBookService {
         COALESCE(SUM(m.q) FILTER (WHERE m.d < ${start}), 0)::float8 AS "openQ", COALESCE(SUM(m.v) FILTER (WHERE m.d < ${start}), 0)::float8 AS "openV",
         COALESCE(SUM(m.q) FILTER (WHERE m.d >= ${start} AND m.comes), 0)::float8 AS "inQ", COALESCE(SUM(m.v) FILTER (WHERE m.d >= ${start} AND m.comes), 0)::float8 AS "inV",
         COALESCE(-SUM(m.q) FILTER (WHERE m.d >= ${start} AND NOT m.comes), 0)::float8 AS "outQ", COALESCE(-SUM(m.v) FILTER (WHERE m.d >= ${start} AND NOT m.comes), 0)::float8 AS "outV",
-        COUNT(*) FILTER (WHERE m.missing)::int AS "uncosted"
+        COUNT(*) FILTER (WHERE m.missing)::int AS "uncosted",
+        -- Mức lệch do làm tròn: sổ cái làm tròn cả phiếu, sổ này từng dòng (tối đa 1 đ mỗi dòng), giá vốn lưu 4 số lẻ.
+        COALESCE(SUM(1 + ABS(m.q) * 0.00005) FILTER (WHERE m.q <> 0), 0)::float8 AS "slack"
       FROM (
         SELECT x."productId", x.d, x.q, ROUND(x.q * x.cost) AS v, x.q >= 0 AS comes, x.missing
         FROM (
@@ -83,7 +85,8 @@ export class StockBookService {
         ? ['155', '156'].map((code) => {
           const book = rows.filter((x) => x.account === code).reduce((s, x) => s + x.closingValue, 0);
           const ledger = net(code);
-          return { account: code, book, ledger, difference: book - ledger };
+          const slack = sums.reduce((s, x) => { const p = by.get(x.productId); return p && accountOf(p.type) === code ? s + x.slack : s; }, 0);
+          return { account: code, book, ledger, difference: book - ledger, matched: Math.abs(book - ledger) <= slack };
         })
         : [],
       uncosted: sums.reduce((s, x) => s + x.uncosted, 0),

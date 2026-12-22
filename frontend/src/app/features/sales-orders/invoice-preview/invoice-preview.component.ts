@@ -6,7 +6,7 @@ import { NavIconComponent } from '../../../layout/nav-icon/nav-icon.component';
 import { PrintMenuComponent } from '../../../shared/print/print-menu.component';
 import { vndInWords } from '../../../shared/vnd-words';
 import { foreignCurrency } from '../sales-order.rules';
-import { invoiceData, invoiceSources } from '../invoice.rules';
+import { invoiceData, invoiceSources, sourceInvoice } from '../invoice.rules';
 
 export { invoiceData, invoiceSources };
 export type { InvoiceData, InvoiceRateGroup, InvoiceRow, InvoiceSource } from '../invoice.rules';
@@ -48,7 +48,7 @@ export class InvoicePreviewComponent {
     const products = new Map(this.data.products().map((p) => [p.id, p.name]));
     const o = this.order();
     const rate = foreignCurrency(o.currency) && (o.exchangeRate ?? 0) > 0 ? o.exchangeRate : null;
-    return invoiceData(o, this.source().slices, (id) => products.get(id) ?? id, this.source().adjust ? -1 : 1, rate);
+    return sourceInvoice(o, this.source(), (id) => products.get(id) ?? id, rate);
   });
   readonly multiRate = computed(() => this.invoice().groups.length > 1);
   /** Hoá đơn trước điều chỉnh: the đợt giao (or whole đơn) the hàng trả came from — the reference the adjustment names. */

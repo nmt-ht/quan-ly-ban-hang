@@ -332,6 +332,11 @@ describe('Bán lẻ tại quầy (e2e)', () => {
     const d = (await manager.get(`/api/einvoice/daily?date=${DAY4}`).expect(200)).body as { items: { orderCode: string; deliveryId: string; amount: number; reduced: number }[]; total: number };
     expect(d.items.map((i) => [i.orderCode, i.amount, i.reduced])).toEqual([[plain.code, 110_000, 0], [partly.code, 198_000, 132_000]]);
     expect(d.total).toBe(308_000);
+    // Danh sách cần lập và dữ liệu xuất ra cùng một cách tính: bỏ đơn đã trả hết, đơn trả một phần chỉ còn phần khách giữ.
+    const need = (await manager.get(`/api/einvoice/outstanding?from=${DAY4}&to=${DAY4}`).expect(200)).body.items as { orderId: string; deliveryId: string; orderCode: string; amount: number }[];
+    expect(need.map((i) => [i.orderCode, i.amount])).toEqual([[plain.code, 110_000], [partly.code, 198_000]]);
+    const single = (await manager.post('/api/einvoice/export-data', { items: need.map((i) => ({ orderId: i.orderId, deliveryId: i.deliveryId })) }).expect(200)).body as { invoice: { total: number } }[];
+    expect(single.map((x) => x.invoice.total)).toEqual([110_000, 198_000]);
     const deliveryIds = d.items.map((i) => i.deliveryId);
     const { invoice } = (await manager.post('/api/einvoice/daily/export-data', { date: DAY4, deliveryIds }).expect(200)).body;
     expect(invoice.total).toBe(308_000);

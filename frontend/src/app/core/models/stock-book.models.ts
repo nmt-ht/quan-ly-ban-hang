@@ -11,8 +11,8 @@ export interface StockSummaryView {
   to: string;
   rows: StockSummaryRow[];
   totals: { openingValue: number; inValue: number; outValue: number; closingValue: number };
-  /** Đối chiếu tồn cuối kỳ với sổ cái; rỗng khi sổ cái chưa bật. */
-  ledger: { account: string; book: number; ledger: number; difference: number }[];
+  /** Đối chiếu tồn cuối kỳ với sổ cái; rỗng khi sổ cái chưa bật. `matched`: bằng nhau, hoặc chỉ lệch trong mức làm tròn. */
+  ledger: { account: string; book: number; ledger: number; difference: number; matched: boolean }[];
   /** Số dòng phiếu kho chưa có giá vốn (lập trước khi phần mềm chốt giá vốn). */
   uncosted: number;
 }

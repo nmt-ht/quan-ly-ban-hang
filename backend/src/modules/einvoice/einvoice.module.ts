@@ -146,6 +146,13 @@ export function lineCuts(o: {
   return cuts;
 }
 
+/**
+ * Đơn bán lẻ không ghi người mua, đã có trả hàng hoặc giảm giá trước khi lập hoá đơn: hoá đơn chỉ ghi phần khách giữ lại, như hoá đơn
+ * gộp theo ngày. Đơn có người mua giữ cách cũ (hoá đơn đủ rồi điều chỉnh), vì hoá đơn có thể đã giao cho khách trước lúc trả hàng.
+ */
+const invoicesNet = (o: Pick<OrderForInvoice, 'isRetail' | 'invoiceBuyer'> & { deliveries: unknown[]; returns: unknown[]; allowances: unknown[] }): boolean =>
+  o.isRetail && !storedBuyer(o.invoiceBuyer) && o.deliveries.length === 1 && o.returns.length + o.allowances.length > 0;
+
 type EInvoiceRow = Prisma.EInvoiceGetPayload<object>;
 
 /** The screens' hoá đơn: day-only dates, numbers, no provider secrets (there are none on the row). */
@@ -473,6 +480,8 @@ export class EInvoiceService {
         deliveries: { include: { lines: true, batchItems: { where: { isLive: true }, select: { id: true } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
         customer: { select: { name: true, companyName: true, companyTaxCode: true, personalTaxCode: true } },
         einvoices: { where: { kind: 'ORIGINAL' }, select: { deliveryId: true, status: true } },
+        returns: { where: { isCancelled: false }, include: { lines: true } },
+        allowances: { where: { isCancelled: false }, include: { lines: true } },
       },
       orderBy: [{ orderDate: 'asc' }, { code: 'asc' }],
       take: 800,
@@ -496,7 +505,9 @@ export class EInvoiceService {
         for (const [i, d] of o.deliveries.entries()) {
           const date = toDay(d.date)!;
           if (!d.lines.length || date < q.from || date > q.to || live.some((e) => e.deliveryId === d.id) || d.batchItems.length) continue;
-          items.push({ ref: invoiceRef(o.code, i + 1), orderId: o.id, orderCode: o.code, deliveryId: d.id, date, customerName: name, taxCode, amount: d.amount.toNumber(), ...tag });
+          const amount = invoicesNet(o) ? netInvoice(io, deliverySlices(io, d.id), () => '', lineCuts(o)).total : d.amount.toNumber();
+          if (invoicesNet(o) && amount <= 0) continue; // khách đã trả hết: không còn gì để lập hoá đơn
+          items.push({ ref: invoiceRef(o.code, i + 1), orderId: o.id, orderCode: o.code, deliveryId: d.id, date, customerName: name, taxCode, amount, ...tag });
         }
       } else if (receivedSlices(io).length && !live.length) {
         const date = toDay(o.deliveredDate) ?? toDay(o.deliveries.at(-1)?.date ?? null) ?? vnDay();
@@ -514,7 +525,7 @@ export class EInvoiceService {
     for (const it of items) {
       try {
         const o = await this.orderFor(this.prisma, it.orderId, user);
-        const b = await this.build(o, it.deliveryId, { templateCode: '1', series: null }, 'xuat-du-lieu', { lenient: true, net: opts.net });
+        const b = await this.build(o, it.deliveryId, { templateCode: '1', series: null }, 'xuat-du-lieu', { lenient: true, net: opts.net || invoicesNet(o) });
         out.push({ orderId: o.id, deliveryId: it.deliveryId ?? null, ref: invoiceRef(o.code, this.deliveryIndex(o, it.deliveryId)), orderCode: o.code, invoice: b.inv });
       } catch (e) {
         out.push({ orderId: it.orderId, deliveryId: it.deliveryId ?? null, error: (e as { message?: string }).message ?? String(e) });
@@ -550,7 +561,7 @@ export class EInvoiceService {
       if (holder) throw new ConflictException(`Hoá đơn ${dto.templateCode}${dto.series} số ${number} đã ghi nhận cho ${holder}.`);
       const attempt = same.filter((x) => x.deliveryId === (dto.deliveryId ?? null)).length + 1;
       const key = partnerKey(o.code, { deliveryId: dto.deliveryId }, 'ORIGINAL', attempt).replace(/-O(\d+)$/, '-X$1');
-      const b = await this.build(o, dto.deliveryId, { templateCode: dto.templateCode, series: dto.series }, key, { lenient: true, issueDate: dto.issueDate });
+      const b = await this.build(o, dto.deliveryId, { templateCode: dto.templateCode, series: dto.series }, key, { lenient: true, issueDate: dto.issueDate, net: invoicesNet(o) });
       const day = toDay(o.deliveries.find((d) => d.id === dto.deliveryId)?.date ?? o.deliveredDate) ?? dto.issueDate;
       if (dto.issueDate < day) throw new BadRequestException(`Ngày hoá đơn ${dto.issueDate} trước ngày giao hàng ${day} — hoá đơn lập khi chuyển giao hàng hoá.`);
       await assertOpenPeriod(tx, dto.issueDate, 'Hoá đơn điện tử');

@@ -76,6 +76,8 @@ interface Allocation {
   amount: number;
   toStock: number;
   toCogs: number;
+  /** Số lượng (ĐVT chính) đang tồn nhận phần toStock; lúc huỷ so với tồn hiện tại. */
+  stocked: number;
   avgAfter: number;
 }
 
@@ -158,7 +160,7 @@ export class PurchaseBillsService {
           taxable, vat, total, createdById: user.id,
           purchaseOrderId: landed.length ? dto.purchaseOrderId : null, allocationBasis: landed.length ? (dto.allocationBasis ?? 'GIA_TRI') : null,
           lines: { create: dto.lines.map((l, i) => ({ accountCode: l.accountCode, description: l.description, amount: Math.round(l.amount), vatRate: l.vatRate, sortOrder: i })) },
-          allocations: { create: allocations.map((a) => ({ productId: a.productId, amount: a.amount, toStock: a.toStock, toCogs: a.toCogs })) },
+          allocations: { create: allocations.map((a) => ({ productId: a.productId, amount: a.amount, toStock: a.toStock, toCogs: a.toCogs, stockedQuantity: a.stocked })) },
         },
         include: INCLUDE,
       });
@@ -225,7 +227,7 @@ export class PurchaseBillsService {
     return [...byProduct].map(([productId, v]) => {
       const amount = shares.get(productId) ?? 0;
       const { toStock, toCogs } = splitStockCogs(amount, v.quantity, onHand.get(productId) ?? 0);
-      return { productId, type: v.type, amount, toStock, toCogs, avgAfter: avgAfterCost(v.avg, onHand.get(productId) ?? 0, toStock) };
+      return { productId, type: v.type, amount, toStock, toCogs, stocked: Math.min(v.quantity, onHand.get(productId) ?? 0), avgAfter: avgAfterCost(v.avg, onHand.get(productId) ?? 0, toStock) };
     });
   }
 
@@ -239,13 +241,16 @@ export class PurchaseBillsService {
     const [products, stock, received] = await Promise.all([
       tx.product.findMany({ where: { id: { in: ids } }, select: { id: true, type: true } }),
       tx.stockLevel.groupBy({ by: ['productId'], where: { productId: { in: ids } }, _sum: { quantity: true } }),
-      b.purchaseOrderId ? tx.purchaseOrderLine.findMany({ where: { orderId: b.purchaseOrderId, productId: { in: ids } }, select: { productId: true, receivedQuantity: true, ratioToBase: true } }) : [],
+      b.purchaseOrderId ? tx.purchaseOrderLine.findMany({ where: { orderId: b.purchaseOrderId, productId: { in: ids } }, select: { productId: true, receivedQuantity: true, ratioToBase: true, returnLines: { where: { purchaseReturn: { isCancelled: false } }, select: { quantity: true } } } }) : [],
     ]);
     for (const a of rows) {
       const toStock = a.toStock.toNumber();
       const onHand = Math.max(0, stock.find((s) => s.productId === a.productId)?._sum.quantity?.toNumber() ?? 0);
-      const got = received.filter((l) => l.productId === a.productId).reduce((s, l) => s + l.receivedQuantity.toNumber() * l.ratioToBase.toNumber(), 0);
-      const undo = undoStockCost(avg.get(a.productId) ?? 0, onHand, (got * toStock) / a.amount.toNumber(), toStock);
+      // Hoá đơn ghi trước khi lưu stockedQuantity: suy lại từ hàng đã nhận trừ hàng đã trả NCC, như lúc phân bổ.
+      const got = received.filter((l) => l.productId === a.productId)
+        .reduce((s, l) => s + (l.receivedQuantity.toNumber() - l.returnLines.reduce((r, x) => r + x.quantity.toNumber(), 0)) * l.ratioToBase.toNumber(), 0);
+      const stocked = a.stockedQuantity?.toNumber() ?? (got * toStock) / a.amount.toNumber();
+      const undo = undoStockCost(avg.get(a.productId) ?? 0, onHand, stocked, toStock);
       await tx.product.update({ where: { id: a.productId }, data: { avgCost: undo.avg } });
       if (!undo.fromCogs) continue;
       await tx.purchaseCostAllocation.update({ where: { id: a.id }, data: { undoneToCogs: undo.fromCogs } });

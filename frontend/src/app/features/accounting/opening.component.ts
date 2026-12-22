@@ -1,5 +1,5 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AccountingService } from '../../core/services/accounting.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -7,6 +7,7 @@ import { errorText } from '../../core/api/api.service';
 import { OpeningRow } from '../../core/models/domain.models';
 import { ACCOUNT_KIND_LABEL as KIND, ACCOUNT_KIND_ORDER as KIND_ORDER } from './account-kinds';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
+import { ConfirmService } from '../../shared/confirm/confirm.service';
 import { formatVnd } from '../../shared/format.util';
 import { MoneyInputDirective } from '../../shared/money-input.directive';
 import { OpeningPartnersComponent } from './opening-partners.component';
@@ -31,11 +32,11 @@ import { ToastService } from '../../core/services/toast.service';
     </div>
 
     <div class="filters-bar">
-      <input type="number" class="year-input" aria-label="Năm" min="2000" max="2100" [value]="period()" (change)="period.set(+$any($event.target).value); load()" />
+      <input type="number" class="year-input" aria-label="Năm" min="2000" max="2100" [value]="period()" (change)="changePeriod($any($event.target))" />
       <div class="segmented" role="group" aria-label="Cách nhập">
-        <button type="button" [attr.aria-pressed]="view() === 'tk'" (click)="view.set('tk')">Theo tài khoản</button>
-        <button type="button" [attr.aria-pressed]="view() === '131'" (click)="view.set('131')">Khách hàng (131)</button>
-        <button type="button" [attr.aria-pressed]="view() === '331'" (click)="view.set('331')">Nhà cung cấp (331)</button>
+        <button type="button" [attr.aria-pressed]="view() === 'tk'" (click)="changeView('tk')">Theo tài khoản</button>
+        <button type="button" [attr.aria-pressed]="view() === '131'" (click)="changeView('131')">Khách hàng (131)</button>
+        <button type="button" [attr.aria-pressed]="view() === '331'" (click)="changeView('331')">Nhà cung cấp (331)</button>
       </div>
     </div>
 
@@ -89,6 +90,8 @@ export class AccountingOpeningComponent {
   protected readonly toast = inject(ToastService);
   private readonly svc = inject(AccountingService);
   readonly canEdit = inject(AuthService).can('accounting.opening');
+  private readonly confirmer = inject(ConfirmService);
+  private readonly partners = viewChild(OpeningPartnersComponent);
   readonly rows = signal<OpeningRow[]>([]);
   readonly saving = signal(false);
   readonly view = signal<'tk' | '131' | '331'>('tk');
@@ -110,6 +113,25 @@ export class AccountingOpeningComponent {
   groupCredit(rows: OpeningRow[]): number { return rows.reduce((s, r) => s + (Number(r.credit) || 0), 0); }
 
   constructor() { this.load(); }
+
+  /** Số dư theo đối tượng đang nhập dở sẽ mất khi đổi mục hoặc đổi năm: hỏi trước. */
+  private async canLeavePartners(): Promise<boolean> {
+    if (!this.partners()?.hasUnsavedChanges()) return true;
+    return !!(await this.confirmer.ask({
+      title: 'Bỏ số dư chưa lưu?', message: 'Số dư theo đối tượng vừa nhập chưa được lưu và sẽ mất.', confirmLabel: 'Bỏ thay đổi', cancelLabel: 'Quay lại', tone: 'danger',
+    }));
+  }
+
+  async changeView(v: 'tk' | '131' | '331') {
+    if (v !== this.view() && await this.canLeavePartners()) this.view.set(v);
+  }
+
+  async changePeriod(input: HTMLInputElement) {
+    const year = +input.value;
+    if (!(await this.canLeavePartners())) { input.value = String(this.period()); return; }
+    this.period.set(year);
+    await this.load();
+  }
 
   async load() {
     try { this.rows.set((await this.svc.openingBalances(String(this.period()))).rows); }

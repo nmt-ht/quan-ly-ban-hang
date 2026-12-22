@@ -27,7 +27,7 @@ import { SearchOption, SearchSelectComponent } from '../../shared/search-select/
 
     @if (editable()) {
       <div class="toolbar">
-        <app-search-select [ariaLabel]="'Thêm ' + who()" [options]="options()" value="" [placeholder]="'Thêm ' + who() + '…'" (valueChange)="add($event)" />
+        <app-search-select #picker [ariaLabel]="'Thêm ' + who()" [options]="options()" value="" [placeholder]="'Thêm ' + who() + '…'" (valueChange)="add($event); picker.value.set('')" />
         <button type="button" class="btn btn-primary" [disabled]="saving()" (click)="save()"><app-nav-icon name="check" />Lưu số dư {{ who() }}</button>
       </div>
     }
@@ -77,6 +77,8 @@ export class OpeningPartnersComponent {
     return all.filter((p) => !used.has(p.id)).map((p) => ({ value: p.id, label: p.name, code: p.code }));
   });
   private run = 0;
+  /** Các dòng như máy chủ đang giữ, để biết có gì chưa lưu. */
+  private baseline = '';
 
   constructor() {
     effect(() => {
@@ -88,6 +90,13 @@ export class OpeningPartnersComponent {
   // Ô nhập sửa thẳng trên dòng (ngModel), nên tổng tính lại mỗi lần vẽ.
   sum(side: 'debit' | 'credit'): number { return this.rows().reduce((s, r) => s + (Number(r[side]) || 0), 0); }
 
+  private snapshot(): string {
+    return JSON.stringify(this.rows().map((r) => [r.partnerId, Number(r.debit) || 0, Number(r.credit) || 0]).filter(([, d, c]) => d || c));
+  }
+
+  /** Có số nhập chưa lưu (dòng để trống không tính). */
+  hasUnsavedChanges(): boolean { return this.editable() && this.snapshot() !== this.baseline; }
+
   private async load(code: string, period: number) {
     const run = ++this.run;
     this.loaded.set(false);
@@ -95,6 +104,7 @@ export class OpeningPartnersComponent {
       const v = await this.svc.partnerOpenings(code, String(period));
       if (run !== this.run) return;
       this.rows.set(v.rows);
+      this.baseline = this.snapshot();
       this.locked.set(v.locked);
       this.unassigned.set(v.account.debit - v.account.credit - v.rows.reduce((s, r) => s + r.debit - r.credit, 0));
       this.loaded.set(true);
@@ -118,6 +128,7 @@ export class OpeningPartnersComponent {
     try {
       const v = await this.svc.savePartnerOpenings(this.code(), String(this.period()), this.rows().map((r) => ({ partnerId: r.partnerId, debit: Number(r.debit) || 0, credit: Number(r.credit) || 0 })));
       this.rows.set(v.rows);
+      this.baseline = this.snapshot();
       this.unassigned.set(0);
       this.saved.emit({ code: v.code, ...v.account });
       this.toast.success(`Đã lưu số dư đầu kỳ của ${v.rows.length} ${this.who()}.`);
