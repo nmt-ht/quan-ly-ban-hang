@@ -3,7 +3,8 @@ import { ApiService, upsertById } from '../../core/api/api.service';
 import { DataStore } from '../../core/services/data-store.service';
 import { CashAccount, CashVoucher } from '../../core/models/domain.models';
 import {
-  AdvanceInput, AdvanceSettlementInput, AdvanceView, CashCountInput, CashCountView, CashFlowView, CashTransferInput, CashTransferView, CountResolution, ReconciliationView, StatementRowInput,
+  AdvanceInput, AdvanceSettlementInput, AdvanceView, CashCountInput, CashCountView, CashFlowView, CashForecastView, CashTransferInput, CashTransferView, CollectionPlanInput, CollectionPlanView, CollectionSuggestion, CountResolution,
+  ForecastStep, PlannedCashInput, PlannedCashView, ReconciliationView, StatementRowInput,
 } from '../../core/models/cash-ops.models';
 
 /** Chuyển tiền nội bộ, kiểm kê quỹ, đối chiếu sao kê ngân hàng và lưu chuyển tiền tệ. */
@@ -139,6 +140,36 @@ export class CashOpsService {
 
   removeLine(lineId: string) {
     return this.api.post<{ ok: boolean }>(`/bank-reconciliation/lines/${lineId}/delete`);
+  }
+
+  // ---------- dự báo dòng tiền ----------
+  forecast(to: string, step: ForecastStep) {
+    return this.api.get<CashForecastView>('/cash-forecast?' + new URLSearchParams({ to, step }).toString());
+  }
+
+  savePlanned(dto: PlannedCashInput, id?: string) {
+    return id ? this.api.put<PlannedCashView>(`/cash-forecast/items/${id}`, dto) : this.api.post<PlannedCashView>('/cash-forecast/items', dto);
+  }
+
+  removePlanned(id: string) {
+    return this.api.delete<{ ok: boolean }>(`/cash-forecast/items/${id}`);
+  }
+
+  // ---------- kế hoạch thu nợ ----------
+  collectionPlans() {
+    return this.api.get<CollectionPlanView[]>('/collection-plans');
+  }
+
+  collectionSuggestions(to: string) {
+    return this.api.get<CollectionSuggestion[]>('/collection-plans/suggest?' + new URLSearchParams({ to }).toString());
+  }
+
+  saveCollectionPlan(dto: CollectionPlanInput, id?: string) {
+    return id ? this.api.put<CollectionPlanView>(`/collection-plans/${id}`, dto) : this.api.post<CollectionPlanView>('/collection-plans', dto);
+  }
+
+  cancelCollectionPlan(id: string, reason?: string) {
+    return this.api.post<CollectionPlanView>(`/collection-plans/${id}/cancel`, { reason });
   }
 
   // ---------- lưu chuyển tiền tệ ----------

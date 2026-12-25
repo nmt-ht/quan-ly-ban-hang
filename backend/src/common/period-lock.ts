@@ -14,6 +14,19 @@ export async function assertOpenPeriod(db: Pick<Prisma.TransactionClient, 'compa
   }
 }
 
+/**
+ * Ngày cuối tháng 'YYYY-MM' để hạch toán khấu hao, phân bổ của tháng đó; kỳ đã khoá sổ thì từ chối. Tháng đang chạy trích được (as MISA,
+ * ngày cuối tháng), tháng chưa tới thì không; `undoing` bỏ điều kiện đó để huỷ được lần trích nhầm vào tháng sau từ trước.
+ */
+export async function assertMonthOpen(db: Pick<Prisma.TransactionClient, 'companyInfo'>, period: string, what: string, undoing = false): Promise<string> {
+  const [y, m] = period.split('-').map(Number);
+  if (m < 1 || m > 12) throw new BadRequestException('Tháng không hợp lệ.');
+  if (!undoing && period > vnDay().slice(0, 7)) throw new BadRequestException(`${what}: tháng ${dmy(period)} chưa tới.`);
+  const end = `${period}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+  await assertOpenPeriod(db, end, what);
+  return end;
+}
+
 const dmy = (d: string) => d.split('-').reverse().join('/');
 
 /**

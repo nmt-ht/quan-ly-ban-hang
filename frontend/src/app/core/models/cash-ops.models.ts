@@ -177,3 +177,92 @@ export interface CashFlowView {
   closing: number;
   check: { ledgerClosing: number; difference: number };
 }
+
+export type ForecastStep = 'day' | 'week' | 'month';
+
+export interface ForecastItemView {
+  date: string;
+  group: 'PHAI_THU' | 'PHAI_TRA' | 'KHAC';
+  /** > 0 thu, < 0 chi */
+  amount: number;
+  /** Vì sao rơi vào ngày đó: đến hạn, khách hẹn, kế hoạch thu nợ, quá hạn phải trả ngay, khoản tự nhập. */
+  basis: 'HAN' | 'HEN' | 'KE_HOACH' | 'QUA_HAN' | 'TU_NHAP';
+  ref: string;
+  name: string;
+}
+
+export interface PlannedCashInput {
+  kind: 'THU' | 'CHI';
+  date: string;
+  amount: number;
+  description: string;
+  monthly: boolean;
+  untilDate?: string;
+}
+
+export interface PlannedCashView extends PlannedCashInput {
+  id: string;
+  createdBy: string;
+}
+
+export interface CashForecastView {
+  today: string;
+  to: string;
+  step: ForecastStep;
+  opening: number;
+  closing: number;
+  accounts: { id: string; name: string; balance: number }[];
+  buckets: { from: string; to: string; receivable: number; payable: number; otherIn: number; otherOut: number; net: number; closing: number }[];
+  items: ForecastItemView[];
+  lowest: { date: string; balance: number };
+  firstNegative?: string;
+  /** Nợ quá hạn chưa có ngày thu: không cộng vào dự báo. */
+  unscheduled: { total: number; customers: { code: string; name: string; amount: number }[] };
+  planned: PlannedCashView[];
+}
+
+export interface CollectionLineInput {
+  customerId: string;
+  amount: number;
+  planDate: string;
+  assigneeId?: string;
+  note?: string;
+}
+
+export interface CollectionLineView extends CollectionLineInput {
+  code: string;
+  name: string;
+  phone?: string;
+  assigneeName?: string;
+  /** Phiếu thu trong khoảng ngày của kế hoạch, lập sau khi đưa khách vào kế hoạch. */
+  collected: number;
+}
+
+export interface CollectionPlanInput {
+  fromDate: string;
+  toDate: string;
+  note?: string;
+  lines: CollectionLineInput[];
+}
+
+export interface CollectionPlanView {
+  id: string;
+  code: string;
+  fromDate: string;
+  toDate: string;
+  note?: string;
+  isCancelled: boolean;
+  cancelReason?: string;
+  createdBy: string;
+  lines: CollectionLineView[];
+}
+
+export interface CollectionSuggestion {
+  customerId: string;
+  code: string;
+  name: string;
+  balance: number;
+  overdue: number;
+  due: number;
+  oldestDue: string;
+}

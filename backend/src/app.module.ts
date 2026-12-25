@@ -25,6 +25,7 @@ import { SalesModule } from './modules/sales/sales.module.js';
 import { DeliveryModule } from './modules/delivery/delivery.module.js';
 import { CashVouchersModule } from './modules/cash/cash-vouchers.module.js';
 import { CashOpsModule } from './modules/cash/cash-ops.module.js';
+import { CashPlanningModule } from './modules/cash/cash-planning.module.js';
 import { MailModule } from './modules/mail/mail.module.js';
 import { EInvoiceModule } from './modules/einvoice/einvoice.module.js';
 import { EInvoiceBatchModule } from './modules/einvoice/einvoice-batch.js';
@@ -72,6 +73,8 @@ import { AllExceptionsFilter } from './common/all-exceptions.filter.js';
     AccountingModule,
     // Quỹ & ngân hàng: chuyển tiền nội bộ, kiểm kê quỹ, đối chiếu sao kê
     CashOpsModule,
+    // Dự báo dòng tiền, kế hoạch thu nợ
+    CashPlanningModule,
     // Email gửi đi: báo giá, chứng từ, nhắc nợ… cho khách hàng / NCC
     MailModule,
     // Hoá đơn điện tử: phát hành qua nhà cung cấp (MISA meInvoice; Thử nghiệm)

@@ -138,6 +138,21 @@ export class LedgerService {
     await this.reverseEntriesFor(tx, 'CashVoucher', voucherId, { date: day, createdById, description: `Huỷ phiếu ${v.code}` });
   }
 
+  /**
+   * Đưa về 0 phần còn lại trên sổ của một chứng từ ghi được nhiều lần cùng khoá (khấu hao, phân bổ theo kỳ: trích, huỷ rồi trích lại).
+   * Đảo theo số thuần nên lần trước đã đảo thì không đảo nữa. Trả về false khi sổ không còn gì để đảo.
+   */
+  async clearEntriesFor(tx: Prisma.TransactionClient, refType: string, refId: string, opts: { date: string; createdById: string; description: string }): Promise<boolean> {
+    const sums = await tx.journalLine.groupBy({ by: ['accountCode'], where: { entry: { refType, refId } }, _sum: { debit: true, credit: true }, orderBy: { accountCode: 'asc' } });
+    const lines = sums
+      .map((s) => ({ accountCode: s.accountCode, net: r0(s._sum.debit?.toNumber() ?? 0) - r0(s._sum.credit?.toNumber() ?? 0) }))
+      .filter((l) => l.net !== 0)
+      .map((l) => (l.net > 0 ? { accountCode: l.accountCode, credit: l.net } : { accountCode: l.accountCode, debit: -l.net }));
+    if (!lines.length) return false;
+    await this.postEntry(tx, { ...opts, source: 'REVERSAL', refType, refId, isReversal: true, lines });
+    return true;
+  }
+
   /** Đảo toàn bộ bút toán đã ghi cho một chứng từ gốc (khi huỷ/trả). Trả về số bút toán đã đảo. */
   async reverseEntriesFor(
     tx: Prisma.TransactionClient,

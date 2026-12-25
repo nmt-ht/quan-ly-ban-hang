@@ -144,6 +144,26 @@ describe('Tạm ứng, thanh lý tài sản, ghi giảm công cụ (e2e)', () =>
     expect((await flow()).check.difference).toBe(0);
   });
 
+  it('một hoá đơn chỉ ghi một lần: giữa quyết toán tạm ứng, hoá đơn mua hàng và nhận hàng', async () => {
+    const supplierId = (await manager.post('/api/suppliers', { name: 'Khách sạn Biển', taxCode: '0400111222', creditDays: 0 }).expect(201)).body.id as string;
+    const bill = (invoiceNo: string) => ({ supplierId, date: '2019-03-12', invoiceSeries: 'c19taa', invoiceNo, invoiceDate: '2019-03-08', lines: [{ accountCode: '642', description: 'Khách sạn', amount: 1_000_000, vatRate: 10 }] });
+    const refused = await manager.post('/api/purchase-bills', bill('101')).expect(409); // đã ở quyết toán tạm ứng
+    expect(refused.body.message).toContain(tu.code);
+    const billId = (await manager.post('/api/purchase-bills', bill('102')).expect(201)).body.id as string;
+    const other = (await manager.post('/api/advances', { employeeId, date: '2019-03-12', accountId, amount: 2_000_000, purpose: 'E2E hoá đơn' }).expect(201)).body as Advance;
+    const line = { date: '2019-03-13', lines: [{ accountCode: '642', amount: 1_000_000, vatRate: 10, ...invoice, invoiceNo: '102' }] };
+    await manager.post(`/api/advances/${other.id}/settlements`, line).expect(400);
+    await manager.post(`/api/advances/${other.id}/settlements`, { ...line, lines: [{ ...line.lines[0], sellerTaxCode: undefined }] }).expect(400); // quên mã số thuế: so theo tên người bán
+    // Nhận hàng của đơn nhập cũng không nhận lại hoá đơn đã quyết toán.
+    const productId = (await prisma.product.findFirstOrThrow({ where: { isActive: true, type: 'VAT_TU' } })).id;
+    const order = (await manager.post('/api/purchase-orders', { supplierId, date: '2019-03-12', lines: [{ productId, quantity: 1, unitPrice: 1_000 }] }).expect(201)).body as { id: string };
+    await manager.post(`/api/purchase-orders/${order.id}/send`).expect(200);
+    await manager.post(`/api/purchase-orders/${order.id}/receive`, { date: '2019-03-12', items: [{ lineIndex: 0, quantity: 1, warehouseId: 'wh-vattu' }], invoiceSeries: 'C19TAA', invoiceNo: '101' }).expect(409);
+    // Dọn: huỷ hoá đơn mua và tạm ứng phụ.
+    await manager.post(`/api/advances/${other.id}/cancel`, {}).expect(200);
+    await manager.post(`/api/purchase-bills/${billId}/cancel`, {}).expect(200);
+  });
+
   it('phiếu và bút toán của tạm ứng không huỷ, không lập ở màn hình khác', async () => {
     await manager.post('/api/cash-vouchers', { date: '2019-03-05', kind: 'CHI', category: 'Tạm ứng nhân viên', partnerType: 'KHAC', accountId, amount: 1_000 }).expect(400);
     await manager.post(`/api/cash-vouchers/${await voucherId(tu.voucherCode)}/cancel`, {}).expect(400);
@@ -180,6 +200,17 @@ describe('Tạm ứng, thanh lý tài sản, ghi giảm công cụ (e2e)', () =>
     const truck = async () => (await assets()).find((a) => a.name === 'Xe tải')!;
     // Máy mới dùng từ tháng 6: tháng 3 không trích.
     expect((await manager.post('/api/accounting/assets/depreciate', { period: '2019-03' })).body).toMatchObject({ count: 1, total: 2_000_000 });
+    // Khấu hao huỷ được cả tháng rồi trích lại; bút toán không đảo riêng lẻ (đảo riêng thì số đã hao mòn không giảm theo).
+    expect((await reverse('Depreciation', 'MANUAL')).status).toBe(400);
+    const undoMonth = (period: string) => manager.post('/api/accounting/assets/depreciate/undo', { period });
+    for (let i = 0; i < 2; i++) {
+      expect((await undoMonth('2019-03').expect(200)).body).toMatchObject({ count: 1, total: 2_000_000 });
+      expect([await net('214'), (await truck()).accumulated]).toEqual([0, 24_000_000]);
+      expect((await manager.post('/api/accounting/assets/depreciate', { period: '2019-03' })).body.total).toBe(2_000_000);
+      expect(await net('214')).toBe(-2_000_000);
+    }
+    await undoMonth('2019-02').expect(400);
+    await manager.post('/api/accounting/assets/depreciate', { period: '2099-01' }).expect(400); // tháng chưa tới
     const a = await truck();
     expect(a).toMatchObject({ accumulated: 26_000_000, remaining: 94_000_000, lastPeriod: '2019-03' });
 
@@ -194,6 +225,7 @@ describe('Tạm ứng, thanh lý tài sản, ghi giảm công cụ (e2e)', () =>
     expect(await nets('211', '214', '811', '711', '3331', '111')).toEqual({ 211: -120_000_000, 214: 24_000_000, 811: 94_000_000, 711: -50_000_000, 3331: -5_000_000, 111: 55_000_000 });
     expect(await truck()).toMatchObject({ status: 'DA_THANH_LY', remaining: 0 });
     await manager.post(url, body).expect(400);
+    await undoMonth('2019-03').expect(400); // đã thanh lý theo số hao mòn này
 
     const f = await flow();
     expect([item(f, '22'), f.check.difference]).toEqual([55_000_000, 0]); // tiền thanh lý thuộc hoạt động đầu tư
@@ -222,6 +254,12 @@ describe('Tạm ứng, thanh lý tài sản, ghi giảm công cụ (e2e)', () =>
     const before = await net('642');
     const allocate = async (period: string) => (await manager.post('/api/accounting/prepaid/allocate', { period })).body.total as number;
     expect(await allocate('2019-02')).toBe(1_000_000);
+    const undoAllocate = (period: string) => manager.post('/api/accounting/prepaid/allocate/undo', { period });
+    expect((await reverse('PrepaidAllocation', 'MANUAL')).status).toBe(400);
+    await undoAllocate('2019-02').expect(200);
+    expect([await net('242'), (await net('642')) - before]).toEqual([12_000_000, 0]);
+    await undoAllocate('2019-02').expect(400);
+    expect(await allocate('2019-02')).toBe(1_000_000);
     const url = `/api/accounting/prepaid/${id}/write-off`;
     await sale.post(url, { date: '2019-03-15', reason: 'Hỏng' }).expect(403);
     await manager.post(url, { date: '2019-01-15', reason: 'Hỏng' }).expect(400);
@@ -229,6 +267,7 @@ describe('Tạm ứng, thanh lý tài sản, ghi giảm công cụ (e2e)', () =>
     expect((await manager.post(url, { date: '2019-03-15', reason: 'Hỏng' }).expect(200)).body.amount).toBe(11_000_000);
     expect([await net('242'), (await net('642')) - before]).toEqual([0, 12_000_000]);
     expect(await allocate('2019-03')).toBe(0);
+    await undoAllocate('2019-02').expect(400); // đã ghi giảm theo số phân bổ này
     await manager.post(url, { date: '2019-03-15', reason: 'Hỏng' }).expect(400);
     const row = ((await manager.get('/api/accounting/prepaid').expect(200)).body as { id: string; status: string; remaining: number }[]).find((i) => i.id === id)!;
     expect(row).toMatchObject({ status: 'DA_GIAM', remaining: 0 });

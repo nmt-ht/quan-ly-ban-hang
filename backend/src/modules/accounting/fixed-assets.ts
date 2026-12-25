@@ -12,14 +12,11 @@ import { OptionalText, Text } from '../../common/dto.js';
 import { fromDay, toDay } from '../../common/text.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
+import { assertMonthOpen } from '../../common/period-lock.js';
 import { LedgerService } from './ledger.service.js';
 
 const r0 = (n: number) => Math.round(n);
-/** Ngày cuối tháng của 'YYYY-MM'. */
-function monthEnd(period: string): string {
-  const [y, m] = period.split('-').map(Number);
-  return `${period}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
-}
+const dmy = (p: string) => p.split('-').reverse().join('/');
 
 export class FixedAssetDto {
   @Text(200) name!: string;
@@ -88,8 +85,9 @@ export class FixedAssetsService {
 
   /** Trích khấu hao cho một tháng (YYYY-MM): một bút toán gộp, chống trích trùng. */
   async depreciate(period: string, user: AuthUser) {
-    const date = monthEnd(period);
     return this.prisma.$transaction(async (tx) => {
+      const date = await assertMonthOpen(tx, period, 'Trích khấu hao');
+      await tx.$queryRaw`SELECT "id" FROM "FixedAsset" ORDER BY "id" FOR UPDATE`; // không chạy xen với thanh lý hay lần trích khác
       const assets = await tx.fixedAsset.findMany({ where: { status: 'DANG_DUNG' } });
       const byAccount = new Map<string, number>();
       let total = 0;
@@ -109,16 +107,38 @@ export class FixedAssetsService {
         total += dep;
         count++;
       }
-      if (total > 0) {
+      if (total > 0 && (await this.ledger.isLedgerActive(tx, date))) {
         const lines: { accountCode: string; debit?: number; credit?: number }[] = [...byAccount].map(([accountCode, debit]) => ({ accountCode, debit }));
         lines.push({ accountCode: '214', credit: total });
         await this.ledger.postEntry(tx, {
           date, source: 'MANUAL', refType: 'Depreciation', refId: period, createdById: user.id,
           description: `Khấu hao TSCĐ kỳ ${period}`, lines,
         });
+      }
+      if (total > 0) {
         await this.audit.log(tx, { action: 'fixed_asset.depreciate', entityType: 'FixedAsset', entityId: period, summary: `Trích khấu hao kỳ ${period}: ${count} tài sản, ${vnd(total)}` });
       }
       return { period, total, count };
+    });
+  }
+
+  /** Huỷ khấu hao của một tháng (tháng trích gần nhất trước): hao mòn giảm lại, bút toán được đảo, tháng đó trích lại được. */
+  async undoDepreciation(period: string, user: AuthUser) {
+    return this.prisma.$transaction(async (tx) => {
+      const date = await assertMonthOpen(tx, period, 'Huỷ khấu hao', true);
+      await tx.$queryRaw`SELECT "id" FROM "FixedAsset" ORDER BY "id" FOR UPDATE`;
+      const entries = await tx.depreciationEntry.findMany({ where: { period }, include: { asset: { select: { code: true, status: true } } } });
+      if (!entries.length) throw new BadRequestException(`Tháng ${dmy(period)} chưa trích khấu hao.`);
+      const later = await tx.depreciationEntry.findFirst({ where: { period: { gt: period } }, orderBy: { period: 'desc' }, select: { period: true } });
+      if (later) throw new BadRequestException(`Đã trích khấu hao tháng ${dmy(later.period)}: huỷ tháng đó trước.`);
+      const gone = entries.find((e) => e.asset.status === 'DA_THANH_LY');
+      if (gone) throw new BadRequestException(`${gone.asset.code} đã thanh lý theo số hao mòn này: huỷ thanh lý trước.`);
+      for (const e of entries) await tx.fixedAsset.update({ where: { id: e.assetId }, data: { accumulated: { decrement: e.amount } } });
+      await tx.depreciationEntry.deleteMany({ where: { period } });
+      await this.ledger.clearEntriesFor(tx, 'Depreciation', period, { date, createdById: user.id, description: `Huỷ khấu hao TSCĐ kỳ ${period}` });
+      const total = entries.reduce((s, e) => s + e.amount.toNumber(), 0);
+      await this.audit.log(tx, { action: 'fixed_asset.depreciate_undo', entityType: 'FixedAsset', entityId: period, summary: `Huỷ khấu hao kỳ ${period}: ${entries.length} tài sản, ${vnd(total)}` });
+      return { period, total, count: entries.length };
     });
   }
 }
@@ -146,5 +166,12 @@ export class FixedAssetsController {
   depreciate(@Body() dto: DepreciateDto, @CurrentUser() user: AuthUser) {
     if (!dto?.period) throw new BadRequestException('Thiếu kỳ khấu hao.');
     return this.svc.depreciate(dto.period, user);
+  }
+
+  @RequirePermissions('accounting.manual')
+  @Post('depreciate/undo')
+  @HttpCode(HttpStatus.OK)
+  undoDepreciation(@Body() dto: DepreciateDto, @CurrentUser() user: AuthUser) {
+    return this.svc.undoDepreciation(dto.period, user);
   }
 }

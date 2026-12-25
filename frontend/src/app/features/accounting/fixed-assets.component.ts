@@ -155,6 +155,7 @@ interface DisposalForm {
         <label class="filter-label" for="ts-period">Trích khấu hao kỳ</label>
         <app-month-picker inputId="ts-period" ariaLabel="Kỳ khấu hao" [(value)]="period" />
         <button type="button" class="btn" [disabled]="depreciating()" (click)="depreciate()">Trích khấu hao</button>
+        <button type="button" class="btn btn-danger-ghost" (click)="undoMonth()">Huỷ kỳ này</button>
       </div>
     }
 
@@ -293,6 +294,17 @@ export class AccountingFixedAssetsComponent {
     if (!done) return;
     this.toast.success(`Đã huỷ thanh lý ${a.code}.`);
     if (a.disposal?.voucherCode) await this.cashOps.refreshCount(a.disposal.voucherCode);
+    await this.load();
+  }
+
+  async undoMonth() {
+    const month = this.month(this.period);
+    const done = await this.dialogs.form({
+      title: `Huỷ khấu hao tháng ${month}?`, message: 'Số đã hao mòn của các tài sản giảm lại, bút toán khấu hao tháng đó được đảo. Sau đó trích lại được.',
+      confirmLabel: 'Huỷ khấu hao', cancelLabel: 'Không huỷ', tone: 'danger', fields: [], run: () => this.svc.undoDepreciation(this.period),
+    });
+    if (!done) return;
+    this.toast.success(`Đã huỷ khấu hao tháng ${month}.`);
     await this.load();
   }
 

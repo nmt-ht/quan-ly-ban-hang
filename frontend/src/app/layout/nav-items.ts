@@ -49,6 +49,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { section: 'Bán và giao hàng', label: 'Danh mục xe', path: '/xe', icon: 'car' },
     { section: 'Công nợ', label: 'Công nợ phải thu', path: '/cong-no/khach-hang', icon: 'ledger-in' },
     { section: 'Công nợ', label: 'Nhắc nợ', path: '/cong-no/nhac-no', icon: 'bell' },
+    { section: 'Công nợ', label: 'Kế hoạch thu nợ', path: '/cong-no/ke-hoach-thu', icon: 'calendar' },
   ]},
   { label: 'Quỹ & ngân hàng', icon: 'cash', hub: '/so-do/quy', links: [
     { label: 'Thu, chi tiền', path: '/thu-chi', icon: 'cash' },
@@ -57,6 +58,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { label: 'Kiểm kê quỹ', path: '/thu-chi/kiem-ke-quy', icon: 'table' },
     { label: 'Đối chiếu ngân hàng', path: '/thu-chi/doi-chieu-ngan-hang', icon: 'ledger-in' },
     { label: 'Phân tích tuổi nợ', path: '/cong-no/tuoi-no', icon: 'hourglass' },
+    { label: 'Dự báo dòng tiền', path: '/thu-chi/du-bao', icon: 'trending-up' },
   ]},
   { label: 'Kế toán', icon: 'ledger-in', hub: '/so-do/ke-toan', links: [
     { label: 'Tổng quan kế toán', path: '/ke-toan', icon: 'receipt' },

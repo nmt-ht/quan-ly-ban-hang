@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, HttpCode, HttpStatus, Injectable, NotFoundException, Param, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, HttpCode, HttpStatus, Injectable, NotFoundException, Param, Post, UseGuards } from '@nestjs/common';
 import { IsNumber, IsOptional, Matches, Max, Min } from 'class-validator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
@@ -50,6 +50,7 @@ export class AssetDisposalsService {
       if (last && last > day.slice(0, 7)) throw new BadRequestException(`${a.code} đã trích khấu hao đến tháng ${last.split('-').reverse().join('/')}: chọn ngày thanh lý từ tháng đó trở đi.`);
       const proceeds = Math.round(dto.proceeds ?? 0), vatRate = proceeds ? (dto.vatRate ?? 0) : 0, vat = Math.round((proceeds * vatRate) / 100);
       if (proceeds && !dto.accountId) throw new BadRequestException('Chọn quỹ hoặc tài khoản nhận tiền thanh lý.');
+      if (proceeds && !user.permissions.includes('voucher.create_receipt')) throw new ForbiddenException('Thanh lý có thu tiền thì lập phiếu thu: chức vụ của bạn chưa có quyền lập phiếu thu.');
       const cost = Math.round(a.cost.toNumber()), accumulated = Math.round(a.accumulated.toNumber()), remaining = cost - accumulated;
       const voucher = proceeds ? await this.vouchers.createIn(tx, {
         kind: 'THU', date: day, category: await this.vouchers.systemCategory(tx, 'disposal'), partnerType: 'KHAC', accountId: dto.accountId!, amount: proceeds + vat,
@@ -85,6 +86,7 @@ export class AssetDisposalsService {
       await tx.$queryRaw`SELECT "id" FROM "FixedAsset" WHERE "id" = ${id} FOR UPDATE`;
       const d = await tx.assetDisposal.findFirst({ where: { assetId: id, isCancelled: false }, include: { asset: { select: { code: true } }, voucher: { select: { code: true } } } });
       if (!d) throw new BadRequestException('Tài sản này chưa thanh lý.');
+      if (d.voucherId && !user.permissions.includes('voucher.cancel')) throw new ForbiddenException(`Huỷ thanh lý sẽ huỷ phiếu thu ${d.voucher?.code}: chức vụ của bạn chưa có quyền huỷ phiếu.`);
       const why = `Huỷ thanh lý tài sản ${d.asset.code}${reason ? `: ${reason}` : ''}`;
       const day = await documentDay(tx, toDay(d.date)!, `Huỷ thanh lý ${d.asset.code}`);
       if (d.voucherId) await this.vouchers.cancelIn(tx, d.voucherId, why, user);

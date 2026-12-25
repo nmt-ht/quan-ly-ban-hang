@@ -794,6 +794,7 @@ model Customer {
   contracts    Contract[]
   cashVouchers CashVoucher[]
   reminders    DebtReminder[]
+  collections  CollectionPlanLine[]
 }
 
 // Địa chỉ giao hàng của khách.
@@ -1724,6 +1725,60 @@ model DebtReminder {
   createdAt      DateTime        @default(now())
 
   @@index([customerId, createdAt])
+}
+
+/**
+ * Kế hoạch thu nợ KTN…: danh sách khách cần thu trong một khoảng ngày, mỗi khách một dòng (số cần thu, ngày thu, người phụ trách). Số đã thu không
+ * lưu: tính từ phiếu thu của khách trong khoảng ngày đó.
+ */
+model CollectionPlan {
+  id            String    @id @default(uuid())
+  code          String    @unique
+  fromDate      DateTime  @db.Date
+  toDate        DateTime  @db.Date
+  note          String?
+  isCancelled   Boolean   @default(false)
+  cancelReason  String?
+  cancelledAt   DateTime?
+  createdById   String
+  createdByName String
+  createdAt     DateTime  @default(now())
+
+  lines CollectionPlanLine[]
+}
+
+model CollectionPlanLine {
+  id           String         @id @default(uuid())
+  planId       String
+  plan         CollectionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  sortOrder    Int
+  customerId   String
+  customer     Customer       @relation(fields: [customerId], references: [id])
+  amount       Decimal // số cần thu
+  planDate     DateTime       @db.Date // ngày dự kiến thu
+  assigneeId   String? // người phụ trách
+  assigneeName String?
+  note         String?
+  createdAt    DateTime       @default(now()) // đưa khách vào kế hoạch lúc nào: phiếu thu lập trước đó đã trừ vào nợ, không tính là thu theo kế hoạch
+
+  @@unique([planId, customerId])
+  @@index([customerId])
+}
+
+/**
+ * Khoản thu chi dự kiến ngoài công nợ (lương, tiền thuê, trả nợ vay…), chỉ để dự báo dòng tiền: không phải chứng từ, không ghi sổ.
+ */
+model CashForecastItem {
+  id            String      @id @default(uuid())
+  kind          VoucherKind
+  date          DateTime    @db.Date // ngày thu chi; lặp hằng tháng thì là ngày của tháng đầu
+  amount        Decimal
+  description   String
+  monthly       Boolean     @default(false)
+  untilDate     DateTime?   @db.Date // lặp đến hết ngày này; trống = không hạn
+  createdById   String
+  createdByName String
+  createdAt     DateTime    @default(now())
 }
 
 // ---------- Email gửi đi (Hệ thống › Email gửi đi) ----------

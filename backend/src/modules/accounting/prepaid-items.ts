@@ -12,16 +12,13 @@ import { OptionalText, Text } from '../../common/dto.js';
 import { fromDay, toDay } from '../../common/text.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
-import { documentDay } from '../../common/period-lock.js';
+import { assertMonthOpen, documentDay } from '../../common/period-lock.js';
 import { LedgerService } from './ledger.service.js';
 
 const r0 = (n: number) => Math.round(n);
 const FUNDING = ['153', '111', '112', '331'] as const;
 
-function monthEnd(period: string): string {
-  const [y, m] = period.split('-').map(Number);
-  return `${period}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
-}
+const dmy = (p: string) => p.split('-').reverse().join('/');
 
 export class PrepaidItemDto {
   @Text(200) name!: string;
@@ -140,8 +137,9 @@ export class PrepaidItemsService {
 
   /** Phân bổ cho một tháng (YYYY-MM): một bút toán gộp, chống phân bổ trùng, không phân bổ trước ngày bắt đầu. */
   async allocate(period: string, user: AuthUser) {
-    const date = monthEnd(period);
     return this.prisma.$transaction(async (tx) => {
+      const date = await assertMonthOpen(tx, period, 'Phân bổ công cụ');
+      await tx.$queryRaw`SELECT "id" FROM "PrepaidItem" ORDER BY "id" FOR UPDATE`; // không chạy xen với ghi giảm hay lần phân bổ khác
       const items = await tx.prepaidItem.findMany({ where: { status: 'DANG_PHAN_BO' } });
       const byAccount = new Map<string, number>();
       let total = 0, count = 0;
@@ -172,6 +170,26 @@ export class PrepaidItemsService {
         await this.audit.log(tx, { action: 'prepaid_item.allocate', entityType: 'PrepaidItem', entityId: period, summary: `Phân bổ CCDC kỳ ${period}: ${count} khoản, ${vnd(total)}` });
       }
       return { period, total, count };
+    });
+  }
+
+  /** Huỷ phân bổ của một tháng (tháng gần nhất trước): số đã phân bổ giảm lại, bút toán được đảo, tháng đó phân bổ lại được. */
+  async undoAllocation(period: string, user: AuthUser) {
+    return this.prisma.$transaction(async (tx) => {
+      const date = await assertMonthOpen(tx, period, 'Huỷ phân bổ công cụ', true);
+      await tx.$queryRaw`SELECT "id" FROM "PrepaidItem" ORDER BY "id" FOR UPDATE`;
+      const rows = await tx.prepaidAllocation.findMany({ where: { period }, include: { item: { select: { code: true, status: true } } } });
+      if (!rows.length) throw new BadRequestException(`Tháng ${dmy(period)} chưa phân bổ.`);
+      const later = await tx.prepaidAllocation.findFirst({ where: { period: { gt: period } }, orderBy: { period: 'desc' }, select: { period: true } });
+      if (later) throw new BadRequestException(`Đã phân bổ tháng ${dmy(later.period)}: huỷ tháng đó trước.`);
+      const gone = rows.find((r) => r.item.status === 'DA_GIAM');
+      if (gone) throw new BadRequestException(`${gone.item.code} đã ghi giảm theo số phân bổ này: huỷ ghi giảm trước.`);
+      for (const r of rows) await tx.prepaidItem.update({ where: { id: r.itemId }, data: { allocated: { decrement: r.amount }, status: 'DANG_PHAN_BO' } });
+      await tx.prepaidAllocation.deleteMany({ where: { period } });
+      await this.ledger.clearEntriesFor(tx, 'PrepaidAllocation', period, { date, createdById: user.id, description: `Huỷ phân bổ công cụ dụng cụ kỳ ${period}` });
+      const total = rows.reduce((s, r) => s + r.amount.toNumber(), 0);
+      await this.audit.log(tx, { action: 'prepaid_item.allocate_undo', entityType: 'PrepaidItem', entityId: period, summary: `Huỷ phân bổ CCDC kỳ ${period}: ${rows.length} khoản, ${vnd(total)}` });
+      return { period, total, count: rows.length };
     });
   }
 }
@@ -213,5 +231,12 @@ export class PrepaidItemsController {
   allocate(@Body() dto: AllocateDto, @CurrentUser() user: AuthUser) {
     if (!dto?.period) throw new BadRequestException('Thiếu kỳ phân bổ.');
     return this.svc.allocate(dto.period, user);
+  }
+
+  @RequirePermissions('accounting.manual')
+  @Post('allocate/undo')
+  @HttpCode(HttpStatus.OK)
+  undoAllocation(@Body() dto: AllocateDto, @CurrentUser() user: AuthUser) {
+    return this.svc.undoAllocation(dto.period, user);
   }
 }

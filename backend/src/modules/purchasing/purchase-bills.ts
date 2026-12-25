@@ -16,7 +16,7 @@ import { SequenceService } from '../../prisma/sequence.service.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { LedgerLineInput, LedgerService } from '../accounting/ledger.service.js';
-import { SupplierInvoiceDto, cleanSupplierInvoice } from './supplier-invoice.dto.js';
+import { SupplierInvoiceDto, assertNotOnAdvance, cleanSupplierInvoice } from './supplier-invoice.dto.js';
 import { allocateCost, avgAfterCost, splitStockCogs, undoStockCost } from './landed-cost.rules.js';
 import type { AllocationBasis } from './landed-cost.rules.js';
 
@@ -131,6 +131,7 @@ export class PurchaseBillsService {
         // Cùng một hoá đơn của cùng NCC không ghi hai lần (kê khai trùng làm khấu trừ thuế hai lần).
         const dup = await tx.purchaseBill.findFirst({ where: { supplierId: dto.supplierId, invoiceSeries: series, invoiceNo: no, isCancelled: false }, select: { code: true } });
         if (dup) throw new ConflictException(`Hoá đơn ${series ?? ''} ${no} của ${supplier.name} đã ghi ở ${dup.code}.`.replace('  ', ' '));
+        await assertNotOnAdvance(tx, { series, no }, dto.supplierId);
       }
 
       const landed = dto.lines.filter((l) => l.accountCode === GIA_NHAP);

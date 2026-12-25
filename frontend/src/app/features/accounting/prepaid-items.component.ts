@@ -88,6 +88,7 @@ function blankForm(): PrepaidItemInput {
         <label class="filter-label" for="cc-period">Phân bổ kỳ</label>
         <app-month-picker inputId="cc-period" ariaLabel="Kỳ phân bổ" [(value)]="period" />
         <button type="button" class="btn" [disabled]="allocating()" (click)="allocate()">Phân bổ</button>
+        <button type="button" class="btn btn-danger-ghost" (click)="undoMonth()">Huỷ kỳ này</button>
       </div>
     }
 
@@ -186,6 +187,17 @@ export class AccountingPrepaidItemsComponent {
     });
     if (!ok) return;
     this.toast.success(`Đã huỷ ghi giảm ${i.code}.`);
+    await this.load();
+  }
+
+  async undoMonth() {
+    const month = this.period.split('-').reverse().join('/');
+    const done = await this.dialogs.form({
+      title: `Huỷ phân bổ tháng ${month}?`, message: 'Số đã phân bổ giảm lại, bút toán phân bổ tháng đó được đảo. Sau đó phân bổ lại được.',
+      confirmLabel: 'Huỷ phân bổ', cancelLabel: 'Không huỷ', tone: 'danger', fields: [], run: () => this.svc.undoAllocation(this.period),
+    });
+    if (!done) return;
+    this.toast.success(`Đã huỷ phân bổ tháng ${month}.`);
     await this.load();
   }
 

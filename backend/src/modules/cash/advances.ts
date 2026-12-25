@@ -9,6 +9,7 @@ import type { AuthUser } from '../../auth/auth.service.js';
 import { OptionalText, Text } from '../../common/dto.js';
 import { fromDay, toDay } from '../../common/text.js';
 import { documentDay } from '../../common/period-lock.js';
+import { advanceHolding, purchaseHolding } from '../../common/purchase-invoice.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceService } from '../../prisma/sequence.service.js';
 import { AuditService } from '../../audit/audit.service.js';
@@ -176,15 +177,11 @@ export class AdvancesService {
     });
   }
 
-  /** Một hoá đơn chỉ kê khai một lần: chặn hoá đơn đã nằm ở lần quyết toán khác hoặc ở hoá đơn mua của cùng người bán (theo mã số thuế). */
+  /** Một hoá đơn chỉ kê khai một lần: chặn hoá đơn đã nằm ở lần quyết toán khác, ở hoá đơn mua hoặc lần nhận hàng của cùng người bán. */
   private async assertNewInvoices(tx: Prisma.TransactionClient, lines: { invoiceNo: string | null; invoiceSeries: string | null; sellerTaxCode: string | null; sellerName: string | null }[]) {
     for (const l of lines.filter((x) => x.invoiceNo)) {
-      const seller = l.sellerTaxCode ? { sellerTaxCode: l.sellerTaxCode } : { sellerName: l.sellerName };
-      const used = await tx.advanceSettlementLine.findFirst({
-        where: { invoiceNo: l.invoiceNo, invoiceSeries: l.invoiceSeries, ...seller, settlement: { isCancelled: false } }, select: { settlement: { select: { advance: { select: { code: true } } } } },
-      });
-      const bill = l.sellerTaxCode ? await tx.purchaseBill.findFirst({ where: { isCancelled: false, invoiceNo: l.invoiceNo, invoiceSeries: l.invoiceSeries, supplier: { taxCode: l.sellerTaxCode } }, select: { code: true } }) : null;
-      const at = used?.settlement.advance.code ?? bill?.code;
+      const invoice = { series: l.invoiceSeries, no: l.invoiceNo! }, seller = { name: l.sellerName, taxCode: l.sellerTaxCode };
+      const at = (await advanceHolding(tx, invoice, seller)) ?? (await purchaseHolding(tx, invoice, seller));
       if (at) throw new BadRequestException(`Hoá đơn ${l.invoiceSeries ? `${l.invoiceSeries} ` : ''}${l.invoiceNo} đã ghi ở ${at}.`);
     }
   }

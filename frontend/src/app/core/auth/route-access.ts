@@ -53,6 +53,7 @@ const RULES: [RegExp, string[]][] = [
   [/^\/thu-chi\/doi-chieu-ngan-hang$/, ['voucher.manage_account']],
   [/^\/thu-chi\/lap\/thu$/, ['voucher.create_receipt']],
   [/^\/thu-chi\/lap\/chi$/, ['voucher.create_payment']],
+  [/^\/thu-chi\/du-bao$/, ['debt.view']],
   [/^\/thu-chi(\/|$)/, ['voucher.view']],
 
   [/^\/thiet-lap\/cong-ty$/, ['company.view']],

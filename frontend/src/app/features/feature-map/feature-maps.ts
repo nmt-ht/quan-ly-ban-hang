@@ -57,6 +57,7 @@ export const FEATURE_MAPS: FeatureMap[] = [
       n('hdb', 'Hoá đơn bán ra', 'Ghi nhận số hoá đơn từ cổng', '/hoa-don-ban', 'receipt', 4, 0),
       n('cn', 'Công nợ phải thu', 'Khách còn nợ bao nhiêu, theo đợt giao', '/cong-no/khach-hang', 'ledger-in', 4, 1),
       n('nn', 'Nhắc nợ', 'Gửi nhắc, kèm mã VietQR', '/cong-no/nhac-no', 'bell', 4, 2),
+      n('kht', 'Kế hoạch thu nợ', 'Giao người thu, ngày thu, theo dõi đã thu', '/cong-no/ke-hoach-thu', 'calendar', 5, 2),
       n('thu', 'Thu, chi tiền', 'Phiếu thu, đối trừ công nợ', '/thu-chi', 'cash', 5, 1, false),
     ],
     edges: [
@@ -64,7 +65,7 @@ export const FEATURE_MAPS: FeatureMap[] = [
       { from: 'bg', to: 'dh', label: 'Lập đơn' }, { from: 'hd', to: 'dh', label: 'Theo HĐ' },
       { from: 'dh', to: 'sx', label: 'Thành phẩm' }, { from: 'dh', to: 'ck' }, { from: 'sx', to: 'ck' }, { from: 'xe', to: 'ck' },
       { from: 'gia', to: 'bl' }, { from: 'bl', to: 'hdb' }, { from: 'bl', to: 'thu', label: 'Thu ngay' },
-      { from: 'ck', to: 'hdb' }, { from: 'ck', to: 'cn', label: 'Đã giao' }, { from: 'cn', to: 'nn' }, { from: 'cn', to: 'thu', label: 'Thu' },
+      { from: 'ck', to: 'hdb' }, { from: 'ck', to: 'cn', label: 'Đã giao' }, { from: 'cn', to: 'nn' }, { from: 'nn', to: 'kht' }, { from: 'cn', to: 'thu', label: 'Thu' },
     ],
   },
   {
@@ -121,11 +122,12 @@ export const FEATURE_MAPS: FeatureMap[] = [
       n('tu', 'Tạm ứng nhân viên', 'Chi tạm ứng, quyết toán, hoàn ứng', '/thu-chi/tam-ung', 'customers', 1, 1),
       n('kk', 'Kiểm kê quỹ', 'Đếm tiền thực tế, xử lý chênh lệch', '/thu-chi/kiem-ke-quy', 'table', 2, 0),
       n('dc', 'Đối chiếu ngân hàng', 'Khớp sao kê với phiếu thu chi', '/thu-chi/doi-chieu-ngan-hang', 'ledger-in', 2, 2),
+      n('db', 'Dự báo dòng tiền', 'Số dư các tuần tới theo hạn nợ', '/thu-chi/du-bao', 'trending-up', 2, 3),
       n('sq', 'Sổ chi tiết tài khoản', 'Sổ quỹ và sổ tiền gửi', '/ke-toan/so-chi-tiet', 'table', 2, 1, false),
     ],
     edges: [
       { from: 'cnt', to: 'tc', label: 'Thu' }, { from: 'cnp', to: 'tc', label: 'Chi' }, { from: 'tuoi', to: 'tc' },
-      { from: 'tc', to: 'kk' }, { from: 'tc', to: 'dc', label: 'Khớp' }, { from: 'ct', to: 'dc' }, { from: 'tc', to: 'sq', label: 'Ghi sổ' },
+      { from: 'tc', to: 'kk' }, { from: 'tc', to: 'dc', label: 'Khớp' }, { from: 'ct', to: 'dc' }, { from: 'tc', to: 'sq', label: 'Ghi sổ' }, { from: 'tuoi', to: 'db' },
     ],
   },
   {

@@ -197,6 +197,10 @@ export class AccountingService {
     return this.api.post<{ period: string; total: number; count: number }>('/accounting/assets/depreciate', { period });
   }
 
+  undoDepreciation(period: string) {
+    return this.api.post<{ period: string; total: number; count: number }>('/accounting/assets/depreciate/undo', { period });
+  }
+
   employees() {
     return this.api.get<EmployeeView[]>('/accounting/employees');
   }
@@ -263,6 +267,10 @@ export class AccountingService {
 
   allocatePrepaid(period: string) {
     return this.api.post<{ period: string; total: number; count: number }>('/accounting/prepaid/allocate', { period });
+  }
+
+  undoAllocation(period: string) {
+    return this.api.post<{ period: string; total: number; count: number }>('/accounting/prepaid/allocate/undo', { period });
   }
 
   // ---------- Sổ sách TT133 ----------

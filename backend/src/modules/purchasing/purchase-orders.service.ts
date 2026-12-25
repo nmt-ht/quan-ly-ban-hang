@@ -8,7 +8,7 @@ import { LedgerService } from '../accounting/ledger.service.js';
 import { fromDay, toDay, vnDay } from '../../common/text.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { PURCHASE_RETURN_INCLUDE, purchaseReturnToApi } from './purchase-returns.js';
-import { cleanSupplierInvoice } from './supplier-invoice.dto.js';
+import { assertNotOnAdvance, cleanSupplierInvoice } from './supplier-invoice.dto.js';
 import { documentDay } from '../../common/period-lock.js';
 import { OPEN_STATUSES, PurchaseOrderPageQuery, purchasePageOf, purchaseWhere } from './purchase-order-page.js';
 import { diff, vnd } from '../../audit/audit.diff.js';
@@ -247,6 +247,7 @@ export class PurchaseOrdersService {
       const o = await this.locked(tx, id);
       if (!canReceive(o.status)) throw new BadRequestException('Đơn này không ở trạng thái nhận hàng được.');
       const invoice = cleanSupplierInvoice(input);
+      await assertNotOnAdvance(tx, invoice, o.supplierId);
       // Ngày nhận: not after hôm nay, not before the đơn was đặt, not in the closed kỳ.
       const day = await documentDay(tx, input.date, 'Nhận hàng', [[`ngày đặt đơn ${o.code}`, toDay(o.date)]]);
       const products = new Map(
@@ -347,9 +348,10 @@ export class PurchaseOrdersService {
   /** Bổ sung / sửa hoá đơn GTGT của NCC cho một lần nhận (hoá đơn thường về sau hàng). Không đổi số tiền nên không chạm sổ cái. */
   setReceiptInvoice(orderId: string, receiptId: string, input: { invoiceSeries?: string; invoiceNo?: string; invoiceDate?: string }) {
     return this.prisma.$transaction(async (tx) => {
-      const r = await tx.purchaseOrderReceipt.findUnique({ where: { id: receiptId }, include: { order: { select: { id: true, code: true } } } });
+      const r = await tx.purchaseOrderReceipt.findUnique({ where: { id: receiptId }, include: { order: { select: { id: true, code: true, supplierId: true } } } });
       if (!r || r.orderId !== orderId) throw new NotFoundException('Không tìm thấy lần nhận hàng của đơn này.');
       const { series, no, date } = cleanSupplierInvoice(input);
+      await assertNotOnAdvance(tx, { series, no }, r.order.supplierId);
       await tx.purchaseOrderReceipt.update({ where: { id: receiptId }, data: { invoiceSeries: series, invoiceNo: no, invoiceDate: fromDay(date) } });
       await this.audit.log(tx, {
         action: 'purchase_order.receipt_invoice', entityType: 'PurchaseOrder', entityId: orderId, entityCode: r.order.code,
