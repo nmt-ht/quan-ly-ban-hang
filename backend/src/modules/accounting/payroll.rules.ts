@@ -14,10 +14,26 @@ export interface PayrollParams {
   kpcd: number;
   socialCap: number; unemploymentCap: number;
   personalDeduction: number; dependentDeduction: number;
+  hoursPerDay: number;
+  prorateAllowance: boolean;
+  overtimeTax: 'MIEN_TOAN_BO' | 'MIEN_PHAN_VUOT' | 'TINH_THUE';
+  flatTaxRate: number; flatTaxThreshold: number;
   brackets: TaxBracket[];
 }
 
+export interface Attended {
+  standardDays: number;
+  paidDays: number; leaveDays: number; unpaidDays: number;
+  otWeekday: number; otWeekend: number; otHoliday: number;
+}
+
 export interface PayrollInput {
+  payType?: 'THANG' | 'KHOAN';
+  taxMode?: 'LUY_TIEN' | 'KHAU_TRU';
+  /** Không có = kỳ này không chấm công: hưởng đủ lương tháng. */
+  attended?: Attended | null;
+  /** Tiền lương khoán theo sản lượng trong kỳ. */
+  piecework?: number;
   baseSalary: number;
   allowance: number;
   /** Lương đóng bảo hiểm; không có thì lấy baseSalary. */
@@ -28,7 +44,9 @@ export interface PayrollInput {
 }
 
 export interface PayrollResult {
+  timePay: number; allowance: number; piecework: number; overtime: number;
   gross: number;
+  taxExempt: number; deduction: number;
   bhxhEe: number; bhytEe: number; bhtnEe: number;
   taxable: number; pit: number; net: number;
   bhxhEr: number; bhytEr: number; bhtnEr: number; kpcd: number;
@@ -50,12 +68,32 @@ export function progressiveTax(taxable: number, brackets: TaxBracket[]): number 
   return r0(tax);
 }
 
+/** Hệ số trả lương làm thêm: ngày thường, ngày nghỉ hằng tuần, ngày lễ. */
+export const OT_RATES = { otWeekday: 1.5, otWeekend: 2, otHoliday: 3 } as const;
+/** Không làm và không hưởng lương từ 14 ngày làm việc trong tháng thì tháng đó không đóng bảo hiểm. */
+export const NO_INSURANCE_DAYS = 14;
+
 export function computePayroll(e: PayrollInput, p: PayrollParams): PayrollResult {
-  const adjustment = e.adjustment ?? 0;
-  const gross = r0(e.baseSalary + e.allowance + adjustment);
+  const a = e.attended;
+  const share = (days: number) => (a ? Math.min(1, days / a.standardDays) : 1);
+  const timePay = r0(e.payType === 'KHOAN' ? (a ? e.baseSalary * share(a.leaveDays) : 0) : e.baseSalary * share(a?.paidDays ?? 0));
+  const allowance = r0(e.allowance * (p.prorateAllowance ? share(a?.paidDays ?? 0) : 1));
+  const hourly = a ? e.baseSalary / a.standardDays / p.hoursPerDay : 0;
+  const hours = (Object.keys(OT_RATES) as (keyof typeof OT_RATES)[]).map((k) => [a?.[k] ?? 0, OT_RATES[k]] as const);
+  const overtime = r0(hours.reduce((s, [h, rate]) => s + h * rate, 0) * hourly);
+  const taxExempt = p.overtimeTax === 'MIEN_TOAN_BO' ? overtime : p.overtimeTax === 'MIEN_PHAN_VUOT' ? r0(hours.reduce((s, [h, rate]) => s + h * (rate - 1), 0) * hourly) : 0;
+  const piecework = r0(e.piecework ?? 0);
+  const gross = timePay + allowance + piecework + overtime + r0(e.adjustment ?? 0);
+  const parts = { timePay, allowance, piecework, overtime, gross, taxExempt };
+
+  if (e.taxMode === 'KHAU_TRU') {
+    const taxable = Math.max(0, gross - taxExempt);
+    const pit = taxable >= p.flatTaxThreshold ? r0((taxable * p.flatTaxRate) / 100) : 0;
+    return { ...parts, deduction: 0, bhxhEe: 0, bhytEe: 0, bhtnEe: 0, taxable, pit, net: gross - pit, bhxhEr: 0, bhytEr: 0, bhtnEr: 0, kpcd: 0 };
+  }
 
   // Căn cứ đóng bảo hiểm bị chặn trên bởi trần; BHXH và BHYT chung trần, BHTN trần riêng.
-  const insurance = e.insuranceSalary ?? e.baseSalary;
+  const insurance = (a?.unpaidDays ?? 0) >= NO_INSURANCE_DAYS ? 0 : (e.insuranceSalary ?? e.baseSalary);
   const socialBase = Math.min(insurance, p.socialCap);
   const unemploymentBase = Math.min(insurance, p.unemploymentCap);
 
@@ -64,11 +102,12 @@ export function computePayroll(e: PayrollInput, p: PayrollParams): PayrollResult
   const bhtnEe = r0((unemploymentBase * p.bhtnEmployee) / 100);
   const eeTotal = bhxhEe + bhytEe + bhtnEe;
 
-  const taxable = Math.max(0, gross - eeTotal - p.personalDeduction - e.dependents * p.dependentDeduction);
+  const deduction = p.personalDeduction + e.dependents * p.dependentDeduction;
+  const taxable = Math.max(0, gross - taxExempt - eeTotal - deduction);
   const pit = progressiveTax(taxable, p.brackets);
 
   return {
-    gross, bhxhEe, bhytEe, bhtnEe, taxable, pit, net: gross - eeTotal - pit,
+    ...parts, deduction, bhxhEe, bhytEe, bhtnEe, taxable, pit, net: gross - eeTotal - pit,
     bhxhEr: r0((socialBase * p.bhxhEmployer) / 100),
     bhytEr: r0((socialBase * p.bhytEmployer) / 100),
     bhtnEr: r0((unemploymentBase * p.bhtnEmployer) / 100),

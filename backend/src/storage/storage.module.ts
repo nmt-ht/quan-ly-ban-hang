@@ -22,7 +22,7 @@ export class UploadsController {
     return { enabled: this.storage.enabled };
   }
 
-  /** One shrunk product photo (data: URL) → stored in R2, the URL comes back for the product to keep. The logo stays a data: URL: print, PDF and the favicon draw it on a canvas. */
+  /** One shrunk product photo (data: URL) → stored in R2, the URL comes back for the product to keep. Logo thì CompanyService tự lưu khi ghi thông tin công ty. */
   @RequireAnyPermission('product.create', 'product.update')
   @Post('images')
   @HttpCode(HttpStatus.OK)

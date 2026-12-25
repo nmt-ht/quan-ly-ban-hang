@@ -182,7 +182,7 @@ export class CashCountsComponent {
   readonly resolving = signal<{ id: string; option: CountResolution } | null>(null);
   readonly resolveRow = computed(() => this.rows().find((c) => c.id === this.resolving()?.id) ?? null);
   readonly canCreate = computed(() => this.auth.can('voucher.manage_account'));
-  readonly accounts = computed(() => this.store.cashAccounts().filter((a) => a.type === 'TIEN_MAT' && a.isActive !== false));
+  readonly accounts = computed(() => this.store.cashAccounts().filter((a) => a.type === 'TIEN_MAT' && a.isActive !== false && !a.currency));
 
   private readonly needsResolve = (c: CashCountView) => !c.isCancelled && c.difference !== 0 && !c.resolutionVoucherCode;
   readonly liveCount = computed(() => this.rows().filter((c) => !c.isCancelled).length);

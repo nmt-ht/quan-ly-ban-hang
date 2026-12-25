@@ -65,7 +65,12 @@ const CASH_CATEGORIES = [
   { code: 'CHI_LUONG', name: 'Chi lương nhân viên', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 4, defaultAccountCode: '334' },
   { code: 'CHI_THUE', name: 'Nộp thuế GTGT', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 5, defaultAccountCode: '3331' },
   { code: 'CHI_THUE_TNDN', name: 'Nộp thuế TNDN', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 20, defaultAccountCode: '3334' },
+  { code: 'CHI_BAO_HIEM', name: 'Nộp bảo hiểm, kinh phí công đoàn', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 21, defaultAccountCode: '3383' },
+  { code: 'CHI_THUE_TNCN', name: 'Nộp thuế TNCN', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 22, defaultAccountCode: '3335' },
   // Chuyển tiền nội bộ (CashTransfer): hai phiếu qua TK 113 tiền đang chuyển; tên khớp NOI_BO_CATEGORIES trong cash-transfers.ts.
+  // Đánh giá lại quỹ ngoại tệ (FxRevaluation).
+  { code: 'THU_DGL_NGOAI_TE', name: 'Đánh giá lại ngoại tệ tăng', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 23, defaultAccountCode: '413' },
+  { code: 'CHI_DGL_NGOAI_TE', name: 'Đánh giá lại ngoại tệ giảm', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 24, defaultAccountCode: '413' },
   { code: 'CHI_NOIBO', name: 'Chuyển tiền nội bộ', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 6, defaultAccountCode: '113' },
   { code: 'THU_NOIBO', name: 'Nhận tiền chuyển nội bộ', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 7, defaultAccountCode: '113' },
   // Kiểm kê quỹ: phiếu xử lý chênh lệch (CashCountsService.resolve); tên khớp COUNT_CATEGORY_NAMES.
@@ -110,6 +115,7 @@ const CHART = [
   ['3385', 'Bảo hiểm thất nghiệp', '338', 'NO_PHAI_TRA', 'CO', true],
   ['334', 'Phải trả người lao động', null, 'NO_PHAI_TRA', 'CO', true],
   ['411', 'Vốn đầu tư của chủ sở hữu', null, 'VON_CSH', 'CO', true],
+  ['413', 'Chênh lệch tỷ giá hối đoái', null, 'VON_CSH', 'CO', true],
   ['421', 'Lợi nhuận sau thuế chưa phân phối', null, 'VON_CSH', 'CO', true],
   ['511', 'Doanh thu bán hàng và cung cấp dịch vụ', null, 'DOANH_THU', 'CO', true],
   ['515', 'Doanh thu hoạt động tài chính', null, 'DOANH_THU', 'CO', true],

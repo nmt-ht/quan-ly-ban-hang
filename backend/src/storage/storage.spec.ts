@@ -3,7 +3,7 @@ import { NotImplementedException } from '@nestjs/common';
 import { runInAuditContext, type AuditContext } from '../audit/audit.context.js';
 import { UploadsController } from './storage.module.js';
 import { StorageService } from './storage.service.js';
-import { parseImageDataUrl } from './image-data.js';
+import { parseImageDataUrl, unusedKeys } from './image-data.js';
 
 const ENV = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_PUBLIC_URL'] as const;
 const PNG = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString('base64')}`;
@@ -41,6 +41,24 @@ describe('StorageService', () => {
     expect(a).toMatch(/^abc\/products\/[0-9a-f-]{36}\.webp$/);
     expect(a).not.toBe(b);
     expect(s.keyFor('png', undefined)).toMatch(/^main\/products\//);
+  });
+});
+
+describe('logo và dọn ảnh', () => {
+  it('chỉ đọc file của chính kho mình; địa chỉ khác trả lại nguyên', async () => {
+    configure();
+    const s = new StorageService();
+    s.remember('https://img.example.vn/main/logo/a.png', PNG);
+    expect(await s.asDataUrl('https://img.example.vn/main/logo/a.png')).toBe(PNG);
+    expect(await s.asDataUrl('https://noi-khac.vn/a.png')).toBe('https://noi-khac.vn/a.png');
+    expect(s.keyFor('png', undefined, 'logo')).toMatch(/^main\/logo\//);
+  });
+
+  it('chỉ chọn file không ai dùng và đã đủ 7 ngày', () => {
+    const now = new Date('2026-05-20T00:00:00Z');
+    const file = (key: string, day: string) => ({ key, size: 1, modified: new Date(day + 'T00:00:00Z') });
+    const files = [file('main/products/dung.webp', '2026-01-01'), file('main/products/cu.webp', '2026-01-01'), file('main/products/moi.webp', '2026-05-14')];
+    expect(unusedKeys(files, ['https://img.example.vn/main/products/dung.webp'], 'https://img.example.vn', now)).toEqual(['main/products/cu.webp']);
   });
 });
 

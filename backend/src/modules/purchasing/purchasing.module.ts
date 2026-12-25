@@ -24,6 +24,8 @@ export class OrderLineDto {
   @Text(60) productId!: string;
   @IsNumber() @IsPositive({ message: 'Số lượng phải lớn hơn 0' }) quantity!: number;
   @IsNumber() @Min(0) unitPrice!: number;
+  /** Đơn giá nguyên tệ; có thì đơn giá VND tính lại từ tỷ giá của đơn. */
+  @IsOptional() @IsNumber() @Min(0) unitPriceFx?: number;
   @OptionalText(30) unitName?: string;
   @IsOptional() @IsNumber() @IsPositive() ratioToBase?: number;
   @IsOptional() @IsNumber() @Min(0) @Max(100) vatRate?: number;
@@ -36,6 +38,8 @@ export class OrderDto {
   @OptionalText(1000) note?: string;
   /** Hợp đồng mua mà đơn thực hiện. */
   @OptionalText(60) contractId?: string;
+  @IsOptional() @Matches(/^(?!VND)[A-Z]{3}$/, { message: 'Loại tiền là mã 3 chữ cái khác VND, VD USD' }) currency?: string;
+  @IsOptional() @IsNumber() @IsPositive({ message: 'Tỷ giá phải lớn hơn 0' }) exchangeRate?: number;
   @IsArray() @ArrayMinSize(1, { message: 'Thêm ít nhất một dòng hàng' }) @ValidateNested({ each: true }) @Type(() => OrderLineDto)
   lines!: OrderLineDto[];
   @IsOptional() @IsISO8601() updatedAt?: string;

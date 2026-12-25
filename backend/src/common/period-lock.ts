@@ -27,7 +27,7 @@ export async function assertMonthOpen(db: Pick<Prisma.TransactionClient, 'compan
   return end;
 }
 
-const dmy = (d: string) => d.split('-').reverse().join('/');
+export const dmy = (d: string) => d.split('-').reverse().join('/');
 
 /**
  * Ngày chứng từ of a nghiệp vụ (as MISA's ngày hạch toán): the day the user picked, else hôm nay in Việt Nam. Refused when

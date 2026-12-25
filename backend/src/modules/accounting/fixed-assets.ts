@@ -14,6 +14,7 @@ import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { assertMonthOpen } from '../../common/period-lock.js';
 import { LedgerService } from './ledger.service.js';
+import { TRANSFER_ORDER, placeAt } from './asset-place.js';
 
 const r0 = (n: number) => Math.round(n);
 const dmy = (p: string) => p.split('-').reverse().join('/');
@@ -26,6 +27,7 @@ export class FixedAssetDto {
   /** Hao mòn luỹ kế trước khi khai báo trên phần mềm (tài sản đã dùng từ trước). */
   @IsOptional() @IsNumber() @Min(0, { message: 'Hao mòn đã trích không được âm' }) openingAccumulated?: number;
   @OptionalText(10) expenseAccount?: string;
+  @OptionalText(120) department?: string;
   @OptionalText(300) note?: string;
 }
 
@@ -54,7 +56,7 @@ export class FixedAssetsService {
       return {
         id: a.id, code: a.code, name: a.name, cost, accumulated,
         usageStartDate: toDay(a.usageStartDate), usefulLifeMonths: a.usefulLifeMonths,
-        expenseAccount: a.expenseAccount, status: a.status,
+        expenseAccount: a.expenseAccount, department: a.department, status: a.status,
         monthly: r0(cost / a.usefulLifeMonths), remaining: a.status === 'DA_THANH_LY' ? 0 : cost - accumulated, note: a.note,
         lastPeriod: a.depreciations[0]?.period ?? null,
         disposal: d ? {
@@ -74,7 +76,7 @@ export class FixedAssetsService {
       const a = await tx.fixedAsset.create({
         data: {
           code, name: dto.name, cost: dto.cost, usageStartDate: fromDay(dto.usageStartDate)!,
-          usefulLifeMonths: dto.usefulLifeMonths, expenseAccount, accumulated,
+          usefulLifeMonths: dto.usefulLifeMonths, expenseAccount, accumulated, department: dto.department ?? null,
           note: dto.note ?? null, createdById: user.id,
         },
       });
@@ -88,7 +90,7 @@ export class FixedAssetsService {
     return this.prisma.$transaction(async (tx) => {
       const date = await assertMonthOpen(tx, period, 'Trích khấu hao');
       await tx.$queryRaw`SELECT "id" FROM "FixedAsset" ORDER BY "id" FOR UPDATE`; // không chạy xen với thanh lý hay lần trích khác
-      const assets = await tx.fixedAsset.findMany({ where: { status: 'DANG_DUNG' } });
+      const assets = await tx.fixedAsset.findMany({ where: { status: 'DANG_DUNG' }, include: { transfers: { where: { isCancelled: false }, orderBy: TRANSFER_ORDER } } });
       const byAccount = new Map<string, number>();
       let total = 0;
       let count = 0;
@@ -103,7 +105,8 @@ export class FixedAssetsService {
         if (dep <= 0) continue;
         await tx.depreciationEntry.create({ data: { assetId: a.id, period, amount: dep } });
         await tx.fixedAsset.update({ where: { id: a.id }, data: { accumulated: accumulated + dep } });
-        byAccount.set(a.expenseAccount, (byAccount.get(a.expenseAccount) ?? 0) + dep);
+        const account = placeAt(a, a.transfers, date).account;
+        byAccount.set(account, (byAccount.get(account) ?? 0) + dep);
         total += dep;
         count++;
       }

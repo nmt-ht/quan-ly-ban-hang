@@ -214,7 +214,7 @@ export class BankReconciliationComponent {
   readonly money = formatVnd;
   readonly formatDay = formatDay;
 
-  readonly accounts = computed(() => this.store.cashAccounts().filter((a) => a.type === 'NGAN_HANG' && a.isActive !== false));
+  readonly accounts = computed(() => this.store.cashAccounts().filter((a) => a.type === 'NGAN_HANG' && a.isActive !== false && !a.currency));
   readonly accountId = signal('');
   readonly period = signal<PeriodValue>({ preset: 'thisYear', range: { from: `${new Date().getFullYear()}-01-01`, to: isoDay(new Date()) } });
   readonly from = computed(() => this.period().range.from ?? '');

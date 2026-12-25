@@ -650,6 +650,8 @@ export class SalesService {
     if (!o.payNowAccountId || o.status === 'HUY' || !delta) return out;
     await assertOpenPeriod(tx, date, 'Phiếu thu tiền ngay');
     if (delta > 0) {
+      const payTo = await tx.cashAccount.findUnique({ where: { id: o.payNowAccountId }, select: { name: true, currency: true } });
+      if (payTo?.currency) throw new BadRequestException(`${payTo.name} là quỹ ${payTo.currency}, không thu tiền ngay bằng VND được. Chọn quỹ VND hoặc thu ở Kế toán › Ngoại tệ.`);
       const description = `Thu tiền ngay đơn ${o.code}`;
       const v = await tx.cashVoucher.create({
         data: {

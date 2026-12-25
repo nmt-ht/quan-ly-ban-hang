@@ -248,6 +248,63 @@ describe('Tạm ứng, thanh lý tài sản, ghi giảm công cụ (e2e)', () =>
     expect(await nets('211', '811', '711')).toEqual({ 211: -120_000_000, 811: 94_000_000, 711: 0 });
   });
 
+  it('điều chuyển: khấu hao tháng nào vào TK của bộ phận tháng đó; huỷ thì trở lại', async () => {
+    const id = (await manager.post('/api/accounting/assets', { name: 'Máy cắt', cost: 36_000_000, usageStartDate: '2019-01-01', usefulLifeMonths: 36, department: 'Văn phòng' }).expect(201)).body.id as string;
+    const body = { assetId: id, date: '2019-06-15', toDepartment: 'Cửa hàng', toAccount: '641', reason: 'E2E' };
+    await sale.post('/api/accounting/asset-transfers', body).expect(403);
+    await manager.post('/api/accounting/asset-transfers', { ...body, toDepartment: 'Văn phòng', toAccount: '642' }).expect(400); // không đổi gì
+    await manager.post('/api/accounting/asset-transfers', { ...body, toAccount: '64' }).expect(400);
+    await manager.post('/api/accounting/asset-transfers', { ...body, date: '2018-12-31' }).expect(400);
+    const t = (await manager.post('/api/accounting/asset-transfers', body).expect(201)).body as { id: string; code: string };
+    expect(t.code).toMatch(/^DTS/);
+    const one = async () => ((await manager.get('/api/accounting/assets').expect(200)).body as { id: string; department: string; expenseAccount: string; accumulated: number }[]).find((a) => a.id === id)!;
+    expect(await one()).toMatchObject({ department: 'Cửa hàng', expenseAccount: '641' });
+    // Khấu hao 1.000.000 / tháng: tháng 5 (trước điều chuyển) vào 642, tháng 6 vào 641.
+    const delta = async (period: string) => {
+      const [a, b] = [await net('641'), await net('642')];
+      await manager.post('/api/accounting/assets/depreciate', { period }).expect(200);
+      return [(await net('641')) - a, (await net('642')) - b];
+    };
+    expect(await delta('2019-05')).toEqual([0, 1_000_000]);
+    expect((await delta('2019-06'))[0]).toBe(1_000_000); // Máy mới bắt đầu tháng 6 vẫn vào 642
+    await manager.post(`/api/accounting/asset-transfers/${t.id}/cancel`, {}).expect(400); // tháng 6 đã trích theo 641
+    await manager.post('/api/accounting/asset-transfers', { ...body, date: '2019-06-20', toDepartment: 'Xưởng', toAccount: '642' }).expect(400);
+    // Chỉ đổi bộ phận, giữ TK: không vướng khấu hao.
+    const next = (await manager.post('/api/accounting/asset-transfers', { ...body, date: '2019-06-20', toDepartment: 'Kho', toAccount: undefined }).expect(201)).body as { id: string };
+    await manager.post(`/api/accounting/asset-transfers/${t.id}/cancel`, {}).expect(400); // còn phiếu sau
+    await manager.post('/api/accounting/assets/depreciate/undo', { period: '2019-06' }).expect(200);
+    await manager.post(`/api/accounting/asset-transfers/${next.id}/cancel`, {}).expect(200);
+    await manager.post(`/api/accounting/asset-transfers/${t.id}/cancel`, { reason: 'E2E' }).expect(200);
+    await manager.post(`/api/accounting/asset-transfers/${t.id}/cancel`, {}).expect(400);
+    expect(await one()).toMatchObject({ department: 'Văn phòng', expenseAccount: '642', accumulated: 1_000_000 });
+    await manager.post('/api/accounting/asset-transfers', body).expect(201);
+  });
+
+  it('kiểm kê tài sản: số sổ sách tại ngày kiểm kê, đủ tình trạng từng tài sản', async () => {
+    const book = async (date: string) => (await manager.get(`/api/accounting/asset-counts/book?date=${date}`).expect(200)).body as { assetId: string; name: string; department?: string; accumulated: number }[];
+    const cutter = async (date: string) => (await book(date)).find((b) => b.name === 'Máy cắt');
+    // Khấu hao tháng 5 hạch toán ngày 31/5; điều chuyển sang Cửa hàng ngày 15/6. Xe tải đã thanh lý ngày 02/04.
+    expect(await cutter('2018-12-31')).toBeUndefined();
+    expect(await cutter('2019-05-30')).toMatchObject({ department: 'Văn phòng', accumulated: 0 });
+    expect(await cutter('2019-05-31')).toMatchObject({ department: 'Văn phòng', accumulated: 1_000_000 });
+    expect(await cutter('2019-06-15')).toMatchObject({ department: 'Cửa hàng', accumulated: 1_000_000 });
+    expect((await book('2019-04-01')).some((b) => b.name === 'Xe tải')).toBe(true);
+    const rows = await book('2019-06-15');
+    expect(rows.some((b) => b.name === 'Xe tải')).toBe(false);
+    const lines = rows.map((b) => ({ assetId: b.assetId, condition: b.name === 'Máy cắt' ? 'HONG' : 'TOT' }));
+    const body = { date: '2019-06-15', members: 'E2E', lines, extras: [{ name: 'Quạt trần' }] };
+    await sale.post('/api/accounting/asset-counts', body).expect(403);
+    await manager.post('/api/accounting/asset-counts', { ...body, lines: lines.slice(1) }).expect(400);
+    await manager.post('/api/accounting/asset-counts', { ...body, lines: [...lines, lines[0]] }).expect(400);
+    await manager.post('/api/accounting/asset-counts', { ...body, lines: lines.map((l) => ({ ...l, condition: 'KHAC' })) }).expect(400);
+    const c = (await manager.post('/api/accounting/asset-counts', body).expect(201)).body as { id: string; code: string; lines: { name: string; condition: string; assetId?: string; accumulated: number }[] };
+    expect(c.code).toMatch(/^KTS/);
+    expect(c.lines).toHaveLength(lines.length + 1);
+    expect(c.lines.find((l) => l.name === 'Máy cắt')).toMatchObject({ condition: 'HONG', accumulated: 1_000_000 });
+    await manager.post(`/api/accounting/asset-counts/${c.id}/cancel`, {}).expect(200);
+    await manager.post(`/api/accounting/asset-counts/${c.id}/cancel`, {}).expect(400);
+  });
+
   // ---------- Công cụ dụng cụ ----------
   it('ghi giảm công cụ: phần chưa phân bổ vào chi phí một lần; huỷ thì phân bổ tiếp', async () => {
     const id = (await manager.post('/api/accounting/prepaid', { name: 'Máy khoan', cost: 12_000_000, startDate: '2019-02-01', allocationMonths: 12, expenseAccount: '642', fundingAccount: '153' }).expect(201)).body.id as string;

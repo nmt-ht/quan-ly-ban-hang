@@ -26,6 +26,7 @@ const RULES: [RegExp, string[]][] = [
   [/^\/mua-hang\/them$/, ['purchase.create']],
   [/^\/mua-hang\/[^/]+\/sua$/, ['purchase.update']],
   [/^\/mua-hang(\/|$)/, ['purchase.view']],
+  [/^\/cong-no\/nhac-no-tu-dong$/, ['debt.remind']],
   [/^\/cong-no(\/|$)/, ['debt.view']],
   [/^\/hoa-don-mua(\/|$)/, ['purchase.view']],
   [/^\/hoa-don-ban(\/|$)/, ['einvoice.view']],
@@ -66,7 +67,7 @@ const RULES: [RegExp, string[]][] = [
   [/^\/thiet-lap\/nhat-ky$/, ['audit.view']],
 
   [/^\/ke-toan\/but-toan$/, ['accounting.manual']],
-  [/^\/ke-toan\/(nhan-vien|luong)$/, ['accounting.payroll']],
+  [/^\/ke-toan\/(nhan-vien|luong|cham-cong)$/, ['accounting.payroll']],
   [/^\/ke-toan(\/|$)/, ['accounting.view']],
 ];
 

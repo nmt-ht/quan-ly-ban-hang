@@ -334,7 +334,7 @@ export class SalesOrderVoucherComponent implements HasUnsavedChanges {
       .map((c) => ({ value: c.id, code: c.code, label: c.name, hint: c.phone, search: c.companyName })),
   );
   /** Tài khoản nhận tiền cho "Thu tiền ngay" (tài khoản đang dùng). */
-  readonly accounts = computed(() => this.data.cashAccounts().filter((a) => a.isActive !== false));
+  readonly accounts = computed(() => this.data.cashAccounts().filter((a) => a.isActive !== false && !a.currency));
   readonly accountName = computed(() => this.data.cashAccounts().find((a) => a.id === this.payAccountId())?.name ?? '—');
   readonly customerDebt = computed(() => this.debt.receivables().find((r) => r.partnerId === this.customerId()));
   readonly productOptions = computed(() =>

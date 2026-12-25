@@ -155,7 +155,7 @@ export class CashVoucherFormComponent {
 
   /** Tài khoản đang dùng, theo thứ tự hiển thị. */
   readonly accounts = computed(() =>
-    this.data.cashAccounts().filter((a) => a.isActive !== false).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    this.data.cashAccounts().filter((a) => a.isActive !== false && !a.currency).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
   );
   readonly account = computed(() => this.accounts().find((a) => a.id === this.accountId()));
 

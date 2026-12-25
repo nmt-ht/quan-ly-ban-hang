@@ -13,20 +13,38 @@ import { MonthPickerComponent } from '../../shared/month-picker/month-picker.com
 import { isoDay } from '../../shared/period';
 import { CENTER_LABEL } from './employees.component';
 import { ToastService } from '../../core/services/toast.service';
+import { PrintDocumentComponent, PrintSigner } from '../../shared/print/print-document.component';
+import { PrintService } from '../../shared/print/print.service';
+import { PayrollPaymentsComponent } from './payroll-payments.component';
+import { PayrollPitComponent } from './payroll-pit.component';
 
 /** /ke-toan/luong — tính, chốt, huỷ bảng lương tháng; thiết lập tỷ lệ bảo hiểm, giảm trừ, biểu thuế. */
 @Component({
   selector: 'app-accounting-payroll',
   standalone: true,
-  imports: [FormsModule, NavIconComponent, DataTableComponent, MoneyInputDirective, MonthPickerComponent],
+  imports: [FormsModule, NavIconComponent, DataTableComponent, MoneyInputDirective, MonthPickerComponent, PayrollPaymentsComponent, PayrollPitComponent, PrintDocumentComponent],
   template: `
+    <div class="screen-only">
     <div class="page-header">
       <div>
         <h1>Bảng lương</h1>
-        <p class="subtitle">Tính bảo hiểm và thuế TNCN theo thiết lập. Chốt: Nợ 642/641/154 / Có 334, 3382–3385; rồi Nợ 334 / Có 3383–3385, 3335. Chi lương lập ở Thu, chi tiền, loại "Chi lương nhân viên".</p>
+        <p class="subtitle">Lương theo ngày công, lương khoán, làm thêm giờ, bảo hiểm và thuế TNCN. Chốt bảng lương thì ghi sổ, rồi chi lương và nộp bảo hiểm, thuế ngay ở đây.</p>
       </div>
     </div>
 
+    <div class="filters-bar">
+      <div class="segmented" role="group" aria-label="Phần của bảng lương">
+        <button type="button" [attr.aria-pressed]="tab() === 'sheet'" (click)="tab.set('sheet')">Bảng lương</button>
+        <button type="button" [attr.aria-pressed]="tab() === 'pay'" (click)="tab.set('pay')">Chi lương, nộp bảo hiểm</button>
+        <button type="button" [attr.aria-pressed]="tab() === 'pit'" (click)="tab.set('pit')">Số liệu thuế TNCN</button>
+      </div>
+    </div>
+
+    @if (tab() === 'pay') {
+      <app-payroll-payments (changed)="afterPayment()" />
+    } @else if (tab() === 'pit') {
+      <app-payroll-pit />
+    } @else {
     <div class="filters-bar">
       <label class="filter-label" for="pl-period">Kỳ lương</label>
       <app-month-picker inputId="pl-period" ariaLabel="Kỳ lương" [(value)]="period" (valueChange)="load()" />
@@ -48,21 +66,27 @@ import { ToastService } from '../../core/services/toast.service';
             <button type="button" class="btn" [disabled]="busy()" (click)="load()"><app-nav-icon name="refresh" />Tính lại</button>
             <button type="button" class="btn btn-primary" [disabled]="busy() || !sh.rows.length" (click)="run()"><app-nav-icon name="check" />Chốt bảng lương</button>
           } @else {
+            <button type="button" class="btn" (click)="print(sh)"><app-nav-icon name="printer" />In 02-LĐTL</button>
             <button type="button" class="btn btn-danger-ghost" [disabled]="busy()" (click)="cancel()">Huỷ bảng lương để tính lại</button>
           }
         </div>
+        @if (missing(); as n) { <p class="form-note text-warning">{{ n }} nhân viên chưa có dòng trong bảng công của tháng nên đang tính đủ lương. Mở Chấm công, lương khoán rồi bấm Lưu bảng công để bổ sung.</p> }
         <div class="rp-surface rp-grid">
           <table class="line-table book-table">
             <thead><tr>
               <th scope="col">Mã</th><th scope="col">Họ tên</th><th scope="col">Bộ phận</th>
+              <th scope="col" class="r">Ngày công</th><th scope="col" class="r">Lương thời gian</th><th scope="col" class="r">Lương khoán</th><th scope="col" class="r">Phụ cấp</th><th scope="col" class="r">Làm thêm giờ</th>
               <th scope="col" class="r">Thưởng / phụ cấp tháng</th><th scope="col" class="r">Tổng thu nhập</th>
               <th scope="col" class="r">Bảo hiểm NLĐ</th><th scope="col" class="r">Thu nhập tính thuế</th><th scope="col" class="r">Thuế TNCN</th>
-              <th scope="col" class="r">Thực lĩnh</th><th scope="col" class="r">DN đóng (BH + KPCĐ)</th>
+              <th scope="col" class="r">Thực lĩnh</th>@if (sh.existing) { <th scope="col" class="r">Đã chi</th> }<th scope="col" class="r">DN đóng (BH + KPCĐ)</th>
             </tr></thead>
             <tbody>
               @for (r of sh.rows; track r.employeeId) {
                 <tr>
-                  <td class="code">{{ r.code }}</td><td>{{ r.name }}</td><td>{{ centerLabel(r.center) }}</td>
+                  <td class="code">{{ r.code }}</td><td class="pr-text">{{ r.name }}</td><td class="pr-text">{{ centerLabel(r.center) }}</td>
+                  <td class="r num" [class.text-warning]="r.missingTimesheet">{{ r.missingTimesheet ? 'Chưa chấm' : (r.paidDays?.toLocaleString('vi-VN') ?? 'Đủ') }}</td>
+                  <td class="r num" [class.is-zero]="!r.timePay">{{ money(r.timePay) }}</td><td class="r num" [class.is-zero]="!r.piecework">{{ money(r.piecework) }}</td>
+                  <td class="r num" [class.is-zero]="!r.allowance">{{ money(r.allowance) }}</td><td class="r num" [class.is-zero]="!r.overtime">{{ money(r.overtime) }}</td>
                   <td class="r">
                     @if (sh.existing) { <span class="num">{{ money(r.adjustment) }}</span> }
                     @else { <input type="text" appMoney class="num adj-cell" placeholder="0" [attr.aria-label]="'Thưởng, phụ cấp ' + r.name" [(ngModel)]="r.adjustment" /> }
@@ -72,18 +96,21 @@ import { ToastService } from '../../core/services/toast.service';
                   <td class="r num">{{ money(r.taxable) }}</td>
                   <td class="r num" [class.is-zero]="!r.pit">{{ r.pit ? money(r.pit) : '—' }}</td>
                   <td class="r num"><b>{{ money(r.net) }}</b></td>
+                  @if (sh.existing) { <td class="r num" [class.is-zero]="!r.paid">{{ money(r.paid ?? 0) }}</td> }
                   <td class="r num">{{ money(r.bhxhEr + r.bhytEr + r.bhtnEr + r.kpcd) }}</td>
                 </tr>
-              } @empty { <tr><td class="book-none" colspan="10">Chưa có nhân viên đang làm việc.</td></tr> }
+              } @empty { <tr><td class="book-none" [attr.colspan]="sh.existing ? 16 : 15">Chưa có nhân viên đang làm việc.</td></tr> }
             </tbody>
             @if (sh.rows.length) {
               <tfoot><tr>
                 <td colspan="4">TỔNG CỘNG</td>
+                <td class="r num">{{ money(sum(sh, 'timePay')) }}</td><td class="r num">{{ money(sum(sh, 'piecework')) }}</td><td class="r num">{{ money(sum(sh, 'allowance')) }}</td><td class="r num">{{ money(sum(sh, 'overtime')) }}</td><td class="r num">{{ money(sum(sh, 'adjustment')) }}</td>
                 <td class="r num">{{ money(sh.totals.gross) }}</td>
                 <td class="r num">{{ money(sh.totals.employeeInsurance) }}</td>
                 <td></td>
                 <td class="r num">{{ money(sh.totals.pit) }}</td>
                 <td class="r num">{{ money(sh.totals.net) }}</td>
+                @if (sh.existing) { <td class="r num">{{ money(sum(sh, 'paid')) }}</td> }
                 <td class="r num">{{ money(sh.totals.employerCost) }}</td>
               </tr></tfoot>
             }
@@ -116,6 +143,11 @@ import { ToastService } from '../../core/services/toast.service';
           <div class="field"><label for="ps-cap2">Trần BHTN</label><input id="ps-cap2" type="text" appMoney class="num money-field" [(ngModel)]="s.unemploymentCap" /></div>
           <div class="field"><label for="ps-self">Giảm trừ bản thân</label><input id="ps-self" type="text" appMoney class="num money-field" [(ngModel)]="s.personalDeduction" /></div>
           <div class="field"><label for="ps-dep">Giảm trừ mỗi người phụ thuộc</label><input id="ps-dep" type="text" appMoney class="num money-field" [(ngModel)]="s.dependentDeduction" /></div>
+          <div class="field"><label for="ps-hours">Số giờ một ngày công</label><input id="ps-hours" type="number" min="1" max="24" step="0.5" class="num" [(ngModel)]="s.hoursPerDay" /></div>
+          <div class="field"><label for="ps-prorate">Phụ cấp</label><select id="ps-prorate" [(ngModel)]="s.prorateAllowance"><option [ngValue]="true">Tính theo ngày công</option><option [ngValue]="false">Trả đủ, không theo ngày công</option></select></div>
+          <div class="field"><label for="ps-ot">Thuế trên tiền làm thêm giờ</label><select id="ps-ot" [(ngModel)]="s.overtimeTax"><option value="MIEN_TOAN_BO">Miễn thuế toàn bộ</option><option value="MIEN_PHAN_VUOT">Chỉ miễn phần cao hơn giờ thường</option><option value="TINH_THUE">Tính thuế như lương</option></select><span class="hint">Luật Thuế TNCN 109/2025/QH15 miễn toàn bộ từ kỳ thuế 2026.</span></div>
+          <div class="field"><label for="ps-flat">Khấu trừ lao động thời vụ (%)</label><input id="ps-flat" type="number" step="0.5" class="num" [(ngModel)]="s.flatTaxRate" /></div>
+          <div class="field"><label for="ps-flat-min">Khấu trừ từ mức chi trả</label><input id="ps-flat-min" type="text" appMoney class="num money-field" [(ngModel)]="s.flatTaxThreshold" /></div>
         </div>
 
         <h3 class="form-section-title">Biểu thuế TNCN luỹ tiến (theo thu nhập tính thuế tháng)</h3>
@@ -140,12 +172,30 @@ import { ToastService } from '../../core/services/toast.service';
       }
     </section>
 
+    }
+    </div>
+
+    @if (printing(); as p) {
+      <app-print-document title="BẢNG THANH TOÁN TIỀN LƯƠNG" formNo="02-LĐTL" [sub]="'Tháng ' + monthText(p.period)" [landscape]="true" [signers]="signers">
+        <table class="pd-table">
+          <thead><tr><th>STT</th><th>Họ tên</th><th class="r">Công</th><th class="r">Lương thời gian</th><th class="r">Lương khoán</th><th class="r">Phụ cấp</th><th class="r">Làm thêm</th><th class="r">Thưởng, khác</th><th class="r">Tổng thu nhập</th><th class="r">Bảo hiểm</th><th class="r">Thuế TNCN</th><th class="r">Thực lĩnh</th><th>Ký nhận</th></tr></thead>
+          <tbody>
+            @for (r of p.rows; track r.employeeId) {
+              <tr><td>{{ $index + 1 }}</td><td>{{ r.name }}</td><td class="r">{{ r.paidDays?.toLocaleString('vi-VN') ?? 'Đủ' }}</td><td class="r">{{ money(r.timePay) }}</td><td class="r">{{ money(r.piecework) }}</td><td class="r">{{ money(r.allowance) }}</td><td class="r">{{ money(r.overtime) }}</td><td class="r">{{ money(r.adjustment) }}</td><td class="r">{{ money(r.gross) }}</td><td class="r">{{ money(r.bhxhEe + r.bhytEe + r.bhtnEe) }}</td><td class="r">{{ money(r.pit) }}</td><td class="r"><strong>{{ money(r.net) }}</strong></td><td></td></tr>
+            }
+          </tbody>
+          <tfoot><tr><td colspan="3">Cộng</td><td class="r">{{ money(sum(p, 'timePay')) }}</td><td class="r">{{ money(sum(p, 'piecework')) }}</td><td class="r">{{ money(sum(p, 'allowance')) }}</td><td class="r">{{ money(sum(p, 'overtime')) }}</td><td class="r">{{ money(sum(p, 'adjustment')) }}</td><td class="r">{{ money(p.totals.gross) }}</td><td class="r">{{ money(p.totals.employeeInsurance) }}</td><td class="r">{{ money(p.totals.pit) }}</td><td class="r">{{ money(p.totals.net) }}</td><td></td></tr></tfoot>
+        </table>
+      </app-print-document>
+    }
+
     <ng-template #runActionsTpl let-r>
       <button type="button" class="btn row-act-btn" (click)="open(r.period)">Xem</button>
     </ng-template>
   `,
   styles: [`
     .filter-label { font-size: var(--text-sm); color: var(--color-muted); }
+    .pr-text { min-width: 10rem; }
     .adj-cell { width: 9rem; text-align: right; }
     .rate-cell { width: 6rem; text-align: right; }
     .money-field { text-align: right; }
@@ -163,6 +213,13 @@ export class AccountingPayrollComponent {
   readonly showSettings = signal(false);
   readonly busy = signal(false);
   readonly money = formatVnd;
+  readonly tab = signal<'sheet' | 'pay' | 'pit'>('sheet');
+  readonly printing = signal<PayrollSheetView | null>(null);
+  readonly signers: PrintSigner[] = [{ role: 'Người lập' }, { role: 'Kế toán trưởng' }, { role: 'Giám đốc' }];
+  readonly missing = computed(() => (this.sheet()?.rows ?? []).filter((r) => r.missingTimesheet).length);
+  readonly monthText = (p: string) => p.split('-').reverse().join('/');
+  readonly sum = (sh: PayrollSheetView, key: 'timePay' | 'piecework' | 'allowance' | 'overtime' | 'adjustment' | 'paid') => sh.rows.reduce((s, r) => s + (Number(r[key]) || 0), 0);
+  private readonly printer = inject(PrintService);
   period = isoDay(new Date()).slice(0, 7);
   private readonly runActionsRef = viewChild<TemplateRef<{ $implicit: PayrollRunSummary }>>('runActionsTpl');
   readonly runActions = computed(() => this.runActionsRef());
@@ -173,6 +230,7 @@ export class AccountingPayrollComponent {
     { key: 'gross', label: 'Tổng thu nhập', align: 'right', format: (r) => formatVnd(r.gross) },
     { key: 'pit', label: 'Thuế TNCN', align: 'right', format: (r) => formatVnd(r.pit) },
     { key: 'net', label: 'Thực lĩnh', align: 'right', format: (r) => formatVnd(r.net) },
+    { key: 'paid', label: 'Đã chi', align: 'right', format: (r) => formatVnd(r.paid) },
     { key: 'employerCost', label: 'DN đóng thêm', align: 'right', format: (r) => formatVnd(r.employerCost) },
   ];
 
@@ -191,6 +249,13 @@ export class AccountingPayrollComponent {
 
   async loadRuns() {
     try { this.runs.set((await this.svc.payrollRuns()).sort((a, b) => b.period.localeCompare(a.period))); } catch { /* danh sách kỳ đã chốt không bắt buộc */ }
+  }
+
+  /** Vừa chi hoặc huỷ chi lương: đọc lại số đã chi của bảng đang xem. */
+  afterPayment() { void this.load(); void this.loadRuns(); }
+
+  async print(sh: PayrollSheetView) {
+    await this.printer.print('tt133-02ldtl', 'A4', () => this.printing.set(sh), () => this.printing.set(null));
   }
 
   open(period: string) { this.period = period; this.sheet.set(null); this.load(); }

@@ -317,7 +317,7 @@ export class AdvancesComponent {
   readonly canCreate = computed(() => this.auth.can('voucher.create_payment'));
   readonly canSettle = computed(() => this.auth.can('voucher.create_payment') && this.auth.can('voucher.create_receipt'));
   readonly canCancel = computed(() => this.auth.can('voucher.cancel'));
-  readonly accounts = computed(() => this.store.cashAccounts().filter((a) => a.isActive !== false));
+  readonly accounts = computed(() => this.store.cashAccounts().filter((a) => a.isActive !== false && !a.currency));
   readonly employeeOptions = computed(() => this.employees().map((e) => ({ value: e.id, label: `${e.code} — ${e.name}` })));
 
   readonly open = computed(() => this.advances().filter((a) => !a.isCancelled && a.remaining > 0));

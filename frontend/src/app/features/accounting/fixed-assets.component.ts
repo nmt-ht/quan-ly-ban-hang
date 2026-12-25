@@ -66,6 +66,11 @@ interface DisposalForm {
             <label for="ts-acc">TK chi phí khấu hao</label>
             <input id="ts-acc" type="text" class="num" maxlength="6" placeholder="642" [(ngModel)]="form.expenseAccount" />
           </div>
+          <div class="field">
+            <label for="ts-dept">Bộ phận sử dụng</label>
+            <input id="ts-dept" type="text" maxlength="120" list="ts-depts" placeholder="VD: Xưởng, Cửa hàng" [(ngModel)]="form.department" />
+            <datalist id="ts-depts">@for (d of departments(); track d) { <option [value]="d"></option> }</datalist>
+          </div>
           <div class="field span-2">
             <label for="ts-opening">Đã khấu hao trước khi dùng phần mềm</label>
             <input id="ts-opening" type="text" appMoney class="num money-field" placeholder="0" [(ngModel)]="form.openingAccumulated" />
@@ -174,7 +179,10 @@ interface DisposalForm {
     <ng-template #rowActionsTpl let-a>
       @if (canDepreciate) {
         @if (a.status === 'DANG_DUNG') {
-          <button type="button" class="btn row-act-btn" (click)="startDisposal(a)">Thanh lý</button>
+          <span class="row-actions">
+            <button type="button" class="btn row-act-btn" (click)="transfer(a)">Điều chuyển</button>
+            <button type="button" class="btn row-act-btn" (click)="startDisposal(a)">Thanh lý</button>
+          </span>
         } @else {
           <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="undo(a)">Huỷ thanh lý</button>
         }
@@ -199,11 +207,12 @@ export class AccountingFixedAssetsComponent {
   private readonly cashOps = inject(CashOpsService);
   readonly today = isoDay(new Date());
   readonly vatRates = [0, 5, 8, 10];
-  readonly accounts = computed(() => this.store.cashAccounts().filter((a) => a.isActive !== false));
+  readonly accounts = computed(() => this.store.cashAccounts().filter((a) => a.isActive !== false && !a.currency));
   private readonly rowActionsRef = viewChild<TemplateRef<{ $implicit: FixedAssetView }>>('rowActionsTpl');
   readonly rowActions = computed(() => this.rowActionsRef());
   /** Tài sản đã thanh lý vẫn hiện trong danh sách nhưng không cộng vào các số tổng. */
   readonly inUse = computed(() => this.assets().filter((a) => a.status === 'DANG_DUNG'));
+  readonly departments = computed(() => [...new Set(this.assets().flatMap((a) => a.department ?? []))].sort());
   readonly disposing = signal<DisposalForm | null>(null);
   readonly attempted = signal(false);
   readonly month = (p: string) => p.split('-').reverse().join('/');
@@ -222,6 +231,8 @@ export class AccountingFixedAssetsComponent {
   readonly columns: DataTableColumn<FixedAssetView>[] = [
     { key: 'code', label: 'Mã', copy: true },
     { key: 'name', label: 'Tên tài sản' },
+    { key: 'department', label: 'Bộ phận', format: (a) => a.department ?? '' },
+    { key: 'expenseAccount', label: 'TK chi phí', format: (a) => a.expenseAccount, mono: true },
     { key: 'cost', label: 'Nguyên giá', align: 'right', format: (a) => formatVnd(a.cost) },
     { key: 'usageStartDate', label: 'Bắt đầu', format: (a) => formatDay(a.usageStartDate), mono: true },
     { key: 'usefulLifeMonths', label: 'Số tháng', align: 'right', format: (a) => String(a.usefulLifeMonths) },
@@ -250,6 +261,24 @@ export class AccountingFixedAssetsComponent {
       await this.load();
     } catch (e) { this.toast.error(errorText(e)); }
     finally { this.saving.set(false); }
+  }
+
+  async transfer(a: FixedAssetView) {
+    const done = await this.dialogs.form({
+      title: `Điều chuyển ${a.code} ${a.name}`,
+      message: `Đang ở ${a.department ?? 'bộ phận chưa ghi'}, khấu hao vào TK ${a.expenseAccount}. Khấu hao từ tháng điều chuyển vào TK mới; không có bút toán.`,
+      confirmLabel: 'Điều chuyển', tone: 'primary',
+      fields: [
+        { key: 'date', label: 'Ngày điều chuyển', type: 'date', required: true, value: this.today, max: this.today },
+        { key: 'toDepartment', label: 'Bộ phận mới', required: true, maxLength: 120, placeholder: 'VD: Xưởng, Cửa hàng' },
+        { key: 'toAccount', label: 'TK chi phí khấu hao', value: a.expenseAccount, maxLength: 10, hint: '642 quản lý, 641 bán hàng, 154 sản xuất.' },
+        { key: 'reason', label: 'Lý do', type: 'textarea', placeholder: 'Không bắt buộc', maxLength: 300 },
+      ],
+      run: (v) => this.svc.transferAsset({ assetId: a.id, date: v['date'], toDepartment: v['toDepartment'], toAccount: v['toAccount'] || undefined, reason: v['reason'] || undefined }),
+    });
+    if (!done) return;
+    this.toast.success(`Đã điều chuyển ${a.code} sang ${done['toDepartment']}.`);
+    await this.load();
   }
 
   startDisposal(asset: FixedAssetView) {

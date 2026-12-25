@@ -32,13 +32,13 @@ const toApi = ({ createdBy, createdById: _c, balance, overdue, promisedDate, pro
   ...r,
   balance: balance.toNumber(), overdue: overdue.toNumber(),
   promisedDate: toDay(promisedDate), promisedAmount: promisedAmount?.toNumber() ?? null,
-  createdBy: createdBy.email,
+  createdBy: createdBy?.email ?? 'Tự động',
 });
 
 /**
  * Nhắc nợ (Pha 2): each time someone reminds a customer — kênh, ghi chú, hẹn trả — with what the customer owed at that
- * moment (từ ReceivablesService, not typed in). The screen composes the message and opens Zalo / gọi / email; sending
- * through an SMS or Zalo OA account is not wired.
+ * moment (từ ReceivablesService, not typed in). The screen composes the message and opens Zalo / gọi / email. Tin gửi tự động
+ * (modules/reminders) cũng thêm một dòng ở đây, createdById trống.
  */
 @Injectable()
 export class DebtRemindersService {

@@ -223,7 +223,7 @@ export class MailService {
 
   /** Writes the log row and audit entry of one send. A write that fails is reported, never thrown: by then the email
    *  has gone (or failed) whatever the database says, and the caller's answer must say so. */
-  private async record(data: Omit<Prisma.EmailLogUncheckedCreateInput, 'id' | 'at'>, audit: { action: string; summary: string; entityCode?: string }, user: AuthUser) {
+  private async record(data: Omit<Prisma.EmailLogUncheckedCreateInput, 'id' | 'at'>, audit: { action: string; summary: string; entityCode?: string }, user: { id: string | null; name: string }) {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const row = await tx.emailLog.create({ data });
@@ -312,6 +312,24 @@ export class MailService {
     // The email is out. A log that cannot be written must not turn into "chưa gửi được" — the user would send it again.
     const row = await this.record({ ...base, status: 'SENT', messageId }, { action: 'mail.send', entityCode: dto.docCode, summary: `Gửi email ${what} tới ${to.ok.join(', ')}` }, user);
     return row ?? { id: null, at: new Date(), ...base, status: 'SENT', error: null, messageId: messageId ?? null };
+  }
+
+  /** Email nhắc nợ của lượt tự động: người gọi đã chọn người nhận và điền mẫu, nên không kiểm quyền hay số lượng ở đây. */
+  async sendAutomatic(m: { docId: string; docCode: string; to: string; subject: string; body: string }, by: { id: string | null; name: string }): Promise<{ ok: true; id: string | null } | { ok: false; error: string }> {
+    const base = { kind: 'debt_reminder', docId: m.docId, docCode: m.docCode, to: [m.to], cc: [], subject: m.subject, attachment: null, sentById: by.id, sentByName: by.name };
+    const { ok } = parseAddresses(m.to);
+    let messageId: string | undefined;
+    try {
+      if (!ok.length) throw new BadRequestException('Địa chỉ email của khách không hợp lệ.');
+      const t = await this.transport();
+      ({ messageId } = await t.tx.sendMail({ from: t.from, to: ok, bcc: t.bcc, replyTo: t.replyTo, subject: m.subject, text: m.body, html: toHtml(m.body) }));
+    } catch (e) {
+      const error = e instanceof BadRequestException ? e.message : explainSmtpError(e);
+      await this.record({ ...base, status: 'FAILED', error }, { action: 'mail.send_failed', entityCode: m.docCode, summary: `Gửi email nhắc nợ ${m.docCode} thất bại: ${error}` }, by);
+      return { ok: false, error };
+    }
+    await this.record({ ...base, status: 'SENT', messageId }, { action: 'mail.send', entityCode: m.docCode, summary: `Gửi email nhắc nợ ${m.docCode} tới ${ok.join(', ')}` }, by);
+    return { ok: true, id: messageId ?? null };
   }
 
   /** Whether `user` may see the document an email is about. Báo giá and đơn bán follow the seller rule; the other kinds
@@ -412,5 +430,6 @@ export class MailController {
 @Module({
   controllers: [MailController],
   providers: [MailService],
+  exports: [MailService],
 })
 export class MailModule {}

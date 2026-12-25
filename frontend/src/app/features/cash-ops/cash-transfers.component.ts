@@ -28,7 +28,7 @@ import { ToastService } from '../../core/services/toast.service';
     <div class="page-header">
       <div>
         <h1>Chuyển tiền nội bộ</h1>
-        <p class="subtitle">Nộp tiền mặt vào ngân hàng, rút tiền, chuyển giữa các tài khoản. Số dư hai quỹ đổi chỗ; không tính vào thu, chi của kỳ.</p>
+        <p class="subtitle">Nộp tiền mặt vào ngân hàng, rút tiền, chuyển giữa các tài khoản. Số dư hai quỹ đổi chỗ; không tính vào thu, chi của kỳ. Mua, bán ngoại tệ cũng lập ở đây.</p>
       </div>
       @if (canCreate() && !creating()) {
         <div class="toolbar">
@@ -45,14 +45,14 @@ import { ToastService } from '../../core/services/toast.service';
             <label for="ct-from">Chuyển từ <span class="required-mark">*</span></label>
             <select id="ct-from" [ngModel]="fromId()" (ngModelChange)="fromId.set($event)">
               <option value="">— Chọn —</option>
-              @for (a of accounts(); track a.id) { <option [value]="a.id">{{ a.name }} (còn {{ money(a.balance) }})</option> }
+              @for (a of accounts(); track a.id) { <option [value]="a.id">{{ a.name }} (còn {{ a.currency ? (a.fxBalance ?? 0).toLocaleString('vi-VN') + ' ' + a.currency : money(a.balance) }})</option> }
             </select>
           </div>
           <div class="field">
             <label for="ct-to">Chuyển đến <span class="required-mark">*</span></label>
             <select id="ct-to" [ngModel]="toId()" (ngModelChange)="toId.set($event)">
               <option value="">— Chọn —</option>
-              @for (a of accounts(); track a.id) { <option [value]="a.id">{{ a.name }} (còn {{ money(a.balance) }})</option> }
+              @for (a of accounts(); track a.id) { <option [value]="a.id">{{ a.name }} (còn {{ a.currency ? (a.fxBalance ?? 0).toLocaleString('vi-VN') + ' ' + a.currency : money(a.balance) }})</option> }
             </select>
           </div>
           <div class="field">
@@ -60,9 +60,17 @@ import { ToastService } from '../../core/services/toast.service';
             <input id="ct-date" appDate [max]="today" [ngModel]="date()" (ngModelChange)="date.set($event)" />
           </div>
           <div class="field">
-            <label for="ct-amount">Số tiền <span class="required-mark">*</span></label>
-            <input id="ct-amount" type="text" appMoney class="num amount-input" placeholder="0" [ngModel]="amount()" (ngModelChange)="amount.set($event)" />
+            <label for="ct-amount">{{ currency() ? (selling() ? 'Số VND thu về' : 'Số VND trả') : 'Số tiền' }} <span class="required-mark">*</span></label>
+            <input id="ct-amount" type="text" appMoney class="num amount-input" placeholder="0" [disabled]="sameFx()" [ngModel]="sameFx() ? null : amount()" (ngModelChange)="amount.set($event)" />
+            @if (sameFx()) { <span class="hint">Chuyển giữa hai quỹ {{ currency() }}: giá trị quy đổi đi theo tỷ giá ghi sổ.</span> }
           </div>
+          @if (currency(); as c) {
+            <div class="field">
+              <label for="ct-fx">Số {{ c }} <span class="required-mark">*</span></label>
+              <input id="ct-fx" type="number" min="0" step="0.01" class="num" [ngModel]="fxAmount()" (ngModelChange)="fxAmount.set($event)" />
+              @if (!sameFx() && (fxAmount() ?? 0) > 0 && (amount() ?? 0) > 0) { <span class="hint num">Tỷ giá {{ (amount()! / fxAmount()!).toLocaleString('vi-VN', { maximumFractionDigits: 2 }) }}</span> }
+            </div>
+          }
         </div>
         <div class="field">
           <label for="ct-desc">Diễn giải</label>
@@ -119,6 +127,7 @@ export class CashTransfersComponent {
     { key: 'fromAccountName', label: 'Từ' },
     { key: 'toAccountName', label: 'Đến' },
     { key: 'amount', label: 'Số tiền', align: 'right', format: (t) => formatVnd(t.amount) },
+    { key: 'fx', label: 'Ngoại tệ', align: 'right', format: (t) => (t.fxAmount ? `${t.fxAmount.toLocaleString('vi-VN')} ${t.currency}` : '') },
     { key: 'description', label: 'Diễn giải', format: (t) => t.description ?? '' },
     { key: 'vouchers', label: 'Phiếu', format: (t) => `${t.outVoucherCode}, ${t.inVoucherCode}`, mono: true },
     { key: 'status', label: 'Trạng thái', format: (t) => (t.isCancelled ? 'Đã huỷ' : 'Đã chuyển'), badge: (t) => (t.isCancelled ? 'badge-muted' : 'badge-success') },
@@ -140,14 +149,21 @@ export class CashTransfersComponent {
   readonly toId = signal('');
   readonly date = signal(isoDay(new Date()));
   readonly amount = signal<number | null>(null);
+  readonly fxAmount = signal<number | null>(null);
   readonly description = signal('');
+  private readonly currencyOf = (id: string) => this.accounts().find((a) => a.id === id)?.currency;
+  readonly currency = computed(() => this.currencyOf(this.fromId()) ?? this.currencyOf(this.toId()));
+  readonly selling = computed(() => !!this.currencyOf(this.fromId()));
+  readonly sameFx = computed(() => !!this.currencyOf(this.fromId()) && !!this.currencyOf(this.toId()));
 
   readonly issue = computed(() => {
     if (!this.fromId() || !this.toId()) return 'Chọn tài khoản chuyển đi và tài khoản nhận.';
     if (this.fromId() === this.toId()) return 'Chọn hai tài khoản tiền khác nhau.';
     if (!this.date()) return 'Chọn ngày.';
     if (this.date() > isoDay(new Date())) return 'Ngày chuyển tiền không được sau hôm nay.';
-    if (!(this.amount() && this.amount()! > 0)) return 'Nhập số tiền lớn hơn 0.';
+    if (this.sameFx() && this.currencyOf(this.fromId()) !== this.currencyOf(this.toId())) return 'Hai quỹ khác loại ngoại tệ: bán ra VND rồi mua loại kia.';
+    if (this.currency() && !((this.fxAmount() ?? 0) > 0)) return `Nhập số ${this.currency()}.`;
+    if (!this.sameFx() && !(this.amount() && this.amount()! > 0)) return 'Nhập số tiền lớn hơn 0.';
     return '';
   });
 
@@ -158,7 +174,7 @@ export class CashTransfersComponent {
   }
 
   start() {
-    this.fromId.set(''); this.toId.set(''); this.date.set(isoDay(new Date())); this.amount.set(null); this.description.set('');
+    this.fromId.set(''); this.toId.set(''); this.date.set(isoDay(new Date())); this.amount.set(null); this.fxAmount.set(null); this.description.set('');
     this.attempted.set(false);
     this.creating.set(true);
   }
@@ -170,10 +186,10 @@ export class CashTransfersComponent {
     this.busy.set(true);
     try {
       const t = await this.svc.createTransfer({
-        fromAccountId: this.fromId(), toAccountId: this.toId(), date: this.date(), amount: Math.round(this.amount() ?? 0), description: this.description().trim() || undefined,
+        fromAccountId: this.fromId(), toAccountId: this.toId(), date: this.date(), amount: this.sameFx() ? 1 : Math.round(this.amount() ?? 0), fxAmount: this.currency() ? this.fxAmount()! : undefined, description: this.description().trim() || undefined,
       });
       this.creating.set(false);
-      this.toast.success(`Đã chuyển ${formatVnd(t.amount)} từ ${t.fromAccountName} sang ${t.toAccountName} (${t.code}).`);
+      this.toast.success(`Đã chuyển ${formatVnd(t.amount)} từ ${t.fromAccountName} sang ${t.toAccountName} (${t.code}).${t.difference ? ` ${t.difference > 0 ? 'Lãi' : 'Lỗ'} tỷ giá ${formatVnd(Math.abs(t.difference))}.` : ''}`);
       await this.load();
     } catch (e) {
       this.toast.error(errorText(e));

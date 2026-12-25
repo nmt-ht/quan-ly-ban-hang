@@ -30,3 +30,22 @@ export interface CostingSheet {
   cogsDelta: number;
   entry: { accountCode: string; debit: number; credit: number }[];
 }
+
+// Shapes of /api/accounting/cost-allocations (backend src/modules/accounting/cost-allocations.ts).
+export type AllocationCriterion = 'VAT_TU' | 'NHAN_CONG' | 'SAN_LUONG' | 'HE_SO';
+export interface AllocationOrder {
+  id: string; code: string; status: string; completeDate?: string; productId: string; productCode: string; productName: string;
+  quantity: number; coefficient: number; piecework: number; material: number; directLabor: number;
+}
+export interface AllocationRun { id: string; labor: number; overhead: number; criterion: AllocationCriterion; createdBy: string; isCancelled: boolean; toCogs: number; orders: string[] }
+export interface AllocationView {
+  month: string; method: CostingMethod; ledgerActive: boolean; pool: { labor: number; overhead: number }; orders: AllocationOrder[]; runs: AllocationRun[];
+}
+export interface AllocationInput {
+  month: string; labor: number; overhead: number; criterion: AllocationCriterion; orderIds: string[]; coefficients?: { productId: string; value: number }[];
+}
+export interface ProductionSheetRow {
+  id: string; code: string; productCode: string; productName: string; quantity: number; produced: number; done: boolean;
+  opening: number; material: number; labor: number; overhead: number; finished: number; closing: number; unitCost: number;
+}
+export interface ProductionSheet { month: string; rows: ProductionSheetRow[]; balance: { ledger: number; wip: number; unallocated: number; difference: number } }

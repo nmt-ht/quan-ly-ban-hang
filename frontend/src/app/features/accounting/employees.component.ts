@@ -16,7 +16,7 @@ export const CENTER_LABEL: Record<PayrollCenterKey, string> = {
 };
 
 function blank(): EmployeeInput & { insuranceSalary: number | null } {
-  return { name: '', center: 'QUAN_LY', baseSalary: 0, allowance: 0, insuranceSalary: null, dependents: 0 };
+  return { name: '', center: 'QUAN_LY', baseSalary: 0, allowance: 0, insuranceSalary: null, dependents: 0, payType: 'THANG', taxMode: 'LUY_TIEN', taxCode: '', bankName: '', bankAccount: '' };
 }
 
 /** /ke-toan/nhan-vien — danh sách nhân viên hưởng lương. */
@@ -52,6 +52,20 @@ function blank(): EmployeeInput & { insuranceSalary: number | null } {
             </select>
           </div>
           <div class="field">
+            <label for="nv-pay">Cách tính lương</label>
+            <select id="nv-pay" [(ngModel)]="form.payType">
+              <option value="THANG">Lương tháng theo ngày công</option>
+              <option value="KHOAN">Lương khoán theo sản lượng</option>
+            </select>
+          </div>
+          <div class="field span-2">
+            <label for="nv-taxmode">Bảo hiểm và thuế TNCN</label>
+            <select id="nv-taxmode" [(ngModel)]="form.taxMode">
+              <option value="LUY_TIEN">Có hợp đồng lao động: đóng bảo hiểm, thuế luỹ tiến</option>
+              <option value="KHAU_TRU">Thời vụ, vãng lai: khấu trừ thuế cố định, không bảo hiểm</option>
+            </select>
+          </div>
+          <div class="field">
             <label for="nv-base">Lương cơ bản</label>
             <input id="nv-base" type="text" appMoney class="num money-field" placeholder="0" [(ngModel)]="form.baseSalary" />
           </div>
@@ -62,11 +76,23 @@ function blank(): EmployeeInput & { insuranceSalary: number | null } {
           <div class="field">
             <label for="nv-ins">Lương đóng bảo hiểm</label>
             <input id="nv-ins" type="text" appMoney class="num money-field" placeholder="Bằng lương cơ bản" [(ngModel)]="form.insuranceSalary" />
-            <span class="hint">Để trống thì tính theo lương cơ bản.</span>
+            <span class="hint">Để trống thì tính theo lương cơ bản. Nhập 0 nếu không đóng.</span>
           </div>
           <div class="field">
             <label for="nv-dep">Người phụ thuộc</label>
             <input id="nv-dep" type="number" min="0" class="num" [(ngModel)]="form.dependents" />
+          </div>
+          <div class="field">
+            <label for="nv-tax">Mã số thuế cá nhân</label>
+            <input id="nv-tax" type="text" maxlength="20" class="num" [(ngModel)]="form.taxCode" />
+          </div>
+          <div class="field">
+            <label for="nv-bank">Ngân hàng nhận lương</label>
+            <input id="nv-bank" type="text" maxlength="120" [(ngModel)]="form.bankName" />
+          </div>
+          <div class="field">
+            <label for="nv-acc">Số tài khoản</label>
+            <input id="nv-acc" type="text" maxlength="40" class="num" [(ngModel)]="form.bankAccount" />
           </div>
         </div>
       </section>
@@ -109,9 +135,10 @@ export class AccountingEmployeesComponent {
     { key: 'code', label: 'Mã', copy: true },
     { key: 'name', label: 'Họ tên' },
     { key: 'center', label: 'Bộ phận', format: (e) => CENTER_LABEL[e.center] },
+    { key: 'payType', label: 'Cách tính', format: (e) => (e.payType === 'KHOAN' ? 'Khoán' : 'Tháng') + (e.taxMode === 'KHAU_TRU' ? ', thời vụ' : '') },
     { key: 'baseSalary', label: 'Lương cơ bản', align: 'right', format: (e) => formatVnd(e.baseSalary) },
     { key: 'allowance', label: 'Phụ cấp', align: 'right', format: (e) => formatVnd(e.allowance) },
-    { key: 'insuranceSalary', label: 'Lương đóng BH', align: 'right', format: (e) => formatVnd(e.insuranceSalary ?? e.baseSalary) },
+    { key: 'insuranceSalary', label: 'Lương đóng BH', align: 'right', format: (e) => (e.taxMode === 'KHAU_TRU' ? 'Không đóng' : formatVnd(e.insuranceSalary ?? e.baseSalary)) },
     { key: 'dependents', label: 'Phụ thuộc', align: 'right', format: (e) => String(e.dependents) },
     { key: 'status', label: 'Trạng thái', format: (e) => (e.isActive ? 'Đang làm việc' : 'Đã nghỉ'), badge: (e) => (e.isActive ? 'badge-success' : 'badge-muted') },
   ];
@@ -129,7 +156,7 @@ export class AccountingEmployeesComponent {
 
   edit(e: EmployeeView) {
     this.editingId.set(e.id);
-    this.form = { name: e.name, center: e.center, baseSalary: e.baseSalary, allowance: e.allowance, insuranceSalary: e.insuranceSalary ?? null, dependents: e.dependents };
+    this.form = { name: e.name, center: e.center, baseSalary: e.baseSalary, allowance: e.allowance, insuranceSalary: e.insuranceSalary ?? null, dependents: e.dependents, payType: e.payType, taxMode: e.taxMode, taxCode: e.taxCode ?? '', bankName: e.bankName ?? '', bankAccount: e.bankAccount ?? '' };
     this.showForm.set(true);
   }
 
@@ -138,7 +165,8 @@ export class AccountingEmployeesComponent {
     const dto: EmployeeInput = {
       name: this.form.name, center: this.form.center, baseSalary: Number(this.form.baseSalary) || 0,
       allowance: Number(this.form.allowance) || 0, dependents: Number(this.form.dependents) || 0,
-      insuranceSalary: this.form.insuranceSalary ? Number(this.form.insuranceSalary) : null,
+      insuranceSalary: String(this.form.insuranceSalary ?? '') === '' ? null : Number(this.form.insuranceSalary),
+      payType: this.form.payType, taxMode: this.form.taxMode, taxCode: this.form.taxCode, bankName: this.form.bankName, bankAccount: this.form.bankAccount,
     };
     try {
       const id = this.editingId();

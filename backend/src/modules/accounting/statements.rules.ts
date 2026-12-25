@@ -30,7 +30,7 @@ export interface PositionInput {
 /** Các TK bảng cân đối mà báo cáo đã có chỉ tiêu; TK khác còn số dư thì báo là chưa phân loại. */
 export const MAPPED_ACCOUNTS = [
   '111', '112', '113', '131', '133', '1381', '141', '152', '153', '154', '155', '156', '211', '214', '242',
-  '331', '3331', '3334', '3335', '3381', '3382', '3383', '3384', '3385', '334', '411', '421',
+  '331', '3331', '3334', '3335', '3381', '3382', '3383', '3384', '3385', '334', '411', '413', '421',
 ];
 
 /** TK `code` đã nằm trong một chỉ tiêu: chính TK đó, hoặc TK chi tiết tự thêm của nó. Công nợ 131, 331 chỉ lấy đúng TK đó (theo đối tượng). */
@@ -117,7 +117,7 @@ const POSITION: Def[] = [
   L('512', '2. Thặng dư vốn cổ phần', 2),
   L('513', '3. Vốn khác của chủ sở hữu', 2),
   L('514', '4. Cổ phiếu quỹ (*)', 2),
-  L('515', '5. Chênh lệch tỷ giá hối đoái', 2),
+  L('515', '5. Chênh lệch tỷ giá hối đoái', 2, (i) => -n(i, '413')),
   L('516', '6. Các quỹ thuộc vốn chủ sở hữu', 2),
   L('517', '7. Lợi nhuận sau thuế chưa phân phối', 2, (i) => -n(i, '421') + i.unclosedProfit),
   T('600', 'TỔNG CỘNG NGUỒN VỐN', 0, ['400', '500'], true),

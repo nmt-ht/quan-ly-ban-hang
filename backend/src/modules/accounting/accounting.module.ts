@@ -15,11 +15,15 @@ import { documentDay } from '../../common/period-lock.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { groupMove, unmappedIncome } from './account-groups.js';
+import { AssetTransfersController, AssetTransfersService } from './asset-transfers.js';
+import { AssetCountsController, AssetCountsService } from './asset-counts.js';
 import { LedgerService } from './ledger.service.js';
 import { FixedAssetsController, FixedAssetsService } from './fixed-assets.js';
 import { PrepaidItemsController, PrepaidItemsService } from './prepaid-items.js';
 import { ProductionAccountingService, ProductionCostsController, ProductionCostsService } from './production-accounting.js';
 import { EmployeesController, PayrollController, PayrollService } from './payroll.js';
+import { PieceworkController, TimesheetsController, TimesheetsService } from './timesheets.js';
+import { CostAllocationsController, CostAllocationsService } from './cost-allocations.js';
 import { BooksController, BooksService } from './books.js';
 import { VatController, VatService } from './vat.js';
 import { CashFlowController, CashFlowService } from './cash-flow.js';
@@ -327,6 +331,10 @@ export class AccountingService {
       if (entry.source === 'CLOSING') throw new BadRequestException('Bút toán kết chuyển không đảo riêng lẻ được: dùng Huỷ kết chuyển ở Kế toán › Kết chuyển cuối kỳ.');
       if (entry.source === 'ADVANCE') throw new BadRequestException('Bút toán quyết toán tạm ứng không đảo riêng lẻ được: huỷ lần quyết toán ở Quỹ › Tạm ứng nhân viên.');
       if (entry.source === 'ASSET') throw new BadRequestException('Bút toán ghi giảm tài sản, công cụ dụng cụ không đảo riêng lẻ được: huỷ ở Kế toán › Tài sản cố định hoặc Công cụ dụng cụ.');
+      if (entry.refType === 'CashTransfer') throw new BadRequestException('Bút toán này thuộc một lần bán ngoại tệ: huỷ ở Thu, chi tiền › Chuyển tiền nội bộ.');
+      if (entry.refType === 'FxDifference' || entry.refType === 'FxRevaluation') throw new BadRequestException('Bút toán chênh lệch tỷ giá không đảo riêng lẻ được: huỷ phiếu thu chi hoặc lần đánh giá lại ở Kế toán › Ngoại tệ.');
+      if (entry.refType === 'CostAllocation') throw new BadRequestException('Bút toán phân bổ chi phí sản xuất không đảo riêng lẻ được: huỷ phân bổ ở Kế toán › Giá thành sản xuất.');
+      if (entry.refType === 'PayrollPayment') throw new BadRequestException('Bút toán nộp bảo hiểm không đảo riêng lẻ được: huỷ lần nộp ở Kế toán › Bảng lương.');
       if (entry.refType === 'Depreciation') throw new BadRequestException('Bút toán khấu hao không đảo riêng lẻ được: dùng Huỷ kỳ này ở Kế toán › Tài sản cố định.');
       if (entry.refType === 'PrepaidAllocation') throw new BadRequestException('Bút toán phân bổ không đảo riêng lẻ được: dùng Huỷ kỳ này ở Kế toán › Công cụ dụng cụ.');
       if (entry.source === 'COSTING') throw new BadRequestException('Bút toán điều chỉnh giá xuất kho không đảo riêng lẻ được: dùng Huỷ tính giá ở Kế toán › Tính giá xuất kho.');
@@ -429,8 +437,8 @@ export class AccountingController {
 }
 
 @Module({
-  controllers: [AccountingController, AccountsController, PeriodClosingController, CorporateTaxController, StatementsController, FixedAssetsController, PrepaidItemsController, ProductionCostsController, EmployeesController, PayrollController, BooksController, VatController, CashFlowController, StockBookController, PartnerOpeningsController, CostingController],
-  providers: [AccountingService, AccountsService, PeriodClosingService, CorporateTaxService, StatementsService, LedgerService, FixedAssetsService, PrepaidItemsService, ProductionAccountingService, ProductionCostsService, PayrollService, BooksService, VatService, CashFlowService, StockBookService, PartnerOpeningsService, CostingService],
+  controllers: [CostAllocationsController, AssetTransfersController, AssetCountsController, AccountingController, AccountsController, PeriodClosingController, CorporateTaxController, StatementsController, FixedAssetsController, PrepaidItemsController, ProductionCostsController, EmployeesController, PayrollController, TimesheetsController, PieceworkController, BooksController, VatController, CashFlowController, StockBookController, PartnerOpeningsController, CostingController],
+  providers: [CostAllocationsService, AssetTransfersService, AssetCountsService, AccountingService, AccountsService, PeriodClosingService, CorporateTaxService, StatementsService, LedgerService, FixedAssetsService, PrepaidItemsService, ProductionAccountingService, ProductionCostsService, PayrollService, TimesheetsService, BooksService, VatService, CashFlowService, StockBookService, PartnerOpeningsService, CostingService],
   exports: [LedgerService, ProductionAccountingService],
 })
 export class AccountingModule {}

@@ -12,6 +12,7 @@ import { errorText } from '../../../core/api/api.service';
 import { VN_BANKS, bankNameOf } from '../../../shared/vietqr/vietqr';
 import { VietQrComponent, qrReady } from '../../../shared/vietqr/vietqr.component';
 import { SearchOption, SearchSelectComponent } from '../../../shared/search-select/search-select.component';
+import { CURRENCIES } from '../../sales-orders/sales-order.rules';
 import { ToastService } from '../../../core/services/toast.service';
 
 interface Draft {
@@ -25,6 +26,8 @@ interface Draft {
   accountHolder: string;
   branch: string;
   openingBalance: number | null;
+  currency: string; // '' = VND
+  fxOpening: number | null;
   sortOrder: number | null;
   note: string;
   isDefault: boolean;
@@ -33,7 +36,7 @@ interface Draft {
 
 const EMPTY: Draft = {
   code: '', type: 'TIEN_MAT', name: '', bankName: '', bankBin: '', accountNumber: '', accountHolder: '', branch: '',
-  openingBalance: null, sortOrder: 0, note: '', isDefault: false, isActive: true,
+  openingBalance: null, currency: '', fxOpening: null, sortOrder: 0, note: '', isDefault: false, isActive: true,
 };
 
 // /thu-chi/tai-khoan — quỹ tiền mặt và các tài khoản ngân hàng; số dư tính riêng từng cái.
@@ -55,6 +58,7 @@ export class CashAccountsComponent {
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
 
   readonly money = formatVnd;
+  readonly currencies = CURRENCIES.filter((c) => c !== 'VND');
   readonly dialogError = signal('');
   readonly saving = signal(false);
   /** A save the server refused (or that could not reach it). */
@@ -89,7 +93,7 @@ export class CashAccountsComponent {
   open(a?: CashAccount): void {
     this.draft.set(a ? {
       id: a.id, code: a.code ?? '', type: a.type, name: a.name, bankName: a.bankName ?? '', bankBin: a.bankBin ?? '', accountNumber: a.accountNumber ?? '',
-      accountHolder: a.accountHolder ?? '', branch: a.branch ?? '', openingBalance: a.openingBalance || null, sortOrder: a.sortOrder ?? 0,
+      accountHolder: a.accountHolder ?? '', branch: a.branch ?? '', openingBalance: a.openingBalance || null, currency: a.currency ?? '', fxOpening: a.fxOpening || null, sortOrder: a.sortOrder ?? 0,
       note: a.note ?? '', isDefault: !!a.isDefault, isActive: a.isActive !== false,
     } : { ...EMPTY, sortOrder: this.data.cashAccounts().length });
     this.attempted.set(false);
@@ -144,6 +148,7 @@ export class CashAccountsComponent {
     if (!d.name.trim()) out.push('Nhập tên tài khoản');
     if (d.type === 'NGAN_HANG' && !d.accountNumber.trim()) out.push('Nhập số tài khoản ngân hàng');
     if (d.type === 'NGAN_HANG' && d.bankBin.trim() && !/^\d{6}$/.test(d.bankBin.trim())) out.push('Mã ngân hàng (BIN) gồm 6 chữ số');
+    if (d.currency && (d.fxOpening ?? 0) > 0 !== (d.openingBalance ?? 0) > 0) out.push('Số dư đầu của quỹ ngoại tệ cần cả số ngoại tệ và giá trị VND');
     const dupCode = d.code.trim() && this.data.cashAccounts().find((a) => a.id !== d.id && (a.code ?? '').toUpperCase() === d.code.trim().toUpperCase());
     if (dupCode) out.push(`Mã ${d.code.trim()} đã dùng cho ${dupCode.name}`);
     return out;
@@ -168,6 +173,8 @@ export class CashAccountsComponent {
       accountHolder: bank ? d.accountHolder.trim() || undefined : undefined,
       branch: bank ? d.branch.trim() || undefined : undefined,
       openingBalance: d.openingBalance ?? 0,
+      currency: d.currency || undefined,
+      fxOpening: d.currency ? (d.fxOpening ?? 0) : undefined,
       sortOrder: d.sortOrder ?? 0,
       note: d.note.trim() || undefined,
       isDefault: d.isDefault && d.isActive,

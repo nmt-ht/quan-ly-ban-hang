@@ -9,6 +9,10 @@ export interface CashTransferView {
   toAccountId: string;
   toAccountName: string;
   amount: number;
+  /** Mua, bán ngoại tệ: số ngoại tệ, mã tiền, lãi (+) lỗ (−) tỷ giá khi bán. */
+  fxAmount?: number;
+  currency?: string;
+  difference?: number;
   description?: string;
   outVoucherCode: string;
   inVoucherCode: string;
@@ -21,6 +25,7 @@ export interface CashTransferInput {
   toAccountId: string;
   date: string;
   amount: number;
+  fxAmount?: number;
   description?: string;
 }
 

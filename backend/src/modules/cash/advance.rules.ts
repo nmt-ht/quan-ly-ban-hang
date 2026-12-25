@@ -4,6 +4,11 @@
 export const SYSTEM_CATEGORY = {
   advance: { code: 'CHI_TAM_UNG', name: 'Tạm ứng nhân viên', kind: 'CHI', account: '141', sortOrder: 12 },
   refund: { code: 'THU_HOAN_UNG', name: 'Hoàn tạm ứng', kind: 'THU', account: '141', sortOrder: 13 },
+  salary: { code: 'CHI_LUONG', name: 'Chi lương nhân viên', kind: 'CHI', account: '334', sortOrder: 4 },
+  insurance: { code: 'CHI_BAO_HIEM', name: 'Nộp bảo hiểm, kinh phí công đoàn', kind: 'CHI', account: '3383', sortOrder: 21 },
+  incomeTax: { code: 'CHI_THUE_TNCN', name: 'Nộp thuế TNCN', kind: 'CHI', account: '3335', sortOrder: 22 },
+  fxGain: { code: 'THU_DGL_NGOAI_TE', name: 'Đánh giá lại ngoại tệ tăng', kind: 'THU', account: '413', sortOrder: 23 },
+  fxLoss: { code: 'CHI_DGL_NGOAI_TE', name: 'Đánh giá lại ngoại tệ giảm', kind: 'CHI', account: '413', sortOrder: 24 },
   disposal: { code: 'THU_THANH_LY', name: 'Thu thanh lý tài sản cố định', kind: 'THU', account: '711', sortOrder: 14 },
 } as const;
 export type SystemCategory = keyof typeof SYSTEM_CATEGORY;

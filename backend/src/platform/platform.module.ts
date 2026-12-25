@@ -10,6 +10,7 @@ import { TenantsService } from './tenants.service.js';
 @Module({
   controllers: [PlatformController],
   providers: [PlatformDbService, TenantClientsService, TenantsService, PlatformAuthService, PlatformGuard],
+  exports: [PlatformDbService, TenantClientsService],
 })
 export class PlatformModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

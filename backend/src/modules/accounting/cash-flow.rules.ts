@@ -64,6 +64,7 @@ export function indicatorOf(account: string, amount: number): string {
     case '811': return '07';
     case '515': return '25';
     case '211': case '214': return amount < 0 ? '21' : '22';
+    case '413': return '61'; // đánh giá lại quỹ ngoại tệ, không phải dòng tiền của hoạt động nào
     case '411': return amount > 0 ? '31' : '32';
     case '421': return amount < 0 ? '35' : '06';
     case '341': return amount > 0 ? '33' : '34';
@@ -115,12 +116,12 @@ export function buildStatement(r: FlowResult, opening: number): { items: FlowIte
     detail: Object.entries(r.detail[code] ?? {}).map(([account, a]) => ({ account, amount: a })).sort((a, b) => a.account.localeCompare(b.account)),
   });
   const op = sum(OPERATING), inv = sum(INVESTING), fin = sum(FINANCING);
-  const net = op + inv + fin;
+  const net = op + inv + fin, fx = get('61');
   const items = [
     ...OPERATING.map((c) => line(c, get(c))), line('20', op, true),
     ...INVESTING.map((c) => line(c, get(c))), line('30', inv, true),
     ...FINANCING.map((c) => line(c, get(c))), line('40', fin, true),
-    line('50', net, true), line('60', opening, true), line('61', 0, true), line('70', net + opening, true),
+    line('50', net, true), line('60', opening, true), line('61', fx, true), line('70', net + opening + fx, true),
   ];
-  return { items, closing: net + opening, net };
+  return { items, closing: net + opening + fx, net };
 }

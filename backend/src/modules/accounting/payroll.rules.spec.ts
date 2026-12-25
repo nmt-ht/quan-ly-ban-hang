@@ -6,6 +6,7 @@ const params: PayrollParams = {
   bhxhEmployer: 17.5, bhytEmployer: 3, bhtnEmployer: 1, kpcd: 2,
   socialCap: 50_600_000, unemploymentCap: 106_200_000,
   personalDeduction: 15_500_000, dependentDeduction: 6_200_000,
+  hoursPerDay: 8, prorateAllowance: true, overtimeTax: 'MIEN_TOAN_BO', flatTaxRate: 10, flatTaxThreshold: 2_000_000,
   brackets: DEFAULT_BRACKETS,
 };
 
@@ -95,5 +96,38 @@ describe('computePayroll', () => {
   it('thực lĩnh + khấu trừ luôn bằng tổng thu nhập', () => {
     const r = computePayroll({ baseSalary: 47_300_000, allowance: 1_234_567, dependents: 1, adjustment: 999_999 }, params);
     expect(r.net + r.bhxhEe + r.bhytEe + r.bhtnEe + r.pit).toBe(r.gross);
+  });
+});
+
+describe('chấm công, làm thêm giờ, lương khoán', () => {
+  // Lương ngày 26.000.000 / 26 = 1.000.000; lương giờ 125.000.
+  const base = { baseSalary: 26_000_000, allowance: 2_600_000, dependents: 0 };
+  const attended = { standardDays: 26, paidDays: 24, leaveDays: 1, unpaidDays: 2, otWeekday: 4, otWeekend: 0, otHoliday: 0 };
+
+  it('lương và phụ cấp theo ngày công; làm thêm 150% được miễn thuế toàn bộ', () => {
+    const r = computePayroll({ ...base, attended }, params);
+    expect(r).toMatchObject({ timePay: 24_000_000, allowance: 2_400_000, overtime: 750_000, taxExempt: 750_000, gross: 27_150_000, taxable: 8_170_000, pit: 408_500, net: 24_011_500 });
+  });
+  it('cách miễn thuế làm thêm và phụ cấp cố định theo thiết lập', () => {
+    expect(computePayroll({ ...base, attended }, { ...params, overtimeTax: 'MIEN_PHAN_VUOT' }).taxExempt).toBe(250_000); // 4 giờ × 50% × 125.000
+    expect(computePayroll({ ...base, attended }, { ...params, overtimeTax: 'TINH_THUE' }).taxExempt).toBe(0);
+    expect(computePayroll({ ...base, attended }, { ...params, prorateAllowance: false }).allowance).toBe(2_600_000);
+  });
+  it('làm quá công chuẩn không vượt lương tháng; ngày nghỉ 200%, ngày lễ 300%', () => {
+    const r = computePayroll({ ...base, attended: { ...attended, paidDays: 27, otWeekday: 0, otWeekend: 2, otHoliday: 1 } }, params);
+    expect([r.timePay, r.overtime]).toEqual([26_000_000, 875_000]);
+  });
+  it('không hưởng lương từ 14 ngày thì tháng đó không đóng bảo hiểm', () => {
+    expect(computePayroll({ ...base, attended: { ...attended, paidDays: 12, unpaidDays: 14 } }, params)).toMatchObject({ bhxhEe: 0, bhxhEr: 0, kpcd: 0 });
+    expect(computePayroll({ ...base, attended: { ...attended, paidDays: 12.5, unpaidDays: 13.5 } }, params).bhxhEe).toBe(2_080_000);
+  });
+  it('lương khoán: hưởng theo sản lượng, ngày phép và lễ trả theo lương cơ bản', () => {
+    expect(computePayroll({ ...base, allowance: 0, payType: 'KHOAN', piecework: 5_000_000 }, params)).toMatchObject({ timePay: 0, piecework: 5_000_000, gross: 5_000_000 });
+    expect(computePayroll({ ...base, allowance: 0, payType: 'KHOAN', piecework: 5_000_000, attended: { ...attended, otWeekday: 0 } }, params).timePay).toBe(1_000_000);
+  });
+  it('lao động vãng lai: khấu trừ 10% từ 2 triệu, không bảo hiểm, không giảm trừ', () => {
+    const casual = { baseSalary: 3_000_000, allowance: 0, dependents: 2, taxMode: 'KHAU_TRU' as const };
+    expect(computePayroll(casual, params)).toMatchObject({ pit: 300_000, net: 2_700_000, bhxhEe: 0, bhxhEr: 0, deduction: 0 });
+    expect(computePayroll({ ...casual, baseSalary: 1_999_999 }, params).pit).toBe(0);
   });
 });

@@ -7,6 +7,9 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { OptionalEmail, OptionalText, Text } from '../../common/dto.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { diff } from '../../audit/audit.diff.js';
+import { parseImageDataUrl } from '../../storage/image-data.js';
+import { StorageModule } from '../../storage/storage.module.js';
+import { StorageService } from '../../storage/storage.service.js';
 import { fromDay, toDay } from '../../common/text.js';
 
 const COMPANY_FIELDS = { name: 'Tên công ty', address: 'Địa chỉ', taxCode: 'Mã số thuế', phone: 'Điện thoại', email: 'Email', website: 'Website' };
@@ -60,12 +63,14 @@ export class CompanyService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly storage: StorageService,
   ) {}
 
   async get() {
     const row = await this.prisma.companyInfo.findUnique({ where: { id: 1 }, omit: { tagColors: true } });
     const { id: _id, ...info } = row ?? { id: 1, name: '' };
-    return info;
+    // Logo nằm ở kho lưu ảnh thì vẫn trả về data: URL, để bản in, PDF và biểu tượng tab vẽ được.
+    return 'logo' in info && info.logo ? { ...info, logo: await this.storage.asDataUrl(info.logo) } : info;
   }
 
   async getColors(): Promise<TagColors> {
@@ -123,12 +128,21 @@ export class CompanyService {
     return this.get();
   }
 
+  /** Logo mới lên kho lưu ảnh (khi có cấu hình) và DB giữ địa chỉ; logo gửi lại y như cũ thì giữ địa chỉ cũ. */
+  private async storeLogo(logo: string | undefined, before: string | null): Promise<string | null> {
+    if (!logo?.startsWith('data:') || !this.storage.enabled) return logo ?? null;
+    if (before && before !== logo && (await this.storage.asDataUrl(before)) === logo) return before;
+    const url = await this.storage.putImage(parseImageDataUrl(logo), undefined, 'logo');
+    this.storage.remember(url, logo);
+    return url;
+  }
+
   async save(dto: CompanyDto) {
+    const before = await this.prisma.companyInfo.findUnique({ where: { id: 1 }, omit: { tagColors: true } });
     const data = {
       name: dto.name, address: dto.address ?? null, taxCode: dto.taxCode ?? null, phone: dto.phone ?? null,
-      email: dto.email ?? null, website: dto.website ?? null, logo: dto.logo ?? null,
+      email: dto.email ?? null, website: dto.website ?? null, logo: await this.storeLogo(dto.logo, before?.logo ?? null),
     };
-    const before = await this.prisma.companyInfo.findUnique({ where: { id: 1 }, omit: { tagColors: true } });
     const changes = diff(before, data, COMPANY_FIELDS);
     if ((before?.logo ?? null) !== data.logo) changes.push({ field: 'logo', label: 'Logo', from: before?.logo ? 'có logo' : null, to: data.logo ? 'logo mới' : null });
     await this.prisma.$transaction(async (tx) => {
@@ -181,5 +195,5 @@ export class CompanyController {
   }
 }
 
-@Module({ controllers: [CompanyController], providers: [CompanyService] })
+@Module({ imports: [StorageModule], controllers: [CompanyController], providers: [CompanyService] })
 export class CompanyModule {}

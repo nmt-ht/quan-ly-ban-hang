@@ -26,6 +26,7 @@
     "prisma:deploy": "prisma migrate deploy",
     "prisma:seed": "tsx prisma/seed.ts",
     "prisma:seed:demo": "tsx prisma/seed-demo.ts",
+    "storage:clean-images": "tsx prisma/clean-unused-images.ts",
     "storage:migrate-images": "tsx prisma/migrate-images-to-r2.ts",
     "demo:gen": "node ../tools/gen-demo-data.mjs"
   },

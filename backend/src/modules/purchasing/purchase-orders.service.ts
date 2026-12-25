@@ -23,6 +23,7 @@ export interface OrderLineInput {
   productId: string;
   quantity: number; // in unitName
   unitPrice: number; // per unitName
+  unitPriceFx?: number;
   unitName?: string;
   ratioToBase?: number;
   vatRate?: number;
@@ -35,6 +36,9 @@ export interface OrderInput {
   note?: string;
   /** Hợp đồng mua mà đơn này thực hiện; phải của đúng nhà cung cấp và còn đang thực hiện. */
   contractId?: string;
+  /** Mua bằng ngoại tệ: mã tiền và tỷ giá; cùng có hoặc cùng không. */
+  currency?: string;
+  exchangeRate?: number;
   lines: OrderLineInput[];
   /** The updatedAt the editor loaded; a different one on the server means someone else saved first. */
   updatedAt?: string;
@@ -89,7 +93,7 @@ export function orderToApi({ lines, createdBy, createdById: _c, date, sentDate, 
 /** A đơn nhập without giá nhập: đơn giá and the money totals are null. */
 export function withoutPrices(o: ReturnType<typeof orderToApi>) {
   return {
-    ...o, totalValue: null, receivedValue: null, returnedValue: null, lines: o.lines.map((l) => ({ ...l, unitPrice: null })),
+    ...o, totalValue: null, receivedValue: null, returnedValue: null, lines: o.lines.map((l) => ({ ...l, unitPrice: null, unitPriceFx: null })),
     receipts: o.receipts.map((r) => ({ ...r, amount: null })),
     returns: o.returns.map((r) => ({ ...r, amount: null, lines: r.lines.map((l) => ({ ...l, amount: null })) })),
   };
@@ -107,7 +111,7 @@ export class PurchaseOrdersService {
 
   /** An order as the edit diff compares it: NCC by name, lines as "VT0000001 × 10 Cái @ 50.000 ₫ · VAT 8%". */
   private async described(tx: Tx, o: {
-    supplierId: string; date: Date | string; note: string | null; contractId?: string | null;
+    supplierId: string; date: Date | string; note: string | null; contractId?: string | null; currency?: string | null; exchangeRate?: unknown;
     lines: { productId: string; quantity: unknown; unitPrice: unknown; unitName?: string | null; vatRate?: unknown }[];
   }) {
     const [supplier, products, contract] = await Promise.all([
@@ -121,6 +125,7 @@ export class PurchaseOrdersService {
       date: typeof o.date === 'string' ? o.date : toDay(o.date),
       note: o.note,
       contract: contract?.code ?? null,
+      currency: o.currency ? `${o.currency}, tỷ giá ${Number(o.exchangeRate).toLocaleString('vi-VN')}` : null,
       lines: o.lines.map((l) => `${p.get(l.productId)?.code ?? l.productId} × ${Number(l.quantity)} ${l.unitName ?? p.get(l.productId)?.baseUnit ?? ''} @ ${vnd(l.unitPrice)} · VAT ${Number(l.vatRate ?? 0)}%`),
     };
   }
@@ -172,7 +177,7 @@ export class PurchaseOrdersService {
       const o = await tx.purchaseOrder.create({
         data: {
           code: await this.sequences.nextCode('DN', tx),
-          supplierId: input.supplierId, date: fromDay(input.date)!, note: input.note ?? null, contractId: input.contractId ?? null, status: 'NHAP', createdById: userId,
+          supplierId: input.supplierId, date: fromDay(input.date)!, note: input.note ?? null, contractId: input.contractId ?? null, currency: input.currency ?? null, exchangeRate: input.exchangeRate ?? null, status: 'NHAP', createdById: userId,
           lines: { create: lineRows(input.lines) },
         },
       });
@@ -200,12 +205,12 @@ export class PurchaseOrdersService {
       await tx.purchaseOrderLine.deleteMany({ where: { orderId: id } });
       await tx.purchaseOrder.update({
         where: { id },
-        data: { supplierId: input.supplierId, date: fromDay(input.date)!, note: input.note ?? null, contractId: input.contractId ?? null, lines: { create: lineRows(input.lines) } },
+        data: { supplierId: input.supplierId, date: fromDay(input.date)!, note: input.note ?? null, contractId: input.contractId ?? null, currency: input.currency ?? null, exchangeRate: input.exchangeRate ?? null, lines: { create: lineRows(input.lines) } },
       });
       const after = await this.described(tx, { ...input, note: input.note ?? null });
       await this.audit.log(tx, {
         action: 'purchase_order.update', entityType: 'PurchaseOrder', entityId: id, entityCode: o.code, summary: `Sửa đơn nhập hàng ${o.code}`,
-        changes: diff(before, after, { supplier: 'Nhà cung cấp', date: 'Ngày đặt', note: 'Diễn giải', contract: 'Hợp đồng', lines: 'Dòng hàng' }),
+        changes: diff(before, after, { supplier: 'Nhà cung cấp', date: 'Ngày đặt', note: 'Diễn giải', contract: 'Hợp đồng', currency: 'Loại tiền', lines: 'Dòng hàng' }),
       });
       return this.findOne(id, tx);
     });
@@ -386,6 +391,11 @@ export class PurchaseOrdersService {
     const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId } });
     if (!supplier) throw new BadRequestException('Nhà cung cấp không tồn tại');
     if (!input.lines.length) throw new BadRequestException('Thêm ít nhất một dòng hàng');
+    if (!!input.currency !== !!input.exchangeRate) throw new BadRequestException(input.currency ? `Nhập tỷ giá quy đổi ${input.currency} ra VND.` : 'Chọn loại tiền cho tỷ giá.');
+    for (const l of input.lines) {
+      if (!input.exchangeRate) l.unitPriceFx = undefined;
+      else if (l.unitPriceFx != null) l.unitPrice = Math.round(l.unitPriceFx * input.exchangeRate);
+    }
     const ids = [...new Set(input.lines.map((l) => l.productId))];
     const products = await tx.product.findMany({ where: { id: { in: ids } }, include: { unitConversions: true } });
     if (products.length !== ids.length) throw new BadRequestException('Có mặt hàng không tồn tại');
@@ -404,7 +414,7 @@ export class PurchaseOrdersService {
 
 function lineRows(lines: OrderLineInput[]) {
   return lines.map((l, i) => ({
-    productId: l.productId, quantity: l.quantity, unitPrice: l.unitPrice, receivedQuantity: 0, unitName: l.unitName ?? null,
+    productId: l.productId, quantity: l.quantity, unitPrice: l.unitPrice, unitPriceFx: l.unitPriceFx ?? null, receivedQuantity: 0, unitName: l.unitName ?? null,
     ratioToBase: l.ratioToBase ?? 1, vatRate: l.vatRate ?? 0, warehouseId: l.warehouseId ?? null, sortOrder: i,
   }));
 }

@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Injectable, NotFoundException, Param, Post, UseGuards } from '@nestjs/common';
-import { IsNumber, IsPositive, Matches } from 'class-validator';
+import { IsNumber, IsOptional, IsPositive, Matches } from 'class-validator';
 import { Prisma } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
@@ -12,7 +12,10 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceService } from '../../prisma/sequence.service.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
-import { CashVouchersService } from './cash-vouchers.module.js';
+import { CashVouchersService, FxPart } from './cash-vouchers.module.js';
+import { LedgerService } from '../accounting/ledger.service.js';
+import { assertFxCovers, fxBalance } from '../fx/fx-book.js';
+import { issueValue, roundFx } from '../fx/fx.rules.js';
 import { TRANSFER_IN_CATEGORY, TRANSFER_OUT_CATEGORY } from './transfer-categories.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -21,7 +24,9 @@ export class CashTransferDto {
   @Text(60) fromAccountId!: string;
   @Text(60) toAccountId!: string;
   @Matches(DAY, { message: 'Ngày phải có dạng YYYY-MM-DD' }) date!: string;
-  @IsNumber() @IsPositive({ message: 'Số tiền phải lớn hơn 0' }) amount!: number;
+  @IsNumber() @IsPositive({ message: 'Số tiền phải lớn hơn 0' }) amount!: number; // VND trả (mua ngoại tệ) hoặc VND thu về (bán)
+  /** Số nguyên tệ, khi quỹ đi hoặc quỹ nhận là quỹ ngoại tệ. */
+  @IsOptional() @IsNumber() @IsPositive({ message: 'Số ngoại tệ phải lớn hơn 0' }) fxAmount?: number;
   @OptionalText(500) description?: string;
 }
 
@@ -30,16 +35,18 @@ export class CancelTransferDto {
 }
 
 const INCLUDE = {
-  fromAccount: { select: { name: true } },
-  toAccount: { select: { name: true } },
+  fromAccount: { select: { name: true, currency: true } },
+  toAccount: { select: { name: true, currency: true } },
   outVoucher: { select: { code: true } },
   inVoucher: { select: { code: true } },
 } as const satisfies Prisma.CashTransferInclude;
+type Account = Prisma.CashAccountGetPayload<object>;
 type Row = Prisma.CashTransferGetPayload<{ include: typeof INCLUDE }>;
 
 export const transferToApi = (t: Row) => ({
   id: t.id, code: t.code, date: toDay(t.date)!, fromAccountId: t.fromAccountId, fromAccountName: t.fromAccount.name,
   toAccountId: t.toAccountId, toAccountName: t.toAccount.name, amount: t.amount.toNumber(), description: t.description,
+  fxAmount: t.fxAmount?.toNumber() ?? null, currency: t.fromAccount.currency ?? t.toAccount.currency, difference: t.difference.toNumber(),
   outVoucherCode: t.outVoucher.code, inVoucherCode: t.inVoucher.code, isCancelled: t.isCancelled, cancelReason: t.cancelReason,
 });
 
@@ -55,6 +62,7 @@ export class CashTransfersService {
     private readonly sequences: SequenceService,
     private readonly audit: AuditService,
     private readonly vouchers: CashVouchersService,
+    private readonly ledger: LedgerService,
   ) {}
 
   async list() {
@@ -89,25 +97,49 @@ export class CashTransfersService {
       if (!from || !from.isActive) throw new BadRequestException('Tài khoản chuyển đi không có hoặc đã ngừng dùng.');
       if (!to || !to.isActive) throw new BadRequestException('Tài khoản nhận không có hoặc đã ngừng dùng.');
       await this.ensureSystemData(tx);
+      const { out: outAmount, amount, fx, rate, difference } = await this.exchange(tx, dto, from, to, day);
+      const part = (a: { currency: string | null }): FxPart | undefined => (a.currency ? { amount: fx!, rate: rate(a === from ? outAmount : amount) } : undefined);
 
       const code = await this.sequences.nextCode('CT', tx);
       const note = `Chuyển tiền nội bộ ${code}: ${from.name} → ${to.name}${dto.description ? ` · ${dto.description}` : ''}`;
       // Chi trước: nếu quỹ đi không đủ tiền thì dừng ngay, chưa có gì ghi.
-      const out = await this.vouchers.createIn(tx, { kind: 'CHI', date: day, category: TRANSFER_OUT_CATEGORY, partnerType: 'KHAC', accountId: from.id, amount: dto.amount, description: note }, user);
-      const inn = await this.vouchers.createIn(tx, { kind: 'THU', date: day, category: TRANSFER_IN_CATEGORY, partnerType: 'KHAC', accountId: to.id, amount: dto.amount, description: note }, user);
+      const out = await this.vouchers.createIn(tx, { kind: 'CHI', date: day, category: TRANSFER_OUT_CATEGORY, partnerType: 'KHAC', accountId: from.id, amount: outAmount, description: note }, user, part(from));
+      const inn = await this.vouchers.createIn(tx, { kind: 'THU', date: day, category: TRANSFER_IN_CATEGORY, partnerType: 'KHAC', accountId: to.id, amount, description: note }, user, part(to));
       const t = await tx.cashTransfer.create({
         data: {
-          code, date: fromDay(day)!, fromAccountId: from.id, toAccountId: to.id, amount: dto.amount, description: dto.description ?? null,
+          code, date: fromDay(day)!, fromAccountId: from.id, toAccountId: to.id, amount, fxAmount: fx, difference, description: dto.description ?? null,
           outVoucherId: out.id, inVoucherId: inn.id, createdById: user.id,
         },
         include: INCLUDE,
       });
+      // Bán ngoại tệ: tiền về khác giá trị ghi sổ thì phần chênh lệch nằm ở 113, chuyển sang 515 / 635.
+      if (difference && (await this.ledger.isLedgerActive(tx, day))) {
+        await this.ledger.postEntry(tx, {
+          date: day, source: 'FX', refType: 'CashTransfer', refId: t.id, createdById: user.id, description: `Chênh lệch tỷ giá khi bán ngoại tệ ${code}`,
+          lines: difference > 0 ? [{ accountCode: '113', debit: difference }, { accountCode: '515', credit: difference }] : [{ accountCode: '635', debit: -difference }, { accountCode: '113', credit: -difference }],
+        });
+      }
       await this.audit.log(tx, {
         action: 'cash_transfer.create', entityType: 'CashTransfer', entityId: t.id, entityCode: code,
-        summary: `Chuyển tiền nội bộ ${code}: ${vnd(dto.amount)} từ ${from.name} sang ${to.name}`, related: [out.code, inn.code],
+        summary: `Chuyển tiền nội bộ ${code}: ${vnd(amount)}${fx ? ` (${fx.toLocaleString('vi-VN')} ${from.currency ?? to.currency})` : ''} từ ${from.name} sang ${to.name}`, related: [out.code, inn.code],
       });
       return transferToApi(t);
     });
+  }
+
+  /** Giá trị hai phiếu khi có quỹ ngoại tệ: mua thì theo số VND trả; bán thì xuất theo tỷ giá ghi sổ; cùng loại tiền thì mang giá trị ghi sổ sang. */
+  private async exchange(tx: Prisma.TransactionClient, dto: CashTransferDto, from: Account, to: Account, day: string) {
+    const currency = from.currency ?? to.currency;
+    if (!currency) return { out: dto.amount, amount: dto.amount, fx: null, rate: () => 0, difference: 0 };
+    if (from.currency && to.currency && from.currency !== to.currency) throw new BadRequestException('Đổi thẳng hai loại ngoại tệ chưa làm được: bán ra VND rồi mua loại kia.');
+    const fx = roundFx(dto.fxAmount ?? 0, currency);
+    if (fx <= 0) throw new BadRequestException(`Nhập số ${currency}.`);
+    const rate = (value: number) => value / fx;
+    if (!from.currency) return { out: dto.amount, amount: dto.amount, fx, rate, difference: 0 };
+    await tx.$queryRaw`SELECT "id" FROM "CashAccount" WHERE "id" = ${from.id} FOR UPDATE`;
+    await assertFxCovers(tx, from, day, fx);
+    const book = issueValue(fx, await fxBalance(tx, from, day));
+    return to.currency ? { out: book, amount: book, fx, rate, difference: 0 } : { out: book, amount: dto.amount, fx, rate, difference: dto.amount - book };
   }
 
   async cancel(id: string, reason: string | undefined, user: AuthUser) {
@@ -120,6 +152,7 @@ export class CashTransfersService {
       // Huỷ phiếu thu (quỹ nhận) trước: nếu quỹ nhận đã tiêu mất tiền thì bị chặn, chưa đụng tới quỹ đi.
       await this.vouchers.cancelIn(tx, t.inVoucherId, `Huỷ chuyển tiền nội bộ ${t.code}`, user);
       await this.vouchers.cancelIn(tx, t.outVoucherId, `Huỷ chuyển tiền nội bộ ${t.code}`, user);
+      await this.ledger.reverseEntriesFor(tx, 'CashTransfer', id, { date: toDay(t.date)!, createdById: user.id, description: `Huỷ chuyển tiền nội bộ ${t.code}` });
       const out = await tx.cashTransfer.update({ where: { id }, data: { isCancelled: true, cancelReason: reason ?? null, cancelledAt: new Date() }, include: INCLUDE });
       await this.audit.log(tx, {
         action: 'cash_transfer.cancel', entityType: 'CashTransfer', entityId: id, entityCode: t.code,

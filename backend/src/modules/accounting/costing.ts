@@ -120,13 +120,14 @@ export class CostingService {
   private async isStale(run: { month: string; createdAt: Date }): Promise<boolean> {
     const end = fromDay(monthRange(run.month).next)!;
     const after = { gt: run.createdAt };
-    const [voucher, bill, production, earlier] = await Promise.all([
+    const [allocation, voucher, bill, production, earlier] = await Promise.all([
+      this.prisma.costAllocation.findFirst({ where: { month: { lte: run.month }, OR: [{ createdAt: after }, { reversedAt: after }] }, select: { id: true } }),
       this.prisma.warehouseVoucher.findFirst({ where: { type: { not: 'CHUYEN' }, date: { lt: end }, OR: [{ createdAt: after }, { cancelledAt: after }] }, select: { id: true } }),
       this.prisma.purchaseBill.findFirst({ where: { date: { lt: end }, allocations: { some: {} }, OR: [{ createdAt: after }, { cancelledAt: after }] }, select: { id: true } }),
       this.prisma.journalEntry.findFirst({ where: { refType: 'ProductionOrder', date: { lt: end }, createdAt: after }, select: { id: true } }),
       this.prisma.costingRun.findFirst({ where: { month: { lt: run.month }, OR: [{ createdAt: after }, { reversedAt: after }] }, select: { id: true } }),
     ]);
-    return !!(voucher || bill || production || earlier);
+    return !!(allocation || voucher || bill || production || earlier);
   }
 
   /** Lý do không tính (hay huỷ) được giá của tháng; null = được. */
@@ -193,7 +194,7 @@ export class CostingService {
     });
     const orderIds = [...new Set([...vouchers.flatMap((v) => (v.productionOrderId ? [v.productionOrderId] : [])), ...productionEntries.map((e) => e.refId!)])];
     const [lsx, materials, orderLedger] = await Promise.all([
-      db.productionOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, status: true, productId: true, completeDate: true, producedQuantity: true, costs: { select: { amount: true } } } }),
+      db.productionOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, status: true, productId: true, completeDate: true, producedQuantity: true, costs: { where: { toCogs: false }, select: { amount: true } } } }),
       db.warehouseVoucherLine.findMany({
         where: { voucher: { productionOrderId: { in: orderIds }, type: 'XUAT', isCancelled: false } },
         select: { id: true, delta: true, unitCost: true, product: { select: { type: true, avgCost: true } }, voucher: { select: { productionOrderId: true, date: true } } },

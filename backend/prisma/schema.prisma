@@ -213,6 +213,7 @@ model Product {
   avgCost            Decimal          @default(0)
   vatRate            Decimal          @default(0)
   warrantyMonths     Int              @default(0)
+  costCoefficient    Decimal          @default(1) // hệ số phân bổ chi phí sản xuất chung
   origin             String?
   retailPrice        Decimal          @default(0)
   wholesalePrice     Decimal          @default(0)
@@ -394,6 +395,7 @@ model ProductionOrder {
 
   warehouseVouchers WarehouseVoucher[]
   costs             ProductionCost[]
+  piecework         PieceworkEntry[]
 }
 
 // Bộ phận của nhân viên — quyết định TK chi phí lương: quản lý → 642, bán hàng → 641, sản xuất trực tiếp → 154.
@@ -405,20 +407,136 @@ enum PayrollCenter {
 
 // Nhân viên hưởng lương. Mức lương đóng bảo hiểm = insuranceSalary, nếu trống thì lấy baseSalary.
 model Employee {
-  id              String        @id @default(uuid())
-  code            String        @unique // NV#####
+  id              String         @id @default(uuid())
+  code            String         @unique // NV#####
   name            String
-  center          PayrollCenter @default(QUAN_LY)
+  center          PayrollCenter  @default(QUAN_LY)
   baseSalary      Decimal // lương cơ bản tháng
-  allowance       Decimal       @default(0) // phụ cấp cố định tháng (tính thuế, không tính bảo hiểm)
+  allowance       Decimal        @default(0) // phụ cấp cố định tháng (tính thuế, không tính bảo hiểm)
   insuranceSalary Decimal? // lương đóng bảo hiểm; null = baseSalary
-  dependents      Int           @default(0) // số người phụ thuộc đã đăng ký
-  isActive        Boolean       @default(true)
+  dependents      Int            @default(0) // số người phụ thuộc đã đăng ký
+  isActive        Boolean        @default(true)
+  payType         PayType        @default(THANG)
+  taxMode         PayrollTaxMode @default(LUY_TIEN)
+  taxCode         String? // mã số thuế cá nhân
+  bankName        String?
+  bankAccount     String? // tài khoản nhận lương
   note            String?
-  createdAt       DateTime      @default(now())
+  createdAt       DateTime       @default(now())
 
-  payrollLines PayrollLine[]
-  advances     Advance[]
+  payrollLines    PayrollLine[]
+  advances        Advance[]
+  timesheetLines  TimesheetLine[]
+  piecework       PieceworkEntry[]
+  payrollPayments PayrollPaymentLine[]
+}
+
+// THANG: lương tháng theo ngày công. KHOAN: hưởng theo sản lượng (PieceworkEntry); baseSalary chỉ để đóng bảo hiểm, trả ngày phép, lễ.
+enum PayType {
+  THANG
+  KHOAN
+}
+
+// LUY_TIEN: có hợp đồng lao động từ 3 tháng, biểu luỹ tiến, có bảo hiểm. KHAU_TRU: vãng lai, khấu trừ một tỷ lệ cố định, không bảo hiểm.
+enum PayrollTaxMode {
+  LUY_TIEN
+  KHAU_TRU
+}
+
+// Phần tiền lương làm thêm giờ được miễn thuế TNCN.
+enum OvertimeTax {
+  MIEN_TOAN_BO
+  MIEN_PHAN_VUOT // chỉ phần trả cao hơn giờ làm bình thường
+  TINH_THUE
+}
+
+// Bảng chấm công một tháng. Có bảng thì lương tháng tính theo ngày công; nhân viên không có dòng thì hưởng đủ lương.
+model Timesheet {
+  period       String   @id // YYYY-MM
+  standardDays Decimal // ngày công chuẩn của tháng
+  updatedAt    DateTime @updatedAt
+  updatedBy    String
+
+  lines TimesheetLine[]
+}
+
+model TimesheetLine {
+  id         String    @id @default(uuid())
+  period     String
+  timesheet  Timesheet @relation(fields: [period], references: [period], onDelete: Cascade)
+  employeeId String
+  employee   Employee  @relation(fields: [employeeId], references: [id])
+  marks      Json // ký hiệu từng ngày trong tháng, "" = ngày nghỉ (timesheet.rules.ts)
+  otWeekday  Decimal   @default(0) // giờ làm thêm ngày thường
+  otWeekend  Decimal   @default(0)
+  otHoliday  Decimal   @default(0)
+
+  @@unique([period, employeeId])
+}
+
+// Lương khoán: một dòng sản lượng của nhân viên. Gắn lệnh sản xuất thì là nhân công trực tiếp của lệnh khi tính giá thành.
+model PieceworkEntry {
+  id                String           @id @default(uuid())
+  date              DateTime         @db.Date
+  employeeId        String
+  employee          Employee         @relation(fields: [employeeId], references: [id])
+  description       String
+  quantity          Decimal
+  unitPrice         Decimal
+  amount            Decimal
+  productionOrderId String?
+  productionOrder   ProductionOrder? @relation(fields: [productionOrderId], references: [id])
+  createdById       String
+  createdByName     String
+  createdAt         DateTime         @default(now())
+
+  @@index([date])
+  @@index([productionOrderId])
+}
+
+enum PayrollPaymentKind {
+  LUONG
+  BAO_HIEM
+  THUE_TNCN
+}
+
+// Chi lương (theo bảng lương, từng nhân viên), nộp bảo hiểm và kinh phí công đoàn, nộp thuế TNCN: mỗi lần một phiếu chi.
+model PayrollPayment {
+  id            String             @id @default(uuid())
+  kind          PayrollPaymentKind
+  period        String? // kỳ lương được chi (LUONG)
+  runId         String?
+  run           PayrollRun?        @relation(fields: [runId], references: [id], onDelete: SetNull)
+  date          DateTime           @db.Date
+  amount        Decimal
+  bhxh          Decimal            @default(0)
+  bhyt          Decimal            @default(0)
+  bhtn          Decimal            @default(0)
+  kpcd          Decimal            @default(0)
+  voucherId     String             @unique
+  voucher       CashVoucher        @relation("PayrollPaymentVoucher", fields: [voucherId], references: [id])
+  isCancelled   Boolean            @default(false)
+  cancelReason  String?
+  cancelledAt   DateTime?
+  createdById   String
+  createdByName String
+  createdAt     DateTime           @default(now())
+
+  lines PayrollPaymentLine[]
+
+  @@index([runId])
+  @@index([date])
+}
+
+model PayrollPaymentLine {
+  id         String         @id @default(uuid())
+  paymentId  String
+  payment    PayrollPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  employeeId String
+  employee   Employee       @relation(fields: [employeeId], references: [id])
+  amount     Decimal
+
+  @@index([paymentId])
 }
 
 // Tạm ứng nhân viên (TK 141), mã TU…. Chi tiền bằng một phiếu chi (Nợ 141 / Có tiền). Còn phải quyết toán = amount + chi thêm − đã chi tiêu − hoàn lại
@@ -492,18 +610,23 @@ model AdvanceSettlementLine {
 
 // Tham số tính lương — một dòng duy nhất, sửa ở Thiết lập lương (quy định đổi theo thời gian).
 model PayrollSettings {
-  id                 Int     @id @default(1)
-  bhxhEmployee       Decimal @default(8) // % người lao động
-  bhytEmployee       Decimal @default(1.5)
-  bhtnEmployee       Decimal @default(1)
-  bhxhEmployer       Decimal @default(17.5) // % doanh nghiệp (gồm 0,5% TNLĐ-BNN)
-  bhytEmployer       Decimal @default(3)
-  bhtnEmployer       Decimal @default(1)
-  kpcd               Decimal @default(2) // kinh phí công đoàn, doanh nghiệp đóng
-  socialCap          Decimal @default(50600000) // trần lương đóng BHXH, BHYT (20 × lương cơ sở)
-  unemploymentCap    Decimal @default(106200000) // trần lương đóng BHTN (20 × lương tối thiểu vùng)
-  personalDeduction  Decimal @default(15500000) // giảm trừ bản thân / tháng
-  dependentDeduction Decimal @default(6200000) // giảm trừ mỗi người phụ thuộc / tháng
+  id                 Int         @id @default(1)
+  bhxhEmployee       Decimal     @default(8) // % người lao động
+  bhytEmployee       Decimal     @default(1.5)
+  bhtnEmployee       Decimal     @default(1)
+  bhxhEmployer       Decimal     @default(17.5) // % doanh nghiệp (gồm 0,5% TNLĐ-BNN)
+  bhytEmployer       Decimal     @default(3)
+  bhtnEmployer       Decimal     @default(1)
+  kpcd               Decimal     @default(2) // kinh phí công đoàn, doanh nghiệp đóng
+  socialCap          Decimal     @default(50600000) // trần lương đóng BHXH, BHYT (20 × lương cơ sở)
+  unemploymentCap    Decimal     @default(106200000) // trần lương đóng BHTN (20 × lương tối thiểu vùng)
+  personalDeduction  Decimal     @default(15500000) // giảm trừ bản thân / tháng
+  dependentDeduction Decimal     @default(6200000) // giảm trừ mỗi người phụ thuộc / tháng
+  hoursPerDay        Decimal     @default(8)
+  prorateAllowance   Boolean     @default(true) // phụ cấp cũng tính theo ngày công
+  overtimeTax        OvertimeTax @default(MIEN_TOAN_BO)
+  flatTaxRate        Decimal     @default(10) // khấu trừ của lao động vãng lai
+  flatTaxThreshold   Decimal     @default(2000000) // từ mức chi trả này trong tháng mới khấu trừ
   brackets           Json // [{ upTo: số | null, rate: % }] biểu thuế luỹ tiến theo thu nhập tính thuế tháng
 }
 
@@ -516,18 +639,19 @@ model PayrollRun {
   createdBy   User     @relation("PayrollRunCreatedBy", fields: [createdById], references: [id])
   createdAt   DateTime @default(now())
 
-  lines PayrollLine[]
+  lines    PayrollLine[]
+  payments PayrollPayment[]
 }
 
 model PayrollLine {
-  id         String        @id @default(uuid())
+  id         String         @id @default(uuid())
   runId      String
-  run        PayrollRun    @relation(fields: [runId], references: [id], onDelete: Cascade)
+  run        PayrollRun     @relation(fields: [runId], references: [id], onDelete: Cascade)
   employeeId String
-  employee   Employee      @relation(fields: [employeeId], references: [id])
+  employee   Employee       @relation(fields: [employeeId], references: [id])
   center     PayrollCenter // chốt theo lúc tính lương
   gross      Decimal // tổng thu nhập: lương + phụ cấp + điều chỉnh tháng
-  adjustment Decimal       @default(0) // thưởng / phụ cấp phát sinh tháng này
+  adjustment Decimal        @default(0) // thưởng / phụ cấp phát sinh tháng này
   bhxhEe     Decimal
   bhytEe     Decimal
   bhtnEe     Decimal
@@ -538,6 +662,14 @@ model PayrollLine {
   bhytEr     Decimal
   bhtnEr     Decimal
   kpcd       Decimal
+  timePay    Decimal        @default(0) // lương theo thời gian (đã nhân ngày công)
+  allowance  Decimal        @default(0)
+  piecework  Decimal        @default(0)
+  overtime   Decimal        @default(0)
+  taxExempt  Decimal        @default(0) // làm thêm giờ được miễn thuế
+  deduction  Decimal        @default(0) // giảm trừ bản thân và người phụ thuộc
+  paidDays   Decimal? // null = kỳ này không chấm công
+  taxMode    PayrollTaxMode @default(LUY_TIEN)
 
   @@index([runId])
 }
@@ -562,7 +694,38 @@ model ProductionCost {
   createdBy     User               @relation("ProductionCostCreatedBy", fields: [createdById], references: [id])
   createdAt     DateTime           @default(now())
 
+  // Phần được phân bổ từ chi phí chung của tháng (không có bút toán riêng: tiền đã nằm ở 154).
+  allocationId String?
+  allocation   CostAllocation? @relation(fields: [allocationId], references: [id], onDelete: Cascade)
+  toCogs       Boolean         @default(false) // lệnh đã nghiệm thu, giá tức thời: phần phân bổ ghi thẳng vào 632, không vào giá nhập kho
+
   @@index([orderId])
+  @@index([allocationId])
+}
+
+enum AllocationCriterion {
+  VAT_TU
+  NHAN_CONG
+  SAN_LUONG
+  HE_SO
+}
+
+// Phân bổ nhân công và chi phí sản xuất chung của một tháng (đã tập hợp ở 154, chưa thuộc lệnh nào) cho các lệnh làm trong tháng.
+model CostAllocation {
+  id             String              @id @default(uuid())
+  month          String // YYYY-MM
+  labor          Decimal
+  overhead       Decimal
+  criterion      AllocationCriterion
+  createdById    String
+  createdByName  String
+  createdAt      DateTime            @default(now())
+  reversedAt     DateTime?
+  reversedByName String?
+
+  costs ProductionCost[]
+
+  @@index([month])
 }
 
 // ---------- Purchasing ----------
@@ -619,6 +782,9 @@ model PurchaseOrder {
   note         String?
   contractId   String? // hợp đồng mua mà đơn này thực hiện
   contract     Contract?           @relation(fields: [contractId], references: [id])
+  // Mua bằng ngoại tệ: mã tiền và tỷ giá quy đổi. Số tiền trên đơn vẫn là VND.
+  currency     String?
+  exchangeRate Decimal?
   sentDate     DateTime?           @db.Date
   receivedDate DateTime?           @db.Date
   cancelReason String?
@@ -642,6 +808,7 @@ model PurchaseOrderLine {
   product          Product       @relation(fields: [productId], references: [id])
   quantity         Decimal // in unitName
   unitPrice        Decimal // per unitName
+  unitPriceFx      Decimal? // đơn giá nguyên tệ khi đơn mua bằng ngoại tệ
   receivedQuantity Decimal       @default(0) // in unitName
   unitName         String? // null = base unit
   ratioToBase      Decimal       @default(1)
@@ -794,6 +961,7 @@ model Customer {
   contracts    Contract[]
   cashVouchers CashVoucher[]
   reminders    DebtReminder[]
+  autoMessages ReminderMessage[]
   collections  CollectionPlanLine[]
 }
 
@@ -1085,6 +1253,9 @@ model CashAccount {
   accountHolder  String?
   branch         String?
   openingBalance Decimal         @default(0) // số dư trước khi dùng phần mềm
+  // Quỹ ngoại tệ: mã tiền (USD…) và số nguyên tệ đầu kỳ. openingBalance vẫn là VND. Trống = quỹ VND.
+  currency       String?
+  fxOpening      Decimal         @default(0)
   // No stored balance: số dư = openingBalance + thu − chi of the phiếu chưa huỷ (CashAccountsService).
   sortOrder      Int             @default(0)
   note           String?
@@ -1164,6 +1335,13 @@ model CashVoucher {
   advance           Advance?           @relation("AdvanceVoucher")
   advanceSettlement AdvanceSettlement? @relation("AdvanceSettlementVoucher")
   assetDisposal     AssetDisposal?     @relation("AssetDisposalVoucher")
+  payrollPayment    PayrollPayment?    @relation("PayrollPaymentVoucher")
+  // Quỹ ngoại tệ: số nguyên tệ và tỷ giá ghi sổ (amount là VND). Phiếu đánh giá lại có fxAmount = 0.
+  fxAmount          Decimal?
+  fxRate            Decimal?
+  revaluationId     String?
+  revaluation       FxRevaluation?     @relation(fields: [revaluationId], references: [id])
+  fxDifferences     FxDifference[]
 
   @@index([salesOrderId])
   @@index([salesOrderDeliveryId])
@@ -1174,6 +1352,59 @@ model CashVoucher {
  * loại thu chi hệ thống, hạch toán qua TK 113 (tiền đang chuyển) nên số dư từng quỹ, sổ quỹ và sổ cái đều đúng như hai phiếu thường.
  * Huỷ chuyển tiền huỷ cả hai phiếu.
  */
+// Tỷ giá theo ngày (VND cho 1 đơn vị nguyên tệ).
+model ExchangeRate {
+  currency      String
+  date          DateTime @db.Date
+  rate          Decimal
+  updatedByName String
+  updatedAt     DateTime @default(now()) @updatedAt
+
+  @@id([currency, date])
+}
+
+// Đánh giá lại số dư ngoại tệ cuối kỳ: tiền (phiếu thu chi hệ thống) và công nợ (FxDifference), qua TK 413 rồi sang 515 / 635.
+model FxRevaluation {
+  id             String    @id @default(uuid())
+  date           DateTime  @db.Date
+  rates          Json // [{ currency, rate }]
+  gain           Decimal // lãi (+) / lỗ (−) thuần
+  createdById    String
+  createdByName  String
+  createdAt      DateTime  @default(now())
+  reversedAt     DateTime?
+  reversedByName String?
+
+  vouchers    CashVoucher[]
+  differences FxDifference[]
+
+  @@index([date])
+}
+
+// Chênh lệch tỷ giá của công nợ: khi thu, trả bằng ngoại tệ (voucherId) hoặc khi đánh giá lại (revaluationId). amount > 0 làm tăng số còn nợ.
+model FxDifference {
+  id            String         @id @default(uuid())
+  code          String         @unique
+  date          DateTime       @db.Date
+  partnerType   PartnerType
+  partnerId     String
+  ref           String // mã đơn bán hoặc đơn nhập
+  currency      String
+  fxAmount      Decimal
+  bookRate      Decimal // tỷ giá đang ghi sổ
+  rate          Decimal // tỷ giá lần này
+  amount        Decimal
+  voucherId     String?
+  voucher       CashVoucher?   @relation(fields: [voucherId], references: [id])
+  revaluationId String?
+  revaluation   FxRevaluation? @relation(fields: [revaluationId], references: [id])
+  isCancelled   Boolean        @default(false)
+  createdAt     DateTime       @default(now())
+
+  @@index([ref])
+  @@index([partnerId])
+}
+
 model CashTransfer {
   id            String      @id @default(uuid())
   code          String      @unique
@@ -1184,6 +1415,9 @@ model CashTransfer {
   toAccount     CashAccount @relation("TransferTo", fields: [toAccountId], references: [id])
   amount        Decimal
   description   String?
+  // Mua bán ngoại tệ: số nguyên tệ đổi chủ, và lãi (+) / lỗ (−) tỷ giá khi bán (đã ghi 515 / 635).
+  fxAmount      Decimal?
+  difference    Decimal     @default(0)
   outVoucherId  String      @unique
   outVoucher    CashVoucher @relation("TransferOut", fields: [outVoucherId], references: [id])
   inVoucherId   String      @unique
@@ -1291,6 +1525,7 @@ enum JournalSource {
   PAYROLL
   CLOSING
   CIT
+  FX
   MANUAL
   REVERSAL
 }
@@ -1386,6 +1621,7 @@ model FixedAsset {
   accumulated      Decimal          @default(0) // hao mòn luỹ kế đã ghi
   status           FixedAssetStatus @default(DANG_DUNG)
   disposedDate     DateTime?        @db.Date
+  department       String? // bộ phận đang dùng; đổi bằng phiếu điều chuyển
   note             String?
   createdById      String
   createdBy        User             @relation("FixedAssetCreatedBy", fields: [createdById], references: [id])
@@ -1393,6 +1629,72 @@ model FixedAsset {
 
   depreciations DepreciationEntry[]
   disposals     AssetDisposal[]
+  transfers     AssetTransfer[]
+  countLines    AssetCountLine[]
+}
+
+// Điều chuyển tài sản cố định giữa các bộ phận (DTS…). Không ghi sổ: chỉ đổi bộ phận và TK chi phí khấu hao từ tháng điều chuyển trở đi.
+model AssetTransfer {
+  id             String     @id @default(uuid())
+  code           String     @unique
+  assetId        String
+  asset          FixedAsset @relation(fields: [assetId], references: [id])
+  date           DateTime   @db.Date
+  fromDepartment String?
+  toDepartment   String
+  fromAccount    String
+  toAccount      String
+  reason         String?
+  isCancelled    Boolean    @default(false)
+  cancelReason   String?
+  cancelledAt    DateTime?
+  createdById    String
+  createdByName  String
+  createdAt      DateTime   @default(now())
+
+  @@index([assetId])
+}
+
+enum AssetCondition {
+  TOT // đang dùng tốt
+  HONG // hỏng, cần sửa hoặc thanh lý
+  KHONG_CAN // không còn cần dùng
+  MAT // không thấy tài sản
+}
+
+// Biên bản kiểm kê tài sản cố định (KTS…): chụp số sổ sách tại ngày kiểm kê và tình trạng thực tế. Không ghi sổ; mất, hỏng thì thanh lý từng tài sản.
+model AssetCount {
+  id            String    @id @default(uuid())
+  code          String    @unique
+  date          DateTime  @db.Date
+  members       String? // ban kiểm kê
+  note          String?
+  isCancelled   Boolean   @default(false)
+  cancelReason  String?
+  cancelledAt   DateTime?
+  createdById   String
+  createdByName String
+  createdAt     DateTime  @default(now())
+
+  lines AssetCountLine[]
+}
+
+model AssetCountLine {
+  id          String         @id @default(uuid())
+  countId     String
+  count       AssetCount     @relation(fields: [countId], references: [id], onDelete: Cascade)
+  sortOrder   Int
+  assetId     String? // null = tài sản thừa, chưa có trên sổ
+  asset       FixedAsset?    @relation(fields: [assetId], references: [id])
+  name        String
+  department  String?
+  cost        Decimal        @default(0)
+  accumulated Decimal        @default(0)
+  condition   AssetCondition
+  note        String?
+
+  @@index([countId])
+  @@index([assetId])
 }
 
 // Thanh lý, nhượng bán, ghi giảm một tài sản cố định. Bút toán (refType AssetDisposal): Nợ 214 hao mòn, Nợ 811 giá trị còn lại / Có 211 nguyên giá;
@@ -1720,11 +2022,57 @@ model DebtReminder {
   overdue        Decimal // trong đó quá hạn
   promisedDate   DateTime?       @db.Date // khách hẹn trả
   promisedAmount Decimal?
-  createdById    String
-  createdBy      User            @relation("DebtReminderCreatedBy", fields: [createdById], references: [id])
+  createdById    String? // null = nhắc tự động
+  createdBy      User?           @relation("DebtReminderCreatedBy", fields: [createdById], references: [id])
   createdAt      DateTime        @default(now())
 
   @@index([customerId, createdAt])
+}
+
+/**
+ * Nhắc nợ tự động: một dòng (id = 1). Kênh EMAIL dùng MailSettings; SMS và ZALO dùng tài khoản nhà cung cấp eSMS lưu ở đây.
+ */
+model ReminderSettings {
+  id           Int       @id @default(1)
+  enabled      Boolean   @default(false)
+  channel      String    @default("EMAIL") // EMAIL · SMS · ZALO
+  sendHour     Int       @default(9) // giờ Việt Nam
+  skipSunday   Boolean   @default(true)
+  daysBefore   Int       @default(0) // nhắc trước hạn; 0 = chỉ khi quá hạn
+  everyDays    Int       @default(7)
+  minAmount    Decimal   @default(0)
+  excluded     String[]  @default([]) // customerId không nhắc tự động
+  smsTemplate  String?
+  apiKey       String?
+  secretSealed String?
+  brandname    String?
+  oaId         String?
+  templateId   String?
+  zaloParams   Json      @default("[]") // [{ key: tên trường trong mẫu Zalo, field: trường dữ liệu }]
+  sandbox      Boolean   @default(true) // nhà cung cấp nhận nhưng không gửi, không tính phí
+  lastRunDay   DateTime? @db.Date
+  updatedAt    DateTime  @default(now()) @updatedAt
+}
+
+/** Từng tin nhắc nợ tự động và tin thử. SENDING = đã giữ chỗ, chưa biết kết quả. */
+model ReminderMessage {
+  id         String    @id @default(uuid())
+  at         DateTime  @default(now())
+  day        DateTime  @db.Date
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  channel    String
+  to         String
+  content    String
+  balance    Decimal
+  overdue    Decimal
+  status     String // SENDING · SENT · FAILED
+  error      String?
+  providerId String?
+  claimKey   String?   @unique // "ngày:khách": mỗi khách một tin tự động mỗi ngày
+  sentByName String
+
+  @@index([at])
 }
 
 /**

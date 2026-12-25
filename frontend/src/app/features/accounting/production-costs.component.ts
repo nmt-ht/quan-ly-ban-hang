@@ -14,6 +14,8 @@ import { isoDay } from '../../shared/period';
 import { DateInputDirective } from '../../shared/date-input/date-input.directive';
 import { newestFirst } from '../../shared/column-sort';
 import { ToastService } from '../../core/services/toast.service';
+import { CostAllocationComponent } from './cost-allocation.component';
+import { ProductionSheetComponent } from './production-sheet.component';
 
 const STATUS: Record<string, string> = { NHAP: 'Nháp', DANG_SAN_XUAT: 'Đang sản xuất', HOAN_TAT: 'Đã nghiệm thu' };
 const STATUS_BADGE: Record<string, string> = { NHAP: 'badge-muted', DANG_SAN_XUAT: 'badge-warning', HOAN_TAT: 'badge-success' };
@@ -26,21 +28,32 @@ function blankForm(): ProductionCostInput {
 @Component({
   selector: 'app-accounting-production-costs',
   standalone: true,
-  imports: [DateInputDirective, FormsModule, NavIconComponent, DataTableComponent, MoneyInputDirective, PaginationComponent],
+  imports: [CostAllocationComponent, ProductionSheetComponent, DateInputDirective, FormsModule, NavIconComponent, DataTableComponent, MoneyInputDirective, PaginationComponent],
   template: `
     <div class="page-header">
       <div>
         <h1>Giá thành sản xuất</h1>
         <p class="subtitle">Vật tư lấy từ phiếu xuất kho của lệnh. Nhân công và sản xuất chung nhập thêm ở đây (Nợ 154), rồi cộng vào giá thành khi nghiệm thu (Nợ 155 / Có 154).</p>
       </div>
-      @if (canAdd && !showForm()) {
+      @if (canAdd && !showForm() && tab() === 'orders') {
         <div class="toolbar">
           <button type="button" class="btn btn-primary" (click)="showForm.set(!showForm())"><app-nav-icon name="plus" />Nhập chi phí</button>
         </div>
       }
     </div>
 
-    @if (showForm() && canAdd) {
+    @if (!showForm()) {
+      <div class="filters-bar">
+        <div class="segmented" role="group" aria-label="Xem">
+          <button type="button" [attr.aria-pressed]="tab() === 'orders'" (click)="show('orders')">Từng lệnh</button>
+          <button type="button" [attr.aria-pressed]="tab() === 'allocate'" (click)="show('allocate')">Phân bổ chi phí chung</button>
+          <button type="button" [attr.aria-pressed]="tab() === 'sheet'" (click)="show('sheet')">Bảng tính theo tháng</button>
+        </div>
+      </div>
+    }
+    @if (tab() === 'allocate') { <app-cost-allocation /> }
+    @else if (tab() === 'sheet') { <app-production-sheet /> }
+    @else if (showForm() && canAdd) {
       <section class="card section-block" aria-labelledby="gt-form">
         <h2 id="gt-form" class="form-section-title">Nhập chi phí cho lệnh sản xuất</h2>
         <div class="form-grid-3">
@@ -76,6 +89,7 @@ function blankForm(): ProductionCostInput {
               <option value="214">214 — Hao mòn TSCĐ</option>
               <option value="242">242 — Chi phí trả trước</option>
             </select>
+            @if (form.creditAccount === '334') { <span class="hint">Lương xưởng đã có trong bảng lương thì dùng Phân bổ chi phí chung, không nhập lại ở đây.</span> }
           </div>
           <div class="field span-3">
             <label for="gt-desc">Diễn giải</label>
@@ -113,6 +127,7 @@ export class AccountingProductionCostsComponent {
   readonly rows = signal<ProductionCostRow[]>([]);
   readonly openOrders = computed(() => this.rows().filter((r) => r.status !== 'HOAN_TAT'));
   readonly showForm = signal(false);
+  readonly tab = signal<'orders' | 'allocate' | 'sheet'>('orders');
   readonly saving = signal(false);
   readonly money = formatVnd;
   readonly page = signal(1);
@@ -136,6 +151,11 @@ export class AccountingProductionCostsComponent {
   ];
 
   constructor() { this.load(); }
+
+  show(tab: 'orders' | 'allocate' | 'sheet') {
+    this.tab.set(tab);
+    if (tab === 'orders') void this.load();
+  }
 
   status(s: string) { return STATUS[s] ?? s; }
   totalCost(): number { return this.rows().reduce((s, r) => s + r.total, 0); }

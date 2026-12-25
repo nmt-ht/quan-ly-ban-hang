@@ -9,10 +9,11 @@ import { RequirePermissions } from '../../auth/permissions.decorator.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { diff } from '../../audit/audit.diff.js';
+import { roundFx } from '../fx/fx.rules.js';
 
 const ACCOUNT_FIELDS = {
   name: 'Tên', type: 'Tính chất', code: 'Mã', bankName: 'Ngân hàng', bankBin: 'Mã ngân hàng (VietQR)', accountNumber: 'Số tài khoản', accountHolder: 'Chủ tài khoản',
-  branch: 'Chi nhánh', openingBalance: 'Số dư đầu kỳ', sortOrder: 'Thứ tự', note: 'Ghi chú', isDefault: 'Mặc định', isActive: 'Đang dùng',
+  branch: 'Chi nhánh', openingBalance: 'Số dư đầu kỳ', currency: 'Loại tiền', fxOpening: 'Ngoại tệ đầu kỳ', sortOrder: 'Thứ tự', note: 'Ghi chú', isDefault: 'Mặc định', isActive: 'Đang dùng',
 };
 const CATEGORY_FIELDS = { name: 'Tên', partnerType: 'Đối tác', isDefault: 'Mặc định', isActive: 'Đang dùng' };
 import { OptionalText, Text } from '../../common/dto.js';
@@ -35,6 +36,9 @@ export class CashAccountDto {
   @OptionalText(100) accountHolder?: string;
   @OptionalText(100) branch?: string;
   @IsNumber() openingBalance!: number;
+  /** Quỹ ngoại tệ: mã tiền và số nguyên tệ đầu kỳ (openingBalance là giá trị VND của nó). */
+  @IsOptional() @Matches(/^(?!VND)[A-Z]{3}$/, { message: 'Loại tiền là mã 3 chữ cái khác VND, VD USD' }) currency?: string;
+  @IsOptional() @IsNumber() @Min(0) fxOpening?: number;
   @IsOptional() @IsInt() @Min(0) sortOrder?: number;
   @OptionalText(500) note?: string;
   @IsOptional() @IsBoolean() isDefault?: boolean;
@@ -64,7 +68,10 @@ export class CashAccountsService {
       this.prisma.cashAccount.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
       cashBalances(this.prisma),
     ]);
-    return accounts.map((a) => ({ ...a, balance: a.openingBalance.toNumber() + (moved.get(a.id) ?? 0) }));
+    const foreign = accounts.some((a) => a.currency)
+      ? await this.prisma.cashVoucher.groupBy({ by: ['accountId', 'kind'], where: { isCancelled: false, fxAmount: { not: null } }, _sum: { fxAmount: true } }) : [];
+    const fxOf = (id: string) => foreign.filter((f) => f.accountId === id).reduce((s, f) => s + (f.kind === 'THU' ? 1 : -1) * (f._sum.fxAmount?.toNumber() ?? 0), 0);
+    return accounts.map((a) => ({ ...a, fxBalance: a.currency ? roundFx(a.fxOpening.toNumber() + fxOf(a.id), a.currency) : null, balance: a.openingBalance.toNumber() + (moved.get(a.id) ?? 0) }));
   }
 
   private async one(id: string) {
@@ -79,6 +86,9 @@ export class CashAccountsService {
     const dup = dto.code && all.find((a) => a.id !== id && (a.code ?? '').toUpperCase() === dto.code!.toUpperCase());
     if (dup) throw new ConflictException(`Mã ${dto.code} đã dùng cho ${dup.name}`);
 
+    const currency = dto.currency ?? null;
+    if (old && old.currency !== currency && (await this.prisma.cashVoucher.count({ where: { accountId: old.id } }))) throw new BadRequestException('Tài khoản đã có phiếu thu chi nên không đổi loại tiền được. Lập tài khoản mới.');
+    if (currency && (dto.fxOpening ?? 0) > 0 !== dto.openingBalance > 0) throw new BadRequestException('Số dư đầu của quỹ ngoại tệ cần cả số ngoại tệ và giá trị VND.');
     const bank = dto.type === 'NGAN_HANG';
     const isActive = dto.isActive ?? true;
     const isDefault = !!dto.isDefault && isActive;
@@ -86,7 +96,7 @@ export class CashAccountsService {
       name: dto.name, type: dto.type, code: dto.code ?? null,
       bankName: bank ? (dto.bankName ?? null) : null, bankBin: bank ? (dto.bankBin ?? null) : null, accountNumber: bank ? (dto.accountNumber ?? null) : null,
       accountHolder: bank ? (dto.accountHolder ?? null) : null, branch: bank ? (dto.branch ?? null) : null,
-      openingBalance: dto.openingBalance, sortOrder: dto.sortOrder ?? 0, note: dto.note ?? null, isDefault, isActive,
+      openingBalance: dto.openingBalance, currency, fxOpening: currency ? (dto.fxOpening ?? 0) : 0, sortOrder: dto.sortOrder ?? 0, note: dto.note ?? null, isDefault, isActive,
     };
     const saved = await this.prisma.$transaction(async (tx) => {
       // "Chọn sẵn khi lập phiếu": one default account at most.

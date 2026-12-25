@@ -45,6 +45,7 @@ import { SearchOption, SearchSelectComponent } from '../../../shared/search-sele
 import { StatusStepsComponent } from '../../../shared/status-steps/status-steps.component';
 import { QuickSupplierDialogComponent } from '../../../shared/quick-create/quick-supplier-dialog.component';
 import { DateInputDirective } from '../../../shared/date-input/date-input.directive';
+import { CURRENCIES, fromFx, toFx } from '../../sales-orders/sales-order.rules';
 import { ToastService } from '../../../core/services/toast.service';
 
 type Mode = 'create' | 'edit' | 'view';
@@ -55,6 +56,7 @@ interface DraftLine {
   unitName: string; // '' = base unit
   quantity: number | null;
   unitPrice: number | null;
+  unitPriceFx: number | null; // đơn giá ngoại tệ; đơn giá VND tính theo tỷ giá
   vatRate: number;
   warehouseId: string;
   receivedQuantity: number;
@@ -68,7 +70,7 @@ interface UnitOption {
 
 const newKey = () => crypto.randomUUID();
 const emptyLine = (): DraftLine => ({
-  key: newKey(), productId: '', unitName: '', quantity: null, unitPrice: null, vatRate: 0, warehouseId: '', receivedQuantity: 0,
+  key: newKey(), productId: '', unitName: '', quantity: null, unitPrice: null, unitPriceFx: null, vatRate: 0, warehouseId: '', receivedQuantity: 0,
 });
 
 // Đơn nhập hàng as one accounting-style voucher screen (create / view / edit), laid out like
@@ -135,6 +137,9 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
   readonly note = signal('');
   // ---------- hợp đồng ----------
   readonly contractId = signal('');
+  readonly currency = signal(''); // '' = VND
+  readonly exchangeRate = signal<number | null>(null);
+  readonly currencies = CURRENCIES.filter((c) => c !== 'VND');
   /** Hợp đồng còn nhận được đơn của đối tác này (cộng hợp đồng đơn vốn đã gắn). */
   readonly contractOptions = computed<SearchOption[]>(() =>
     pickableContracts(this.data.contracts(), 'MUA', this.supplierId(), this.order()?.contractId).map((c) => ({
@@ -189,6 +194,8 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
         this.supplierId.set(o?.supplierId ?? preset);
         this.date.set(o ? o.date.slice(0, 10) : isoDay(new Date()));
         this.note.set(o?.note ?? '');
+        this.currency.set(o?.currency ?? '');
+        this.exchangeRate.set(o?.exchangeRate ?? null);
         this.contractId.set(o?.contractId ?? fromContract?.id ?? '');
         // "Gợi ý lập đơn nhập" (Tồn kho) hands over the lines to buy in history.state — nothing is saved until Lập đơn.
         const reorder = id ? [] : ((history.state as Partial<ReorderDraft> | null)?.reorder ?? []);
@@ -267,6 +274,7 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
       unitName: l.unitName ?? '',
       quantity: l.quantity,
       unitPrice: l.unitPrice,
+      unitPriceFx: l.unitPriceFx ?? null,
       vatRate: l.vatRate ?? 0,
       warehouseId: l.warehouseId ?? '',
       receivedQuantity: l.receivedQuantity,
@@ -279,6 +287,7 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
       productId: d.productId,
       quantity: d.quantity ?? 0,
       unitPrice: d.unitPrice ?? 0,
+      unitPriceFx: this.currency() && d.unitPriceFx != null ? d.unitPriceFx : undefined,
       receivedQuantity: d.receivedQuantity,
       unitName: d.unitName || undefined,
       ratioToBase: ratio !== 1 ? ratio : undefined,
@@ -344,6 +353,7 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
     const out: string[] = [];
     if (!this.supplierId()) out.push('Chọn nhà cung cấp');
     if (!this.date()) out.push('Chọn ngày đặt hàng');
+    if (this.currency() && !((this.exchangeRate() ?? 0) > 0)) out.push(`Nhập tỷ giá ${this.currency()}`);
     this.lines().forEach((l, i) => {
       if (l.productId && !((l.quantity ?? 0) > 0)) out.push(`Dòng ${i + 1}: nhập số lượng đặt`);
       if (!l.productId && (l.quantity ?? 0) > 0) out.push(`Dòng ${i + 1}: chọn hàng hoá`);
@@ -353,6 +363,28 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
   });
 
   // ---------- grid editing ----------
+  setCurrency(currency: string): void {
+    this.currency.set(currency);
+    if (!currency) this.exchangeRate.set(null);
+    this.lines.update((ls) => ls.map((l) => ({ ...l, unitPriceFx: null })));
+  }
+
+  setExchangeRate(rate: number | null): void {
+    this.exchangeRate.set(rate);
+    if ((rate ?? 0) > 0) this.lines.update((ls) => ls.map((l) => (l.unitPriceFx == null ? l : { ...l, unitPrice: fromFx(l.unitPriceFx, rate!) })));
+  }
+
+  setPriceFx(i: number, fx: number | null): void {
+    const rate = this.exchangeRate() ?? 0;
+    this.patch(i, { unitPriceFx: fx, ...(fx != null && rate > 0 ? { unitPrice: fromFx(fx, rate) } : {}) });
+  }
+
+  /** Gợi ý giá ngoại tệ của dòng đang có giá VND (giá mua gần nhất). */
+  fxOf(vnd: number | null): number | null {
+    const rate = this.exchangeRate() ?? 0;
+    return vnd && rate > 0 ? toFx(vnd, rate) : null;
+  }
+
   patch(i: number, change: Partial<DraftLine>): void {
     this.lines.update((ls) => ls.map((l, j) => (j === i ? { ...l, ...change } : l)));
   }
@@ -383,7 +415,7 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
     const after = this.units(l.productId).find((u) => u.value === unitName)?.ratio ?? 1;
     // Keep the price consistent with the new unit (1 Bó = 10 Cây → price × 10).
     const price = l.unitPrice !== null ? Math.round((l.unitPrice / before) * after) : null;
-    this.patch(i, { unitName, unitPrice: price });
+    this.patch(i, { unitName, unitPrice: price, unitPriceFx: null });
   }
 
   addLine(): void {
@@ -424,6 +456,8 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
       date: this.date(),
       note: this.note().trim(),
       contractId: this.effectiveContract(),
+      currency: this.currency() || undefined,
+      exchangeRate: this.currency() ? this.exchangeRate() ?? undefined : undefined,
       lines: this.validLines().map((l) => this.toLine(l)),
     };
     const id = this.id();
@@ -581,7 +615,7 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
   private baseline = '';
 
   private snapshot(): string {
-    return JSON.stringify([this.supplierId(), this.date(), this.note(), this.contractId(), this.lines().map(({ key, ...line }) => line)]);
+    return JSON.stringify([this.supplierId(), this.date(), this.note(), this.contractId(), this.currency(), this.exchangeRate(), this.lines().map(({ key, ...line }) => line)]);
   }
 
   hasUnsavedChanges(): boolean {

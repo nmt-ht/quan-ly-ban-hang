@@ -169,8 +169,9 @@ Một web service trên Render build giao diện Angular rồi phục vụ nó t
 | `SEED_DEMO` | không | `true` để nạp dữ liệu demo lần đầu; `false` cho DB dùng thật |
 | `DEMO_USER_PASSWORD` | khi `SEED_DEMO=true` | Mật khẩu các tài khoản demo (≥ 8 ký tự) |
 | `SENTRY_DSN`, `SENTRY_FRONTEND_DSN` | không | Báo lỗi máy chủ / trình duyệt; bỏ trống là tắt |
-| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` | không | Ảnh hàng hoá trên Cloudflare R2; thiếu một biến là tắt (ảnh vẫn lưu trong DB). Xem mục Ảnh hàng hoá trên R2 |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` | không | Ảnh hàng hoá và logo trên Cloudflare R2; thiếu một biến là tắt (ảnh vẫn lưu trong DB). Xem mục Ảnh hàng hoá trên R2 |
 | `LOGIN_LIMIT_IP`, `LOGIN_LIMIT_ACCOUNT` | không | Giới hạn số lần thử đăng nhập |
+| `REMINDER_POLL_MS` | không | Bao lâu kiểm tra lịch nhắc nợ tự động một lần (mặc định 5 phút) |
 
 Gói miễn phí của Render ngủ sau 15 phút không có truy cập; lần truy cập đầu tiên sau đó chờ khoảng một phút.
 
@@ -391,7 +392,9 @@ Giao hàng (Đợt 5): `src/modules/delivery/` — chuyến (lập, xếp đơn,
 
 Thu chi (Đợt 6): `src/modules/cash/` — phiếu thu / phiếu chi (lập = `voucher.create_receipt` / `voucher.create_payment`, huỷ = `voucher.cancel`; huỷ keeps the phiếu, marked huỷ). A phiếu tied to a khách hàng / NCC settles their công nợ: "Chọn tay" allocations must name that partner's own documents and may not exceed the phiếu; the rest goes to the earliest due khoản when công nợ is read. Số dư quỹ is not stored: each tài khoản tiền's balance = số dư đầu kỳ + thu − chi of the phiếu chưa huỷ (migration `dot6_derived_cash_balance` moved the old stored balances into số dư đầu kỳ).
 
-Pha 2 — VietQR, thông báo công nợ, nhắc nợ: **VietQR** tạo ngay trên trình duyệt theo chuẩn NAPAS/EMVCo (`frontend/src/app/shared/vietqr/vietqr.ts`, CRC16-CCITT; ảnh bằng gói `qrcode`, không gọi dịch vụ ngoài) từ `CashAccount.bankBin` (mã BIN 6 số, chọn ngân hàng ở Thu chi › Tài khoản tiền) + số tài khoản + số tiền + nội dung `KH… TT CONG NO`. **Thông báo công nợ** (Sổ chi tiết công nợ phải thu › "Thông báo công nợ"): in các chứng từ còn nợ, hạn, quá hạn, số cần thanh toán, bằng chữ và mã QR. **Nhắc nợ** (`/cong-no/nhac-no`; `src/modules/sales/reminders.ts`, `GET/POST /api/debt-reminders`, ghi cần `debt.remind`: CEO, Quản lý, Kế toán): khách quá hạn / đến hạn trong 7 ngày, tin soạn sẵn (sao chép, mở Zalo, gọi, SMS, email) kèm QR, ghi nhận kênh, ghi chú, hẹn trả; số nợ lúc nhắc lấy từ `ReceivablesService`. Gửi tự động (SMS brandname / Zalo OA) và hoá đơn điện tử chưa làm. Migration `20261024150000_p2_vietqr_debt_reminders`.
+Pha 2 — VietQR, thông báo công nợ, nhắc nợ: **VietQR** tạo ngay trên trình duyệt theo chuẩn NAPAS/EMVCo (`frontend/src/app/shared/vietqr/vietqr.ts`, CRC16-CCITT; ảnh bằng gói `qrcode`, không gọi dịch vụ ngoài) từ `CashAccount.bankBin` (mã BIN 6 số, chọn ngân hàng ở Thu chi › Tài khoản tiền) + số tài khoản + số tiền + nội dung `KH… TT CONG NO`. **Thông báo công nợ** (Sổ chi tiết công nợ phải thu › "Thông báo công nợ"): in các chứng từ còn nợ, hạn, quá hạn, số cần thanh toán, bằng chữ và mã QR. **Nhắc nợ** (`/cong-no/nhac-no`; `src/modules/sales/reminders.ts`, `GET/POST /api/debt-reminders`, ghi cần `debt.remind`: CEO, Quản lý, Kế toán): khách quá hạn / đến hạn trong 7 ngày, tin soạn sẵn (sao chép, mở Zalo, gọi, SMS, email) kèm QR, ghi nhận kênh, ghi chú, hẹn trả; số nợ lúc nhắc lấy từ `ReceivablesService`. Migration `20261024150000_p2_vietqr_debt_reminders`.
+
+**Nhắc nợ tự động** (`/cong-no/nhac-no-tu-dong`; `backend/src/modules/reminders/`, `/api/auto-reminders`): mỗi ngày gửi một tin cho khách quá hạn (hoặc sắp đến hạn) qua email, SMS brandname hoặc Zalo ZNS; bỏ qua khách vừa được nhắc, đang hẹn trả hoặc bị đánh dấu không nhắc. Email dùng Hệ thống › Email gửi đi. SMS và Zalo đi qua eSMS (khoá API lưu mã hoá), khách tự đăng ký brandname hoặc mẫu ZNS và trả phí tin; mã 100 của eSMS chỉ nghĩa là họ đã nhận yêu cầu. Bộ hẹn giờ chạy trong máy chủ: nếu Render ngủ, tin gửi khi máy chủ thức lại, từ giờ đã hẹn đến 20h. Chưa thử với tài khoản eSMS thật.
 
 </details>
 
@@ -437,9 +440,9 @@ Phân trang phía máy chủ (Pha 1.1, đợt 1 — đơn hàng bán): lúc đă
 <details>
 <summary><b>Ảnh hàng hoá trên Cloudflare R2</b></summary>
 
-Ảnh hàng hoá (Pha 1.2): có đủ 5 biến `R2_*` thì form hàng hoá thu nhỏ ảnh như cũ rồi gửi `POST /api/uploads/images` (`backend/src/storage/`, cần `product.create` hoặc `product.update`); máy chủ kiểm tra file (PNG / JPEG / WebP theo byte đầu, tối đa 8 MB), lưu vào bucket tại `<mã doanh nghiệp>/products/<uuid>.<đuôi>` và trả địa chỉ https để hàng hoá giữ. `GET /api/uploads/status` cho form biết kho ảnh bật hay chưa; chưa bật thì ảnh vẫn là data: URL trong DB như trước, nên bản chưa cấu hình không đổi gì. CSP `img-src` tự thêm nguồn của `R2_PUBLIC_URL`. Logo công ty **không** chuyển: in, PDF và favicon vẽ nó lên canvas, ảnh khác nguồn sẽ bị chặn trừ khi cấu hình CORS.
+Ảnh hàng hoá (Pha 1.2): có đủ 5 biến `R2_*` thì form hàng hoá thu nhỏ ảnh như cũ rồi gửi `POST /api/uploads/images` (`backend/src/storage/`, cần `product.create` hoặc `product.update`); máy chủ kiểm tra file (PNG / JPEG / WebP theo byte đầu, tối đa 8 MB), lưu vào bucket tại `<mã doanh nghiệp>/products/<uuid>.<đuôi>` và trả địa chỉ https để hàng hoá giữ. `GET /api/uploads/status` cho form biết kho ảnh bật hay chưa; chưa bật thì ảnh vẫn là data: URL trong DB như trước, nên bản chưa cấu hình không đổi gì. CSP `img-src` tự thêm nguồn của `R2_PUBLIC_URL`. Logo công ty tải lên sau khi bật R2 cũng nằm trong bucket (`<mã doanh nghiệp>/logo/`); máy chủ đọc lại và trả về dạng data: URL, nên in, PDF và favicon không cần cấu hình CORS.
 
-Lập một lần: Cloudflare › R2 › tạo bucket → bật địa chỉ công khai (tên miền riêng, hoặc r2.dev để thử) → tạo API token "Object Read & Write" chỉ cho bucket đó → điền 5 biến trên Render. Chuyển ảnh cũ: `npm run storage:migrate-images` (chỉ đếm) rồi `npm run storage:migrate-images -- --apply`; chạy mỗi doanh nghiệp một lần với `DATABASE_URL` và `TENANT_CODE` của nó, lặp lại an toàn. Chưa làm: xoá file trên R2 khi gỡ ảnh khỏi hàng hoá (file mồ côi, nhỏ; dọn tay hoặc đặt lifecycle rule).
+Lập một lần: Cloudflare › R2 › tạo bucket → bật địa chỉ công khai (tên miền riêng, hoặc r2.dev để thử) → tạo API token "Object Read & Write" chỉ cho bucket đó → điền 5 biến trên Render. Chuyển ảnh cũ: `npm run storage:migrate-images` (chỉ đếm) rồi `npm run storage:migrate-images -- --apply`; chạy mỗi doanh nghiệp một lần với `DATABASE_URL` và `TENANT_CODE` của nó, lặp lại an toàn. Dọn ảnh không còn dùng: `npm run storage:clean-images` (chỉ liệt kê) rồi `-- --apply` để xoá; chỉ xoá file quá 7 ngày mà không hàng hoá hay logo nào trỏ tới.
 
 </details>
 
@@ -493,9 +496,8 @@ Bật bằng **ngày bắt đầu ghi sổ** (Thiết lập › Thông tin doanh
 
 - Hoá đơn điện tử phát hành thật: máy chủ đã có hoá đơn gốc theo đợt giao, điều chỉnh và thay thế (chạy với nhà cung cấp giả lập). Giao diện hiện chỉ có **ghi nhận hoá đơn đã lập ngoài** (`/hoa-don-ban`). Còn thiếu giao diện cài đặt và phát hành, bộ chuyển đổi cho nhà cung cấp thật (MISA meInvoice…) và tài khoản kết nối.
 - Bán lẻ tại quầy (màn bán nhanh, hoá đơn gộp theo ngày cho khách không lấy hoá đơn): đã có kế hoạch trong `docs/plan-ban-le.md` (thư mục `docs/` không nằm trên repo), chưa làm. So sánh chức năng với MISA SME: `docs/so-sanh-MISA-SME.md`.
-- Gửi nhắc nợ tự động (SMS brandname, Zalo OA): cần chọn nhà cung cấp và tài khoản API.
-- Kế toán: giá xuất kho FIFO và đích danh, ngoại tệ, điều chuyển và kiểm kê tài sản cố định.
-- Ảnh hàng hoá có thể lưu trên Cloudflare R2 (tuỳ chọn, xem mục Ảnh hàng hoá trên R2); khi chưa cấu hình R2, ảnh và logo công ty vẫn lưu dạng data URL trong cơ sở dữ liệu.
+- Kế toán: giá xuất kho FIFO và đích danh. Ngoại tệ (`/ke-toan/ngoai-te`) chưa có hoá đơn mua dịch vụ bằng ngoại tệ, thuế nhập khẩu và đổi thẳng giữa hai ngoại tệ.
+- Ảnh hàng hoá có thể lưu trên Cloudflare R2 (tuỳ chọn, xem mục Ảnh hàng hoá trên R2); khi chưa cấu hình R2, ảnh và logo vẫn lưu dạng data URL trong cơ sở dữ liệu.
 - Link theo dõi đơn cho khách, ảnh xác nhận giao hàng (POD), ticket hỗ trợ.
 - Dữ liệu giả cho Kế toán: `node tools/seed-demo-accounting.mjs` (backend đang chạy, đã seed + seed demo; chỉ chạy với API localhost). Đi qua API như người dùng thật: bật sổ từ 01/01 năm nay, số dư đầu kỳ, mỗi tháng một đơn nhập có hoá đơn, hai đơn bán (một thu tiền ngay, một công nợ thu tháng sau), thu chi, hoá đơn điện / vận chuyển, lương từ tháng 3, khấu hao 2 TSCĐ, phân bổ 2 khoản trả trước, vài bút toán tay. Không kết chuyển, không đóng sổ, không tính thuế TNDN để bạn tự thử. Sổ đã có bút toán thì từ chối trừ khi thêm `--force`; muốn nạp lại sạch thì `prisma migrate reset` rồi seed + seed demo.
 - Dữ liệu demo được sinh bởi `node tools/gen-demo-data.mjs` (ra `backend/prisma/demo-data.json`) và nạp bằng `npm run prisma:seed:demo`; không dùng trên DB thật.

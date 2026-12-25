@@ -12,6 +12,8 @@ export interface OrderDraft {
   note?: string;
   /** Hợp đồng mua mà đơn này thực hiện (bỏ trống = không gắn). */
   contractId?: string;
+  currency?: string;
+  exchangeRate?: number;
   lines: PurchaseOrderLine[];
 }
 

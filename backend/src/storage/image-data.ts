@@ -31,3 +31,11 @@ export function parseImageDataUrl(dataUrl: string): ParsedImage {
   if (!mime || mime !== m[1]) throw new BadRequestException('Nội dung file không đúng là ảnh PNG, JPEG hoặc WebP');
   return { mime, ext: EXT[mime], bytes };
 }
+
+export interface StoredFile { key: string; size: number; modified: Date }
+
+/** Khoá các file không địa chỉ nào trong `urls` trỏ tới, đã nằm đó ít nhất `days` ngày. */
+export function unusedKeys(files: StoredFile[], urls: string[], publicBase: string, now: Date, days = 7): string[] {
+  const used = new Set(urls.map((u) => u.slice(publicBase.length + 1).split('?')[0]));
+  return files.filter((f) => !used.has(f.key) && now.getTime() - f.modified.getTime() >= days * 86_400_000).map((f) => f.key);
+}

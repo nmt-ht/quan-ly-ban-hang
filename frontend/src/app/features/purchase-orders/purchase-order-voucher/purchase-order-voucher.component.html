@@ -79,6 +79,22 @@
             }
           </div>
         }
+        @if (prices && (editable() || currency())) {
+          <div class="field">
+            <label for="v-currency">Loại tiền</label>
+            @if (editable()) {
+              <select id="v-currency" [ngModel]="currency()" (ngModelChange)="setCurrency($event)"><option value="">VND</option>@for (c of currencies; track c) { <option [value]="c">{{ c }}</option> }</select>
+            } @else { <p class="field-value">{{ currency() }}</p> }
+          </div>
+          @if (currency()) {
+            <div class="field">
+              <label for="v-rate">Tỷ giá @if (editable()) { <span class="required-mark">*</span> }</label>
+              @if (editable()) {
+                <input id="v-rate" type="number" min="0" step="any" class="num" [ngModel]="exchangeRate()" (ngModelChange)="setExchangeRate($event)" [attr.aria-invalid]="attempted() && !((exchangeRate() ?? 0) > 0) ? 'true' : null" />
+              } @else { <p class="field-value num">{{ (exchangeRate() ?? 0).toLocaleString('vi-VN') }}</p> }
+            </div>
+          }
+        }
         <div class="field span-2">
           <label for="v-note">Diễn giải</label>
           @if (editable()) {
@@ -159,7 +175,7 @@
                 <th scope="col" class="c-unit">ĐVT</th>
                 <th scope="col" class="c-num">Số lượng</th>
                 @if (prices) {
-                  <th scope="col" class="c-num">Đơn giá</th>
+                  <th scope="col" class="c-num">Đơn giá{{ currency() && editable() ? ' ' + currency() : '' }}</th>
                   <th scope="col" class="c-num">Thành tiền</th>
                   <th scope="col" class="c-vat">% Thuế GTGT</th>
                   <th scope="col" class="c-num">Tiền thuế GTGT</th>
@@ -211,7 +227,11 @@
                   </td>
                   @if (prices) {
                   <td class="c-num">
-                    @if (editable()) {
+                    @if (editable() && currency()) {
+                      <input type="number" min="0" step="0.01" class="num-input" [ngModel]="l.unitPriceFx" (ngModelChange)="setPriceFx(i, $event)" [placeholder]="fxOf(l.unitPrice) ?? ''"
+                        [attr.aria-label]="'Đơn giá ' + currency() + ' dòng ' + (i + 1)" />
+                      <span class="hint num">{{ (l.unitPrice ?? 0).toLocaleString('vi-VN') }} ₫</span>
+                    } @else if (editable()) {
                       <input type="text" appMoney [ngModel]="l.unitPrice" (ngModelChange)="patch(i, { unitPrice: $event })"
                         [attr.aria-label]="'Đơn giá dòng ' + (i + 1)" />
                     } @else { <span class="num">{{ (l.unitPrice ?? 0).toLocaleString('vi-VN') }}</span> }

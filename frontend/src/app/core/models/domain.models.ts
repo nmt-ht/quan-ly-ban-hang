@@ -191,6 +191,7 @@ export interface PurchaseOrderLine {
   id?: string; // set on lines read from the server (trả lại hàng mua names them)
   productId: string;
   quantity: number; // in unitName (defaults to the product's base unit)
+  unitPriceFx?: number | null; // đơn giá ngoại tệ khi đơn có loại tiền
   unitPrice: number; // per unitName — null at runtime when giá nhập is hidden from this role (only shown under seesPurchasePrices)
   receivedQuantity: number; // in unitName
   unitName?: string; // ordering in a conversion unit (e.g. Bó); undefined = base unit
@@ -205,6 +206,9 @@ export interface PurchaseOrder {
   supplierId: string;
   /** Hợp đồng mua mà đơn này thực hiện. */
   contractId?: string | null;
+  /** Mua bằng ngoại tệ: mã tiền và tỷ giá; các số tiền của đơn vẫn là VND. */
+  currency?: string;
+  exchangeRate?: number;
   date: string;
   status: PurchaseOrderStatus;
   /** null: chức vụ không được xem giá nhập (server ẩn; xem seesPurchasePrices). */
@@ -593,6 +597,10 @@ export interface CashAccount {
   accountHolder?: string;
   branch?: string;
   openingBalance?: number; // số dư trước khi dùng phần mềm
+  /** Quỹ ngoại tệ: mã tiền, số ngoại tệ đầu kỳ và hiện có. Vắng = quỹ VND. balance luôn là VND quy đổi. */
+  currency?: string;
+  fxOpening?: number;
+  fxBalance?: number;
   sortOrder?: number;
   note?: string;
   isDefault?: boolean; // chọn sẵn khi lập phiếu
@@ -623,6 +631,9 @@ export interface CashVoucher {
   accountId: string;
   amount: number;
   settledAmount: number;
+  /** Phiếu trên quỹ ngoại tệ: số ngoại tệ và tỷ giá ghi sổ (amount là VND). */
+  fxAmount?: number;
+  fxRate?: number;
   description?: string;
   /** Đối trừ "Chọn tay": số tiền trừ vào từng chứng từ (mã đơn). Phần còn lại đối trừ cũ nhất trước. */
   allocations?: CashAllocation[];
@@ -730,6 +741,7 @@ export type PayrollCenterKey = 'QUAN_LY' | 'BAN_HANG' | 'SAN_XUAT';
 export interface EmployeeView {
   id: string; code: string; name: string; center: PayrollCenterKey; baseSalary: number; allowance: number;
   insuranceSalary?: number; dependents: number; isActive: boolean; note?: string;
+  payType: 'THANG' | 'KHOAN'; taxMode: 'LUY_TIEN' | 'KHAU_TRU'; taxCode?: string; bankName?: string; bankAccount?: string;
 }
 /** upTo vắng = bậc cuối, không giới hạn (API bỏ giá trị null). */
 export interface TaxBracketView { upTo?: number | null; rate: number }
@@ -737,16 +749,22 @@ export interface PayrollParamsView {
   bhxhEmployee: number; bhytEmployee: number; bhtnEmployee: number;
   bhxhEmployer: number; bhytEmployer: number; bhtnEmployer: number; kpcd: number;
   socialCap: number; unemploymentCap: number; personalDeduction: number; dependentDeduction: number;
+  hoursPerDay: number; prorateAllowance: boolean; overtimeTax: 'MIEN_TOAN_BO' | 'MIEN_PHAN_VUOT' | 'TINH_THUE'; flatTaxRate: number; flatTaxThreshold: number;
   brackets: TaxBracketView[];
 }
 export interface PayrollRowView {
   employeeId: string; code: string; name: string; center: PayrollCenterKey; adjustment: number;
   gross: number; bhxhEe: number; bhytEe: number; bhtnEe: number; taxable: number; pit: number; net: number;
   bhxhEr: number; bhytEr: number; bhtnEr: number; kpcd: number;
+  timePay: number; allowance: number; piecework: number; overtime: number; taxExempt: number; deduction: number;
+  /** Trống = kỳ này không chấm công, hưởng đủ lương. */
+  paidDays?: number; missingTimesheet: boolean;
+  /** Chỉ có ở bảng đã chốt. */
+  paid?: number; bankName?: string; bankAccount?: string;
 }
 export interface PayrollTotals { gross: number; net: number; pit: number; employeeInsurance: number; employerCost: number }
 export interface PayrollSheetView { period: string; existing: boolean; rows: PayrollRowView[]; totals: PayrollTotals }
-export interface PayrollRunSummary extends PayrollTotals { id: string; period: string; date: string; employees: number }
+export interface PayrollRunSummary extends PayrollTotals { id: string; period: string; date: string; employees: number; paid: number }
 
 export interface ProductionCostRow {
   id: string; code: string; status: 'NHAP' | 'DANG_SAN_XUAT' | 'HOAN_TAT';
@@ -761,7 +779,7 @@ export interface PrepaidItemView {
 }
 export interface FixedAssetView {
   id: string; code: string; name: string; cost: number; accumulated: number;
-  usageStartDate: string; usefulLifeMonths: number; expenseAccount: string;
+  usageStartDate: string; usefulLifeMonths: number; expenseAccount: string; department?: string;
   status: 'DANG_DUNG' | 'DA_THANH_LY'; monthly: number; remaining: number; note?: string;
   lastPeriod?: string; // tháng đã trích khấu hao gần nhất
   disposal?: { date: string; reason: string; remaining: number; proceeds: number; vat: number; voucherCode?: string };

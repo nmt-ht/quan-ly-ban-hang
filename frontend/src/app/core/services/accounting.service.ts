@@ -8,13 +8,14 @@ import {
   AccountBookView, PartnerSummaryView, VatInputsView, VatOutputsView, VatSummaryView,
 } from '../models/books-vat.models';
 import { PartnerOpeningsView, StockBookView, StockSummaryView } from '../models/stock-book.models';
-import { CostingMethod, CostingOverview, CostingSheet } from '../models/costing.models';
+import { AllocationInput, AllocationView, CostingMethod, CostingOverview, CostingSheet, ProductionSheet } from '../models/costing.models';
 import { ClosingOverview, ClosingPreviewView } from '../models/closing.models';
 import { CitInput, CitOverview, CitPreview } from '../models/cit.models';
 import { FinancialNotesView, FinancialPositionView, IncomeStatementTt133View, JournalBookView } from '../models/statements.models';
 
 export interface EmployeeInput {
   name: string; center: PayrollCenterKey; baseSalary: number; allowance?: number; insuranceSalary?: number | null; dependents?: number; note?: string;
+  payType?: 'THANG' | 'KHOAN'; taxMode?: 'LUY_TIEN' | 'KHAU_TRU'; taxCode?: string; bankName?: string; bankAccount?: string;
 }
 
 export interface ProductionCostInput {
@@ -23,7 +24,10 @@ export interface ProductionCostInput {
 
 export interface PrepaidItemInput { name: string; cost: number; startDate: string; allocationMonths: number; expenseAccount?: string; fundingAccount?: string; note?: string }
 
-export interface FixedAssetInput { name: string; cost: number; usageStartDate: string; usefulLifeMonths: number; openingAccumulated?: number; expenseAccount?: string; note?: string }
+import { PayrollDue, PayrollPaymentInput, PayrollPaymentView, PieceworkInput, PieceworkRow, PieceworkView, PitView, TimesheetInput, TimesheetView } from '../models/payroll.models';
+import { AssetBookRow, AssetCountInput, AssetCountView, AssetTransferInput, AssetTransferView } from '../models/asset.models';
+
+export interface FixedAssetInput { name: string; cost: number; usageStartDate: string; usefulLifeMonths: number; openingAccumulated?: number; expenseAccount?: string; department?: string; note?: string }
 
 export interface AssetDisposalInput {
   date: string; reason: string; proceeds?: number; vatRate?: number; accountId?: string; buyerName?: string; buyerTaxCode?: string; invoiceSeries?: string; invoiceNo?: string;
@@ -201,6 +205,34 @@ export class AccountingService {
     return this.api.post<{ period: string; total: number; count: number }>('/accounting/assets/depreciate/undo', { period });
   }
 
+  assetTransfers() {
+    return this.api.get<AssetTransferView[]>('/accounting/asset-transfers');
+  }
+
+  transferAsset(dto: AssetTransferInput) {
+    return this.api.post<AssetTransferView>('/accounting/asset-transfers', dto);
+  }
+
+  cancelAssetTransfer(id: string, reason?: string) {
+    return this.api.post<AssetTransferView>(`/accounting/asset-transfers/${id}/cancel`, { reason });
+  }
+
+  assetCounts() {
+    return this.api.get<AssetCountView[]>('/accounting/asset-counts');
+  }
+
+  assetBook(date: string) {
+    return this.api.get<AssetBookRow[]>('/accounting/asset-counts/book?' + new URLSearchParams({ date }).toString());
+  }
+
+  createAssetCount(dto: AssetCountInput) {
+    return this.api.post<AssetCountView>('/accounting/asset-counts', dto);
+  }
+
+  cancelAssetCount(id: string, reason?: string) {
+    return this.api.post<AssetCountView>(`/accounting/asset-counts/${id}/cancel`, { reason });
+  }
+
   employees() {
     return this.api.get<EmployeeView[]>('/accounting/employees');
   }
@@ -241,8 +273,64 @@ export class AccountingService {
     return this.api.post<{ ok: boolean; reversed: number }>('/accounting/payroll/runs/' + period + '/cancel');
   }
 
+  timesheet(period: string) {
+    return this.api.get<TimesheetView>('/accounting/timesheets/' + period);
+  }
+
+  saveTimesheet(period: string, dto: TimesheetInput) {
+    return this.api.post<TimesheetView>('/accounting/timesheets/' + period, dto);
+  }
+
+  clearTimesheet(period: string) {
+    return this.api.delete<TimesheetView>('/accounting/timesheets/' + period);
+  }
+
+  piecework(period: string) {
+    return this.api.get<PieceworkView>('/accounting/piecework?' + new URLSearchParams({ period }).toString());
+  }
+
+  addPiecework(dto: PieceworkInput) {
+    return this.api.post<PieceworkRow>('/accounting/piecework', dto);
+  }
+
+  removePiecework(id: string) {
+    return this.api.delete<{ ok: boolean }>('/accounting/piecework/' + id);
+  }
+
+  payrollPayments() {
+    return this.api.get<{ payments: PayrollPaymentView[]; due: PayrollDue }>('/accounting/payroll-payments');
+  }
+
+  payPayroll(dto: PayrollPaymentInput) {
+    return this.api.post<PayrollPaymentView>('/accounting/payroll-payments', dto);
+  }
+
+  cancelPayrollPayment(id: string, reason?: string) {
+    return this.api.post<PayrollPaymentView>(`/accounting/payroll-payments/${id}/cancel`, { reason });
+  }
+
+  payrollPit(from: string, to: string) {
+    return this.api.get<PitView>('/accounting/payroll/pit?' + new URLSearchParams({ from, to }).toString());
+  }
+
   productionCosts() {
     return this.api.get<ProductionCostRow[]>('/accounting/production-costs');
+  }
+
+  costAllocations(month: string) {
+    return this.api.get<AllocationView>('/accounting/cost-allocations?month=' + month);
+  }
+
+  allocateCosts(dto: AllocationInput) {
+    return this.api.post<{ id: string; orders: number; toCogs: number; needsCosting: boolean }>('/accounting/cost-allocations', dto);
+  }
+
+  undoCostAllocation(id: string) {
+    return this.api.post<{ ok: boolean }>('/accounting/cost-allocations/' + id + '/undo');
+  }
+
+  productionSheet(month: string) {
+    return this.api.get<ProductionSheet>('/accounting/cost-allocations/sheet?month=' + month);
   }
 
   addProductionCost(dto: ProductionCostInput) {

@@ -1,0 +1,34 @@
+import { PayrollCenterKey } from './domain.models';
+
+export type AttendanceMark = '' | 'X' | 'N' | 'P' | 'L' | 'O' | 'K';
+
+export interface TimesheetLineView {
+  employeeId: string; code: string; name: string; center: PayrollCenterKey; payType: 'THANG' | 'KHOAN';
+  /** Nhân viên thêm sau khi bảng công đã lưu: đang tính đủ lương tháng. */
+  isNew: boolean;
+  marks: AttendanceMark[]; otWeekday: number; otWeekend: number; otHoliday: number;
+}
+export interface TimesheetView { period: string; days: number; saved: boolean; locked: boolean; standardDays: number; updatedBy?: string; lines: TimesheetLineView[] }
+export interface TimesheetInput { standardDays: number; lines: Pick<TimesheetLineView, 'employeeId' | 'marks' | 'otWeekday' | 'otWeekend' | 'otHoliday'>[] }
+
+export interface PieceworkInput { employeeId: string; date: string; description: string; quantity: number; unitPrice: number; productionOrderId?: string }
+export interface PieceworkRow extends PieceworkInput { id: string; employeeCode: string; employeeName: string; amount: number; orderCode?: string; createdBy: string }
+export interface PieceworkView { period: string; locked: boolean; rows: PieceworkRow[]; orders: { id: string; code: string; productName: string }[] }
+
+export type PayrollPaymentKind = 'LUONG' | 'BAO_HIEM' | 'THUE_TNCN';
+export interface PayrollPaymentInput {
+  kind: PayrollPaymentKind; date: string; accountId: string; period?: string; lines?: { employeeId: string; amount: number }[];
+  bhxh?: number; bhyt?: number; bhtn?: number; kpcd?: number; amount?: number;
+}
+export interface PayrollPaymentView {
+  id: string; kind: PayrollPaymentKind; period?: string; date: string; amount: number; bhxh: number; bhyt: number; bhtn: number; kpcd: number;
+  voucherCode: string; isCancelled: boolean; cancelReason?: string; createdBy: string; lines: { employeeId: string; code: string; name: string; amount: number }[];
+}
+export interface PayrollDue { bhxh: number; bhyt: number; bhtn: number; kpcd: number; pit: number }
+
+export interface PitSide { people: number; income: number; taxExempt: number; pit: number; withheldPeople: number; withheldIncome: number }
+export interface PitRow {
+  employeeId: string; code: string; name: string; taxCode?: string; taxMode: 'LUY_TIEN' | 'KHAU_TRU'; months: number;
+  gross: number; taxExempt: number; insurance: number; deduction: number; taxable: number; pit: number;
+}
+export interface PitView { from: string; to: string; periods: string[]; rows: PitRow[]; contract: PitSide; casual: PitSide; total: PitSide }

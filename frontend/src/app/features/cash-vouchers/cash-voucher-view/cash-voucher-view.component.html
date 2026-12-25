@@ -58,6 +58,7 @@
       <aside class="head-summary">
         <p class="summary-label">Số tiền</p>
         <p class="summary-total num" [class.cvv-strike]="v.isCancelled" [class.amt-pos]="!v.isCancelled && isThu()" [class.amt-neg]="!v.isCancelled && !isThu()">{{ signed(isThu() ? v.amount : -v.amount) }}</p>
+        @if (v.fxAmount) { <p class="summary-sub num">{{ v.fxAmount.toLocaleString('vi-VN') }} {{ account()?.currency }}, tỷ giá {{ (v.fxRate ?? 0).toLocaleString('vi-VN', { maximumFractionDigits: 2 }) }}</p> }
         <p class="summary-sub cvv-words">{{ words(v.amount) }}</p>
         @if (settlement(); as s) {
           <dl class="cvv-settle">
