@@ -3,7 +3,7 @@ import { ApiService, upsertById } from '../../core/api/api.service';
 import { DataStore } from '../../core/services/data-store.service';
 import { CashAccount, CashVoucher } from '../../core/models/domain.models';
 import {
-  AdvanceInput, AdvanceSettlementInput, AdvanceView, CashCountInput, CashCountView, CashFlowView, CashForecastView, CashTransferInput, CashTransferView, CollectionPlanInput, CollectionPlanView, CollectionSuggestion, CountResolution,
+  AdvanceInput, AdvanceSettlementInput, AdvanceView, CashCountInput, CashCountView, CashFlowMethod, CashFlowView, CashForecastView, CashTransferInput, CashTransferView, CollectionPlanInput, CollectionPlanView, CollectionSuggestion, CountResolution, CountSettlementInput, CountSettlementView,
   ForecastStep, PlannedCashInput, PlannedCashView, ReconciliationView, StatementRowInput,
 } from '../../core/models/cash-ops.models';
 
@@ -84,6 +84,19 @@ export class CashOpsService {
     return out;
   }
 
+  /** Xử lý tiếp phần thừa, thiếu đang treo: bồi thường, trả lại, hoặc vào chi phí, thu nhập khác. */
+  async settleCount(c: CashCountView, dto: CountSettlementInput) {
+    const out = await this.api.post<CashCountView>(`/cash-counts/${c.id}/settle`, dto);
+    await this.refreshCount(...out.settlements.map((s) => s.voucherCode));
+    return out;
+  }
+
+  async cancelCountSettlement(c: CashCountView, s: CountSettlementView, reason?: string) {
+    const out = await this.api.post<CashCountView>(`/cash-counts/${c.id}/settlements/${s.id}/cancel`, { reason });
+    if (s.voucherCode) await this.refreshCount(s.voucherCode);
+    return out;
+  }
+
   // ---------- tạm ứng nhân viên ----------
   advances() {
     return this.api.get<AdvanceView[]>('/advances');
@@ -143,8 +156,8 @@ export class CashOpsService {
   }
 
   // ---------- dự báo dòng tiền ----------
-  forecast(to: string, step: ForecastStep) {
-    return this.api.get<CashForecastView>('/cash-forecast?' + new URLSearchParams({ to, step }).toString());
+  forecast(to: string, step: ForecastStep, orders: boolean) {
+    return this.api.get<CashForecastView>('/cash-forecast?' + new URLSearchParams({ to, step, orders: String(orders) }).toString());
   }
 
   savePlanned(dto: PlannedCashInput, id?: string) {
@@ -173,7 +186,7 @@ export class CashOpsService {
   }
 
   // ---------- lưu chuyển tiền tệ ----------
-  cashFlow(from: string, to: string) {
-    return this.api.get<CashFlowView>('/accounting/cash-flow?' + new URLSearchParams({ from, to }).toString());
+  cashFlow(from: string, to: string, method: CashFlowMethod = 'direct') {
+    return this.api.get<CashFlowView>('/accounting/cash-flow?' + new URLSearchParams({ from, to, method }).toString());
   }
 }

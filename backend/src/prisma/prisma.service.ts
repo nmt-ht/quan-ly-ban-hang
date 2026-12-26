@@ -2,6 +2,7 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
+import { PG_OPTIONS, TRANSACTION } from './client-options.js';
 import { tenantStore } from '../platform/tenant.context.js';
 
 /**
@@ -13,7 +14,7 @@ import { tenantStore } from '../platform/tenant.context.js';
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   constructor(config: ConfigService) {
     const max = Number(config.get<string>('DATABASE_POOL_MAX')) || undefined;
-    super({ adapter: new PrismaPg({ connectionString: config.getOrThrow<string>('DATABASE_URL'), max }) });
+    super({ adapter: new PrismaPg({ connectionString: config.getOrThrow<string>('DATABASE_URL'), max, options: PG_OPTIONS }), transactionOptions: TRANSACTION });
     return new Proxy(this, {
       get(target, prop, receiver) {
         const store = tenantStore();

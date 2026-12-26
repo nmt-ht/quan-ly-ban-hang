@@ -42,10 +42,10 @@ export class AssetDisposalsService {
   async dispose(id: string, dto: DisposeDto, user: AuthUser) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "FixedAsset" WHERE "id" = ${id} FOR UPDATE`;
-      const a = await tx.fixedAsset.findUnique({ where: { id }, include: { depreciations: { orderBy: { period: 'desc' }, take: 1 } } });
+      const a = await tx.fixedAsset.findUnique({ where: { id }, include: { depreciations: { orderBy: { period: 'desc' }, take: 1 }, adjustments: { where: { isCancelled: false }, orderBy: { date: 'desc' }, take: 1, select: { date: true } } } });
       if (!a) throw new NotFoundException('Không tìm thấy tài sản.');
       if (a.status === 'DA_THANH_LY') throw new BadRequestException(`${a.code} đã thanh lý.`);
-      const day = await documentDay(tx, dto.date, `Thanh lý ${a.code}`, [['ngày đưa vào sử dụng', toDay(a.usageStartDate)]]);
+      const day = await documentDay(tx, dto.date, `Thanh lý ${a.code}`, [['ngày đưa vào sử dụng', toDay(a.usageStartDate)], ['ngày nâng cấp, đánh giá lại', toDay(a.adjustments[0]?.date ?? null)]]);
       const last = a.depreciations[0]?.period;
       if (last && last > day.slice(0, 7)) throw new BadRequestException(`${a.code} đã trích khấu hao đến tháng ${last.split('-').reverse().join('/')}: chọn ngày thanh lý từ tháng đó trở đi.`);
       const proceeds = Math.round(dto.proceeds ?? 0), vatRate = proceeds ? (dto.vatRate ?? 0) : 0, vat = Math.round((proceeds * vatRate) / 100);

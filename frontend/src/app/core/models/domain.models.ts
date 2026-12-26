@@ -781,7 +781,7 @@ export interface PrepaidItemView {
 export interface FixedAssetView {
   id: string; code: string; name: string; cost: number; accumulated: number;
   usageStartDate: string; usefulLifeMonths: number; expenseAccount: string; department?: string;
-  status: 'DANG_DUNG' | 'DA_THANH_LY'; monthly: number; remaining: number; note?: string;
+  status: 'DANG_DUNG' | 'DA_THANH_LY'; monthly: number; monthsLeft: number; remaining: number; note?: string;
   lastPeriod?: string; // tháng đã trích khấu hao gần nhất
   disposal?: { date: string; reason: string; remaining: number; proceeds: number; vat: number; voucherCode?: string };
 }

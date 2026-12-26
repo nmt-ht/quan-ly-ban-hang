@@ -67,10 +67,10 @@ export function dashboard({ data, cost, debt, showProfit, showPurchases, showSto
     .filter((o) => o.status !== 'HUY' && o.receivedValue > 0 && o.deliveredDate)
     .flatMap((o) => {
       const got = o.lines.flatMap((l, i) => ((l.receivedQuantity ?? 0) && l.quantity ? [{ i, qty: l.receivedQuantity ?? 0 }] : []));
-      const back = (o.returns ?? []).filter((r) => !r.isCancelled).map((r) => entry(o, r.date, -r.amount,
+      const back = o.returns.map((r) => entry(o, r.date, -r.amount,
         r.lines.flatMap((rl) => { const i = o.lines.findIndex((l) => l.id === rl.orderLineId); return i < 0 ? [] : [{ i, qty: rl.quantity }]; }), true));
       // Giảm giá hàng bán: doanh thu goes down on the phiếu's date; no goods move, so no cost.
-      const allowed = (o.allowances ?? []).filter((a) => !a.isCancelled).map((a) => entry(o, a.date, -a.amount, [], true));
+      const allowed = o.allowances.map((a) => entry(o, a.date, -a.amount, [], true));
       return [entry(o, o.deliveredDate!, o.receivedValue, got, false), ...back, ...allowed];
     });
   const current = sales.filter((s) => inRange(s.date, range));
@@ -189,7 +189,7 @@ export function dashboard({ data, cost, debt, showProfit, showPurchases, showSto
 
   // ---------- dòng tiền ----------
   // Chuyển tiền nội bộ chỉ đổi chỗ tiền, không phải thu hay chi.
-  const vs = data.cashVouchers().filter((v) => !v.isCancelled && !TRANSFER_CATEGORY_NAMES.has(v.category) && inRange(v.date, range));
+  const vs = data.cashVouchers().filter((v) => !TRANSFER_CATEGORY_NAMES.has(v.category) && inRange(v.date, range));
   const thu = vs.filter((v) => v.kind === 'THU').reduce((s, v) => s + v.amount, 0);
   const chi = vs.filter((v) => v.kind === 'CHI').reduce((s, v) => s + v.amount, 0);
   const accounts = data.cashAccounts().filter((a) => a.isActive !== false).map((a) => ({ id: a.id, name: a.name, balance: a.balance }));
@@ -198,11 +198,11 @@ export function dashboard({ data, cost, debt, showProfit, showPurchases, showSto
   // ---------- 12 tháng gần nhất (đến tháng của ngày cuối kỳ) ----------
   // Giá trị nhập = hàng nhận theo đơn nhập, theo giá nhập (chưa thuế), on the phiếu nhập kho's date. Older phiếu only
   // name their đơn in the lý do ("Nhập hàng theo đơn DN…").
-  const receipts = data.warehouseVouchers()
-    .filter((v) => v.type === 'NHAP' && !v.isCancelled && (!!v.purchaseOrderId || /theo đơn DN\d+/.test(v.reason ?? '')))
+  const receipts = data.purchaseReceipts()
+    .filter((v) => !!v.purchaseOrderId || /theo đơn DN\d+/.test(v.reason ?? ''))
     .map((v) => ({ date: v.date.slice(0, 10), value: v.lines.reduce((s, l) => s + (l.unitPrice ?? 0) * l.quantity, 0) }));
   const thuOf = (r: { from: string; to: string }) =>
-    data.cashVouchers().filter((v) => !v.isCancelled && v.kind === 'THU' && !TRANSFER_CATEGORY_NAMES.has(v.category) && inRange(v.date, r)).reduce((s, v) => s + v.amount, 0);
+    data.cashVouchers().filter((v) => v.kind === 'THU' && !TRANSFER_CATEGORY_NAMES.has(v.category) && inRange(v.date, r)).reduce((s, v) => s + v.amount, 0);
   const purchasesOf = (r: { from: string; to: string }) => Math.round(receipts.filter((x) => inRange(x.date, r)).reduce((s, x) => s + x.value, 0));
   const lastMonth = to.slice(0, 7);
   const months = Array.from({ length: 12 }, (_, i) => {

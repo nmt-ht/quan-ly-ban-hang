@@ -63,6 +63,7 @@ export function indicatorOf(account: string, amount: number): string {
     case '711': return amount > 0 ? '06' : '07';
     case '811': return '07';
     case '515': return '25';
+    case '2411': case '2412': case '2413': return '21';
     case '211': case '214': return amount < 0 ? '21' : '22';
     case '413': return '61'; // đánh giá lại quỹ ngoại tệ, không phải dòng tiền của hoạt động nào
     case '411': return amount > 0 ? '31' : '32';

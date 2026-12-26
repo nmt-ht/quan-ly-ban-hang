@@ -6,6 +6,21 @@ export interface AssetTransferView {
   isCancelled: boolean; cancelReason?: string; createdBy: string;
 }
 
+export type AssetAdjustmentKind = 'NANG_CAP' | 'DANH_GIA_LAI';
+
+/** Nâng cấp gửi `amount`; đánh giá lại gửi `cost`, `accumulated`. */
+export interface AssetAdjustmentInput {
+  assetId: string; kind: AssetAdjustmentKind; date: string; reason: string; amount?: number; cost?: number; accumulated?: number; remainingMonths?: number; counterAccount?: string;
+}
+
+export interface AssetAdjustmentView {
+  id: string; code: string; assetId: string; assetCode: string; assetName: string; kind: AssetAdjustmentKind; date: string; reason: string;
+  fromCost: number; toCost: number; fromAccumulated: number; toAccumulated: number; fromMonths: number; toMonths: number;
+  /** Trống = chi phí nâng cấp đã ghi vào 211 từ hoá đơn mua. */
+  counterAccount?: string;
+  isCancelled: boolean; cancelReason?: string; createdBy: string;
+}
+
 export type AssetCondition = 'TOT' | 'HONG' | 'KHONG_CAN' | 'MAT';
 
 export interface AssetBookRow { assetId: string; code: string; name: string; department?: string; cost: number; accumulated: number; remaining: number;

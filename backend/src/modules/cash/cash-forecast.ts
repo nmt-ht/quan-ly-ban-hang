@@ -13,9 +13,12 @@ import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { ReceivablesService } from '../sales/receivables.service.js';
 import { PayablesService } from '../purchasing/payables.service.js';
+import { orderFacts, withTotals } from '../sales/order-facts.js';
+import { receivedValueOf, totalValueOf } from '../purchasing/purchase-order.rules.js';
+import { groupBy } from '../../common/group-by.js';
 import { cashBalances } from './cash-catalog.module.js';
 import { loanShape, principalAt, principalMoves } from '../accounting/loan.rules.js';
-import { ForecastItem, ForecastStep, buildForecast, interestPlan, occurrences, payableItems, receivableItems } from './cash-forecast.rules.js';
+import { ForecastItem, ForecastStep, buildForecast, interestPlan, occurrences, openOrderItems, payableItems, receivableItems } from './cash-forecast.rules.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const STEPS: ForecastStep[] = ['day', 'week', 'month'];
@@ -35,7 +38,7 @@ const toApi = (i: CashForecastItem) => ({
 });
 
 /**
- * Dự báo dòng tiền (as MISA): số dư các quỹ và tài khoản hôm nay, cộng nợ phải thu, trừ nợ phải trả theo ngày đến hạn, cộng trừ các khoản tự nhập
+ * Dự báo dòng tiền (as MISA): số dư các quỹ và tài khoản hôm nay, cộng nợ phải thu, trừ nợ phải trả theo ngày đến hạn (và đơn hàng chưa giao, chưa nhận nếu chọn), cộng trừ các khoản tự nhập
  * (lương, tiền thuê…). Chỉ đọc: không lập chứng từ, không ghi sổ.
  */
 @Injectable()
@@ -47,17 +50,18 @@ export class CashForecastService {
     private readonly audit: AuditService,
   ) {}
 
-  async forecast(toQ?: string, stepQ?: string) {
+  async forecast(toQ?: string, stepQ?: string, withOrders = false) {
     const today = vnDay();
     const to = toQ || addDays(today, 30);
     if (!DAY.test(to) || to < today || to > addDays(today, MAX_DAYS)) throw new BadRequestException('Chọn ngày cuối dự báo từ hôm nay đến một năm tới.');
     const step = (stepQ || 'week') as ForecastStep;
     if (!STEPS.includes(step)) throw new BadRequestException('Kỳ dự báo phải là ngày, tuần hoặc tháng.');
 
-    const [accounts, moved, debtors, suppliers, own, expected, loans] = await Promise.all([
+    const [accounts, moved, debtors, suppliers, own, expected, loans, orders] = await Promise.all([
       this.prisma.cashAccount.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }), cashBalances(this.prisma),
       this.receivables.rows(today), this.payables.rows(today), this.prisma.cashForecastItem.findMany({ orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] }), this.expected(today),
       this.prisma.loan.findMany({ where: { isCancelled: false }, include: { entries: true } }),
+      withOrders ? this.openOrders(today) : [],
     ]);
     const balances = accounts.map((a) => ({ id: a.id, name: a.name, isActive: a.isActive, balance: a.openingBalance.toNumber() + (moved.get(a.id) ?? 0) }));
 
@@ -69,6 +73,8 @@ export class CashForecastService {
       if (r.unscheduled > 0) overdue.push({ code: c.code, name: c.name, amount: r.unscheduled });
     }
     for (const s of suppliers) items.push(...payableItems(s, today));
+    const prepaid = new Map([...debtors, ...suppliers].map((r) => [r.partnerId, r.prepaid]));
+    for (const p of orders) items.push(...openOrderItems({ ...p, prepaid: prepaid.get(p.partnerId) ?? 0 }, p.sign, today));
     for (const o of own) {
       const amount = (o.kind === 'THU' ? 1 : -1) * o.amount.toNumber();
       for (const date of occurrences({ date: toDay(o.date)!, monthly: o.monthly, untilDate: toDay(o.untilDate) }, today, to)) {
@@ -84,10 +90,39 @@ export class CashForecastService {
     }
     const opening = balances.reduce((s, a) => s + a.balance, 0);
     return {
-      today, to, step, opening, accounts: balances.filter((a) => a.isActive || a.balance).map(({ isActive: _a, ...a }) => a), ...buildForecast(opening, items, today, to, step),
+      today, to, step, orders: withOrders, opening, accounts: balances.filter((a) => a.isActive || a.balance).map(({ isActive: _a, ...a }) => a), ...buildForecast(opening, items, today, to, step),
       unscheduled: { total: overdue.reduce((s, o) => s + o.amount, 0), customers: overdue.sort((a, b) => b.amount - a.amount) },
       planned: own.map(toApi),
     };
+  }
+
+  /**
+   * Phần chưa giao của đơn bán và chưa nhận của đơn mua đã gửi, theo từng khách và nhà cung cấp. Ngày thu: ngày khách cần hàng (không có thì hôm nay) cộng số
+   * ngày được nợ, hoặc hạn ghi trên đơn. Đơn mua không ghi ngày hẹn giao nên coi như nhận hôm nay.
+   */
+  private async openOrders(today: string) {
+    const later = (d: string | null) => (d && d > today ? d : today);
+    const open = await this.prisma.salesOrder.findMany({ where: { status: { notIn: ['HUY', 'HOAN_THANH', 'TRA_TOAN_BO'] }, closedDate: null }, select: { id: true } });
+    const [sales, purchases] = await Promise.all([
+      open.length ? orderFacts(this.prisma, open.map((o) => o.id)) : [],
+      this.prisma.purchaseOrder.findMany({ where: { status: { in: ['DA_GUI_NCC', 'NHAN_MOT_PHAN'] } }, include: { lines: true, supplier: { select: { code: true, name: true, creditDays: true } } } }),
+    ]);
+    const customers = new Map((await this.prisma.customer.findMany({ where: { id: { in: [...new Set(sales.map((o) => o.customerId))] } }, select: { id: true, code: true, name: true, creditDays: true } })).map((c) => [c.id, c]));
+    const out: { partnerId: string; code: string; name: string; sign: 1 | -1; orders: { ref: string; date: string; amount: number }[] }[] = [];
+    for (const [partnerId, mine] of groupBy(sales.map(withTotals), (o) => o.customerId)) {
+      const c = customers.get(partnerId)!;
+      out.push({ partnerId, code: c.code, name: c.name, sign: 1, orders: mine.map((o) => ({ ref: o.code, date: o.dueDate ?? addDays(later(o.neededByDate), c.creditDays), amount: Math.max(0, o.totalOrder - o.receivedValue) })) });
+    }
+    for (const [partnerId, mine] of groupBy(purchases, (o) => o.supplierId)) {
+      const s = mine[0].supplier;
+      out.push({
+        partnerId, code: s.code, name: s.name, sign: -1, orders: mine.map((o) => {
+          const lines = o.lines.map((l) => ({ quantity: l.quantity.toNumber(), unitPrice: l.unitPrice.toNumber(), receivedQuantity: l.receivedQuantity.toNumber(), vatRate: l.vatRate.toNumber() }));
+          return { ref: o.code, date: addDays(later(toDay(o.date)), s.creditDays), amount: Math.max(0, totalValueOf(lines) - receivedValueOf(lines)) };
+        }),
+      });
+    }
+    return out;
   }
 
   /**
@@ -150,8 +185,8 @@ export class CashForecastController {
 
   @RequirePermissions('voucher.view', 'debt.view')
   @Get()
-  forecast(@Query('to') to?: string, @Query('step') step?: string) {
-    return this.svc.forecast(to?.trim() || undefined, step?.trim() || undefined);
+  forecast(@Query('to') to?: string, @Query('step') step?: string, @Query('orders') orders?: string) {
+    return this.svc.forecast(to?.trim() || undefined, step?.trim() || undefined, orders === 'true');
   }
 
   @RequirePermissions('voucher.create_payment')

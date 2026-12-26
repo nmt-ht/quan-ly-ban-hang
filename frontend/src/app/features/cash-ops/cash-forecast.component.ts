@@ -17,7 +17,7 @@ import { CashOpsService } from './cash-ops.service';
 
 const HORIZONS = [{ days: 30, label: '30 ngày' }, { days: 90, label: '3 tháng' }, { days: 180, label: '6 tháng' }, { days: 365, label: '1 năm' }];
 const STEPS: { value: ForecastStep; label: string }[] = [{ value: 'day', label: 'Ngày' }, { value: 'week', label: 'Tuần' }, { value: 'month', label: 'Tháng' }];
-const BASIS: Record<ForecastItemView['basis'], string> = { HAN: 'Đến hạn', HEN: 'Khách hẹn', KE_HOACH: 'Kế hoạch thu nợ', QUA_HAN: 'Quá hạn, trả ngay', TU_NHAP: 'Khoản dự kiến' };
+const BASIS: Record<ForecastItemView['basis'], string> = { HAN: 'Đến hạn', HEN: 'Khách hẹn', KE_HOACH: 'Kế hoạch thu nợ', QUA_HAN: 'Quá hạn, trả ngay', TU_NHAP: 'Khoản dự kiến', DON_HANG: 'Đơn chưa giao, chưa nhận' };
 const GROUP: Record<ForecastItemView['group'], string> = { PHAI_THU: 'Thu nợ khách hàng', PHAI_TRA: 'Trả nhà cung cấp', KHAC: 'Thu, chi khác' };
 /** Nợ quá hạn chưa có ngày thu: chỉ hiện các khách nợ nhiều nhất, xem đủ ở Phân tích tuổi nợ. */
 const OVERDUE_SHOWN = 10;
@@ -33,7 +33,7 @@ const blank = (): PlannedCashInput => ({ kind: 'CHI', date: isoDay(new Date()), 
     <div class="page-header">
       <div>
         <h1>Dự báo dòng tiền</h1>
-        <p class="subtitle">Tiền đang có, cộng nợ khách sắp trả, trừ nợ phải trả và các khoản dự kiến. Chưa tính đơn hàng chưa giao.</p>
+        <p class="subtitle">Tiền đang có, cộng nợ khách sắp trả, trừ nợ phải trả và các khoản dự kiến.</p>
       </div>
       @if (!form()) {
         <div class="toolbar">
@@ -98,6 +98,7 @@ const blank = (): PlannedCashInput => ({ kind: 'CHI', date: isoDay(new Date()), 
           @for (s of steps; track s.value) { <button type="button" [attr.aria-pressed]="step() === s.value" (click)="setStep(s.value)">{{ s.label }}</button> }
         </div>
         <button type="button" class="filter-toggle" [attr.aria-pressed]="detail()" (click)="detail.set(!detail())">Xem từng khoản</button>
+        <button type="button" class="filter-toggle" [attr.aria-pressed]="orders()" (click)="toggleOrders()">Tính cả đơn chưa giao, chưa nhận</button>
       </div>
 
       @if (data(); as d) {
@@ -111,6 +112,10 @@ const blank = (): PlannedCashInput => ({ kind: 'CHI', date: isoDay(new Date()), 
         </dl>
         @if (d.firstNegative) {
           <p class="form-note text-danger" role="status">Theo dự báo, từ ngày {{ day(d.firstNegative) }} tiền không đủ chi. Thu nợ sớm hơn hoặc hẹn lại ngày trả nhà cung cấp.</p>
+        }
+
+        @if (d.orders) {
+          <p class="hint">Đơn bán: thu vào ngày khách cần hàng cộng số ngày được nợ. Đơn mua: coi như nhận hàng hôm nay, trả sau số ngày được nợ. Tiền trả trước đã trừ ra.</p>
         }
 
         @if (detail()) {
@@ -213,6 +218,7 @@ export class CashForecastComponent {
   readonly days = signal(30);
   readonly step = signal<ForecastStep>('week');
   readonly detail = signal(false);
+  readonly orders = signal(true);
   readonly data = signal<CashForecastView | null>(null);
   readonly exporting = signal(false);
   private seq = 0;
@@ -258,12 +264,17 @@ export class CashForecastComponent {
     void this.load();
   }
 
+  toggleOrders() {
+    this.orders.set(!this.orders());
+    void this.load();
+  }
+
   async load() {
     const seq = ++this.seq;
     const end = new Date();
     end.setDate(end.getDate() + this.days());
     try {
-      const d = await this.svc.forecast(isoDay(end), this.step());
+      const d = await this.svc.forecast(isoDay(end), this.step(), this.orders());
       if (seq === this.seq) this.data.set(d);
     } catch (e) { this.toast.error(errorText(e)); }
   }

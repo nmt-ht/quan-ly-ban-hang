@@ -92,6 +92,8 @@ export interface VatInputRow {
   taxable: number;
   vat: number;
   buckets: TaxBucket[];
+  cashPaid: number; // phần đã trả bằng tiền mặt
+  cashWarning: boolean; // từ mức phải chuyển khoản mà có trả tiền mặt
 }
 
 export interface VatUninvoicedRow {
@@ -112,6 +114,7 @@ export interface VatInputsView {
   totals: { taxable: number; vat: number };
   uninvoiced: VatUninvoicedRow[];
   uninvoicedVat: number;
+  cashWarnings: { count: number; vat: number };
 }
 
 export interface VatSummaryView {

@@ -19,9 +19,12 @@ import {
   ListPrice, LsxState, PriceSource, SALE_TYPE_LABEL, belowMinPrice, STATUS_LABEL, SaleLine, canCancel, canClose, canDeliver, canEdit, deriveStatus, lineDiscount, lineRemaining,
   foreignCurrency, linesNeedingLsx, orderTotals, priceFor, receivedValueOf, round4, saleTypeIssue,
 } from './sales-order.rules.js';
-import { SalesOrderPageQuery, orderWhere, pageOf } from './sales-order-page.js';
+import { SnapshotCache } from '../../common/snapshot-cache.js';
+import { type PageOrder, SalesOrderPageQuery, orderWhere, pageOf } from './sales-order-page.js';
+import { orderFacts, orderFactsWithMoves, withTotals } from './order-facts.js';
 import { ProductionOrderPageQuery, productionPageOf } from './production-order-page.js';
 import { lockOrderFor, orderVisibleTo } from './order-access.js';
+import { inOrderOf } from '../../common/paging.js';
 import { assertOpenPeriod, documentDay } from '../../common/period-lock.js';
 import { activeWhere, forCustomer, giftsFor, lineDiscountFor, orderDiscountFor, toRule } from '../pricing/promotion.rules.js';
 import { sliceCalc } from './invoice.rules.js';
@@ -202,6 +205,9 @@ export function lsxToApi({ createdBy, createdById: _c, createdAt, startDate, com
 
 @Injectable()
 export class SalesService {
+  /** Đơn of the last few bộ lọc, so turning the page or typing in Tìm kiếm does not read them all again. */
+  private readonly listed = new SnapshotCache<PageOrder[]>(3);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sequences: SequenceService,
@@ -270,17 +276,23 @@ export class SalesService {
 
   /** Danh sách đơn hàng bán theo trang (Pha 1.1), see sales-order-page.ts. */
   async page(user: AuthUser, q: SalesOrderPageQuery) {
+    const filters = [this.visibleTo(user), orderWhere(q)].filter((w) => Object.keys(w).length);
     const [rows, customers, products, users] = await Promise.all([
-      this.prisma.salesOrder.findMany({ where: { AND: [this.visibleTo(user), orderWhere(q)] }, include: ORDER_INCLUDE }),
+      this.listed.get(this.prisma, JSON.stringify(filters), async () => {
+        const ids = filters.length ? (await this.prisma.salesOrder.findMany({ where: { AND: filters }, select: { id: true } })).map((o) => o.id) : undefined;
+        return (await orderFacts(this.prisma, ids)).map(withTotals);
+      }),
       this.prisma.customer.findMany({ select: { id: true, code: true, name: true, companyName: true, phone: true } }),
       this.prisma.product.findMany({ select: { id: true, code: true, name: true, crossRefCode: true } }),
       this.prisma.user.findMany({ select: { email: true, name: true } }),
     ]);
-    return pageOf(rows.map(orderToApi), q, {
+    const page = pageOf(rows, q, {
       customers: new Map(customers.map((c) => [c.id, c])),
       products: new Map(products.map((p) => [p.id, p])),
       users: new Map(users.map((u) => [u.email, u.name])),
     }, vnDay());
+    const full = await this.prisma.salesOrder.findMany({ where: { id: { in: page.rows.map((o) => o.id) } }, include: ORDER_INCLUDE });
+    return { ...page, rows: inOrderOf(page.rows, full).map(orderToApi) };
   }
 
   /**
@@ -317,9 +329,9 @@ export class SalesService {
     return rows.filter((o) => o.lines.some((l) => Math.round((Number(l.quantity) - Number(l.receivedQuantity)) * 1e4) > 0)).length;
   }
 
+  /** Every order, whoever sells it, for báo cáo. */
   async allOrders() {
-    const rows = await this.prisma.salesOrder.findMany({ include: ORDER_INCLUDE, orderBy: [{ orderDate: 'desc' }, { code: 'desc' }] });
-    return rows.map(orderToApi);
+    return (await orderFactsWithMoves(this.prisma, { cancelledToo: true })).map(withTotals);
   }
 
   async orderFor(id: string, user: AuthUser) {

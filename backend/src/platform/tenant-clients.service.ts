@@ -1,3 +1,4 @@
+import { PG_OPTIONS, TRANSACTION } from '../prisma/client-options.js';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
@@ -27,7 +28,7 @@ export class TenantClientsService implements OnModuleDestroy {
 
   private async open(code: string, url: string): Promise<PrismaClient> {
     const max = Number(process.env.TENANT_POOL_MAX) || 3;
-    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max }) });
+    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max, options: PG_OPTIONS }), transactionOptions: TRANSACTION });
     await client.$connect();
     await this.sequences.syncWithExistingCodes(client);
     this.logger.log(`Mở kết nối doanh nghiệp ${code}`);

@@ -21,6 +21,7 @@ describe('chứng từ kho', () => {
     expect(sourceOf(voucher({ type: 'XUAT', salesOrderId: 'so1' }), data)).toEqual({ label: 'Chứng từ bán hàng', code: 'DH0000001', link: ['/don-hang', 'so1'] });
     expect(sourceOf(voucher({ reason: 'Nhập kho theo đơn DN0000001' }), data)).toEqual({ label: 'Đơn mua hàng', code: 'DN0000001', link: ['/mua-hang', 'po1'] });
     expect(sourceOf(voucher({ type: 'XUAT', reason: 'Xuất vật tư LSX0000001' }), data)).toMatchObject({ label: 'Lệnh sản xuất', link: ['/san-xuat', 'x1'] });
+    expect(sourceOf(voucher({ reason: 'Tháo dỡ Bàn (cũ) (TD0000001)' }), data)).toEqual({ label: 'Lắp ráp, tháo dỡ', code: 'TD0000001', link: ['/kho/lap-rap'] });
     expect(sourceOf(voucher({ reason: 'Nhập trả về chuyến CH0000001' }), data)).toMatchObject({ label: 'Chuyến giao hàng', link: ['/giao-hang', 't1'] });
   });
 

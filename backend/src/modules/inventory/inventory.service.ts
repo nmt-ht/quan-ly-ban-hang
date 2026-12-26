@@ -7,7 +7,10 @@ import { AuditService } from '../../audit/audit.service.js';
 import { assertOpenPeriod, documentDay } from '../../common/period-lock.js';
 import { AuthUser } from '../../auth/auth.service.js';
 import { StocktakeService } from './stocktake.js';
-import { VoucherLookups, WarehouseVoucherPageQuery, relatedWhere, voucherPageOf, voucherWhere } from './warehouse-voucher-page.js';
+import { SnapshotCache } from '../../common/snapshot-cache.js';
+import { jsonRows } from '../../common/json-rows.js';
+import { inOrderOf } from '../../common/paging.js';
+import { type PageVoucher, pageVouchers, VoucherLookups, WarehouseVoucherPageQuery, relatedWhere, voucherPageOf } from './warehouse-voucher-page.js';
 
 /** Who lập / huỷ a phiếu: id for createdBy, permissions for stock.overdraw. */
 export type StockActor = Pick<AuthUser, 'id' | 'permissions'>;
@@ -45,6 +48,7 @@ export interface VoucherInput {
   salesOrderId?: string;
   productionOrderId?: string;
   deliveryTripId?: string;
+  assemblyId?: string;
 }
 
 export const VOUCHER_PREFIX: Record<WarehouseVoucherType, string> = { NHAP: 'PNK', XUAT: 'PXK', CHUYEN: 'PCK', KIEM_KE: 'PKK' };
@@ -94,6 +98,9 @@ export const withoutLinePrices = <V extends { lines: { unitPrice?: unknown }[] }
  */
 @Injectable()
 export class InventoryService {
+  /** Phiếu of the last few bộ lọc: turning the page does not read them all again. */
+  private readonly listed = new SnapshotCache<PageVoucher[]>(3);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sequences: SequenceService,
@@ -128,15 +135,18 @@ export class InventoryService {
 
   /** Danh sách phiếu kho theo trang (Pha 1.1), see warehouse-voucher-page.ts. Without `prices` giá nhập is left out first. */
   async page(q: WarehouseVoucherPageQuery, prices: boolean) {
-    const [rows, products, warehouses, users, po, so, lsx, trips] = await Promise.all([
-      this.prisma.warehouseVoucher.findMany({ where: voucherWhere(q), include: INCLUDE }),
+    // Mã of the chứng từ gốc: only the sort by that column reads them.
+    const codes = { where: q.sort === 'source' ? {} : { id: '' }, select: { id: true, code: true } };
+    const [rows, products, warehouses, users, po, so, lsx, trips, assemblies] = await Promise.all([
+      this.listed.get(this.prisma, JSON.stringify([q.cancelled, q.from, q.to, q.createdBy, q.productId, prices]), () => pageVouchers(this.prisma, q, prices)),
       this.prisma.product.findMany({ select: { id: true, code: true, name: true } }),
       this.prisma.warehouse.findMany({ select: { id: true, name: true } }),
       this.prisma.user.findMany({ select: { email: true, name: true } }),
-      this.prisma.purchaseOrder.findMany({ select: { id: true, code: true } }),
-      this.prisma.salesOrder.findMany({ select: { id: true, code: true } }),
-      this.prisma.productionOrder.findMany({ select: { id: true, code: true } }),
-      this.prisma.deliveryTrip.findMany({ select: { id: true, code: true } }),
+      this.prisma.purchaseOrder.findMany(codes),
+      this.prisma.salesOrder.findMany(codes),
+      this.prisma.productionOrder.findMany(codes),
+      this.prisma.deliveryTrip.findMany(codes),
+      this.prisma.assembly.findMany(codes),
     ]);
     const lk: VoucherLookups = {
       products: new Map(products.map((p) => [p.id, p])),
@@ -145,10 +155,12 @@ export class InventoryService {
       docs: new Map([
         ...po.map((d) => [d.id, `Đơn nhập hàng ${d.code}`] as const), ...so.map((d) => [d.id, `Đơn hàng bán ${d.code}`] as const),
         ...lsx.map((d) => [d.id, `Lệnh sản xuất ${d.code}`] as const), ...trips.map((d) => [d.id, `Chuyến giao hàng ${d.code}`] as const),
+        ...assemblies.map((d) => [d.id, `Lắp ráp, tháo dỡ ${d.code}`] as const),
       ]),
     };
-    const api = rows.map(voucherToApi).map((v) => (prices ? v : withoutLinePrices(v)));
-    return voucherPageOf(api, q, lk);
+    const page = voucherPageOf(rows, q, lk);
+    const full = await this.prisma.warehouseVoucher.findMany({ where: { id: { in: page.rows.map((v) => v.id) } }, include: INCLUDE });
+    return { ...page, rows: inOrderOf(page.rows, full).map(voucherToApi).map((v) => (prices ? v : withoutLinePrices(v))) };
   }
 
   /** Số phiếu kho and số dòng chứng từ (đơn nhập, đơn bán, chuyến) per kho over the whole history — Thiết lập › Kho. */
@@ -231,7 +243,7 @@ export class InventoryService {
         type, date: fromDay(input.date)!, warehouseId, targetWarehouseId: target ?? null,
         reason: input.reason ?? null, note: input.note ?? null, createdById: actor.id,
         purchaseOrderId: input.purchaseOrderId ?? null, salesOrderId: input.salesOrderId ?? null,
-        productionOrderId: input.productionOrderId ?? null, deliveryTripId: input.deliveryTripId ?? null,
+        productionOrderId: input.productionOrderId ?? null, deliveryTripId: input.deliveryTripId ?? null, assemblyId: input.assemblyId ?? null,
         lines: { create: rows },
       },
     });
@@ -253,7 +265,7 @@ export class InventoryService {
       const v = await tx.warehouseVoucher.findUnique({ where: { id }, include: { lines: true } });
       if (!v) throw new NotFoundException('Không tìm thấy phiếu kho');
       if (v.isCancelled) throw new BadRequestException(`${v.code} đã huỷ rồi.`);
-      const fromDocument = v.purchaseOrderId || v.salesOrderId || v.productionOrderId || v.deliveryTripId ||
+      const fromDocument = v.purchaseOrderId || v.salesOrderId || v.productionOrderId || v.deliveryTripId || v.assemblyId ||
         SOURCE_IN_REASON.some((re) => re.test(v.reason ?? ''));
       if (fromDocument) throw new BadRequestException('Phiếu này lập từ chứng từ khác — huỷ ở chứng từ gốc.');
       await this.reverse(tx, id, reason, actor);
@@ -312,18 +324,20 @@ export class InventoryService {
     return new Map([...sum].filter(([, s]) => s.q > 0).map(([id, s]) => [id, round4(s.v / s.q)]));
   }
 
-  /** Live phiếu xuất lines with their frozen cost — the reports' giá vốn hàng bán. */
-  async issueCosts() {
-    const lines = await this.prisma.warehouseVoucherLine.findMany({
-      where: { unitCost: { not: null }, voucher: { type: 'XUAT', isCancelled: false } },
-      select: {
-        productId: true, delta: true, unitCost: true,
-        voucher: { select: { salesOrderId: true, deliveryTripId: true, productionOrderId: true } },
-      },
+  async purchaseReceipts() {
+    const rows = await this.prisma.warehouseVoucher.findMany({
+      where: { type: 'NHAP', isCancelled: false, OR: [{ purchaseOrderId: { not: null } }, { reason: { contains: 'theo đơn DN' } }] },
+      select: { date: true, reason: true, purchaseOrderId: true, lines: { select: { unitPrice: true, quantity: true } } },
     });
-    return lines.map((l) => ({
-      ...l.voucher, productId: l.productId, quantity: l.delta.toNumber(), unitCost: l.unitCost!.toNumber(),
-    }));
+    return rows.map((v) => ({ ...v, date: toDay(v.date)! }));
+  }
+
+  /** Live phiếu xuất lines with their frozen cost — the reports' giá vốn hàng bán. */
+  issueCosts() {
+    return jsonRows<{ salesOrderId: string | null; deliveryTripId: string | null; productionOrderId: string | null; productId: string; quantity: number; unitCost: number }>(this.prisma, Prisma.sql`
+      SELECT v."salesOrderId", v."deliveryTripId", v."productionOrderId", l."productId", l."delta" AS "quantity", l."unitCost"
+      FROM "WarehouseVoucherLine" l JOIN "WarehouseVoucher" v ON v."id" = l."voucherId"
+      WHERE l."unitCost" IS NOT NULL AND v."type" = 'XUAT' AND NOT v."isCancelled"`);
   }
 
   /** Bình quân hiện tại of every product: productId → giá vốn per base unit. */

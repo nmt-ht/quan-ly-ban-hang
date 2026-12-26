@@ -2,10 +2,12 @@
 // is a phiếu nhập by its lý do), the accent-free search and the sort run here, with the list screen's rules.
 import { Type } from 'class-transformer';
 import { IsArray, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
-import { Prisma } from '@prisma/client';
-import { foldVi, fromDay } from '../../common/text.js';
+import { Prisma, WarehouseVoucherType } from '@prisma/client';
+import type { PrismaService } from '../../prisma/prisma.service.js';
+import { groupBy } from '../../common/group-by.js';
+import { jsonRows } from '../../common/json-rows.js';
+import { foldVi } from '../../common/text.js';
 import { DAY, slicePage, sortRows } from '../../common/paging.js';
-import type { voucherToApi } from './inventory.service.js';
 
 export const VOUCHER_KINDS = ['NHAP', 'TRA_VE', 'XUAT', 'CHUYEN', 'KIEM_KE'] as const;
 type Kind = (typeof VOUCHER_KINDS)[number];
@@ -29,7 +31,48 @@ export class WarehouseVoucherPageQuery {
   @IsOptional() @IsIn(['asc', 'desc']) dir?: 'asc' | 'desc';
 }
 
-type ApiVoucher = ReturnType<typeof voucherToApi>;
+/** What filtering, sorting and the totals need of a phiếu; the page's own phiếu are read in full afterwards. */
+export interface PageVoucher {
+  id: string;
+  code: string;
+  type: WarehouseVoucherType;
+  date: string;
+  warehouseId: string;
+  targetWarehouseId: string | null;
+  reason: string | null;
+  note: string | null;
+  isCancelled: boolean;
+  createdAt: string;
+  purchaseOrderId: string | null;
+  salesOrderId: string | null;
+  productionOrderId: string | null;
+  deliveryTripId: string | null;
+  assemblyId: string | null;
+  createdBy: string;
+  lines: { productId: string; quantity: number; delta: number; unitPrice: number }[];
+}
+
+/** Everything the query can filter on in the database. `prices` false (roles that may not see purchase prices): giá trị stays 0. */
+export async function pageVouchers(db: PrismaService, q: WarehouseVoucherPageQuery, prices: boolean): Promise<PageVoucher[]> {
+  const from = Prisma.sql`"WarehouseVoucher" v JOIN "User" u ON u."id" = v."createdById"`;
+  const where = Prisma.sql`true
+    ${q.cancelled ? Prisma.empty : Prisma.sql`AND NOT v."isCancelled"`}
+    ${q.from ? Prisma.sql`AND v."date" >= ${q.from}::date` : Prisma.empty}
+    ${q.to ? Prisma.sql`AND v."date" < ${q.to}::date + 1` : Prisma.empty}
+    ${q.createdBy?.length ? Prisma.sql`AND u."email" = ANY(${q.createdBy}::text[])` : Prisma.empty}
+    ${q.productId ? Prisma.sql`AND EXISTS (SELECT 1 FROM "WarehouseVoucherLine" x WHERE x."voucherId" = v."id" AND x."productId" = ${q.productId})` : Prisma.empty}`;
+  const [vouchers, lines] = await Promise.all([
+    jsonRows<Omit<PageVoucher, 'lines'>>(db, Prisma.sql`
+      SELECT v."id", v."code", v."type", to_char(v."date", 'YYYY-MM-DD') AS "date", v."warehouseId", v."targetWarehouseId", v."reason", v."note", v."isCancelled", v."createdAt",
+        v."purchaseOrderId", v."salesOrderId", v."productionOrderId", v."deliveryTripId", v."assemblyId", u."email" AS "createdBy"
+      FROM ${from} WHERE ${where}`),
+    jsonRows<{ voucherId: string } & PageVoucher['lines'][number]>(db, Prisma.sql`
+      SELECT l."voucherId", l."productId", l."quantity", l."delta", ${prices ? Prisma.sql`l."unitPrice"` : Prisma.sql`0`} AS "unitPrice"
+      FROM "WarehouseVoucherLine" l JOIN (${from}) ON v."id" = l."voucherId" WHERE ${where}`),
+  ]);
+  const of = groupBy(lines, (l) => l.voucherId);
+  return vouchers.map((v) => ({ ...v, lines: of.get(v.id) ?? [] }));
+}
 
 export const kindOf = (v: { type: string; reason: string | null }): Kind =>
   v.type === 'NHAP' && (v.reason ?? '').startsWith('Nhập trả về') ? 'TRA_VE' : (v.type as Kind);
@@ -38,20 +81,10 @@ export const kindOf = (v: { type: string; reason: string | null }): Kind =>
 export function relatedWhere(id?: string, code?: string): Prisma.WarehouseVoucherWhereInput {
   return {
     OR: [
-      ...(id ? [{ salesOrderId: id }, { purchaseOrderId: id }, { productionOrderId: id }, { deliveryTripId: id }] : []),
+      ...(id ? [{ salesOrderId: id }, { purchaseOrderId: id }, { productionOrderId: id }, { deliveryTripId: id }, { assemblyId: id }] : []),
       ...(code ? [{ reason: { contains: code } }] : []),
     ],
   };
-}
-
-/** What the database can filter on its own. */
-export function voucherWhere(q: WarehouseVoucherPageQuery): Prisma.WarehouseVoucherWhereInput {
-  const and: Prisma.WarehouseVoucherWhereInput[] = [];
-  if (!q.cancelled) and.push({ isCancelled: false });
-  if (q.from || q.to) and.push({ date: { ...(q.from ? { gte: fromDay(q.from)! } : {}), ...(q.to ? { lt: new Date(fromDay(q.to)!.getTime() + 86_400_000) } : {}) } });
-  if (q.createdBy?.length) and.push({ createdBy: { email: { in: q.createdBy } } });
-  if (q.productId) and.push({ lines: { some: { productId: q.productId } } });
-  return and.length ? { AND: and } : {};
 }
 
 export interface VoucherLookups {
@@ -62,11 +95,11 @@ export interface VoucherLookups {
   docs: Map<string, string>;
 }
 
-const value = (v: ApiVoucher) => v.lines.reduce((s, l) => s + (l.unitPrice ? l.unitPrice.toNumber() : 0) * l.quantity.toNumber(), 0);
-const qty = (v: ApiVoucher) => Math.round(v.lines.reduce((s, l) => s + (v.type === 'KIEM_KE' ? l.delta : l.quantity).toNumber(), 0) * 100) / 100;
+const value = (v: PageVoucher) => v.lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
+const qty = (v: PageVoucher) => Math.round(v.lines.reduce((s, l) => s + (v.type === 'KIEM_KE' ? l.delta : l.quantity), 0) * 100) / 100;
 
-function sourceText(v: ApiVoucher, lk: VoucherLookups): string {
-  const id = v.purchaseOrderId ?? v.salesOrderId ?? v.productionOrderId ?? v.deliveryTripId;
+function sourceText(v: PageVoucher, lk: VoucherLookups): string {
+  const id = v.purchaseOrderId ?? v.salesOrderId ?? v.productionOrderId ?? v.deliveryTripId ?? v.assemblyId;
   return id ? (lk.docs.get(id) ?? '') : 'Lập tay';
 }
 
@@ -74,7 +107,7 @@ function sourceText(v: ApiVoucher, lk: VoucherLookups): string {
  * One page of phiếu kho plus what the list shows around it: the count per loại (within the chosen kho) for the tabs, the
  * count per kho (within the chosen loại) for the rail, and the giá trị nhập of everything that matched.
  */
-export function voucherPageOf(all: ApiVoucher[], q: WarehouseVoucherPageQuery, lk: VoucherLookups) {
+export function voucherPageOf(all: PageVoucher[], q: WarehouseVoucherPageQuery, lk: VoucherLookups) {
   const text = foldVi((q.q ?? '').trim());
   const base = text
     ? all.filter((v) => foldVi([v.code, v.reason ?? '', v.note ?? '', ...v.lines.map((l) => {
@@ -82,8 +115,8 @@ export function voucherPageOf(all: ApiVoucher[], q: WarehouseVoucherPageQuery, l
       return `${p?.code ?? ''} ${p?.name ?? ''}`;
     })].join(' ')).includes(text))
     : all;
-  const inWarehouse = (v: ApiVoucher, wh?: string) => !wh || v.warehouseId === wh || v.targetWarehouseId === wh;
-  const ofKind = (v: ApiVoucher) => !q.kind || kindOf(v) === q.kind;
+  const inWarehouse = (v: PageVoucher, wh?: string) => !wh || v.warehouseId === wh || v.targetWarehouseId === wh;
+  const ofKind = (v: PageVoucher) => !q.kind || kindOf(v) === q.kind;
 
   const kindCounts: Partial<Record<Kind, number>> = {};
   for (const v of base) if (inWarehouse(v, q.warehouseId)) kindCounts[kindOf(v)] = (kindCounts[kindOf(v)] ?? 0) + 1;
@@ -94,14 +127,14 @@ export function voucherPageOf(all: ApiVoucher[], q: WarehouseVoucherPageQuery, l
   }
   const rows = base.filter((v) => inWarehouse(v, q.warehouseId) && ofKind(v));
 
-  const warehouseText = (v: ApiVoucher) => {
+  const warehouseText = (v: PageVoucher) => {
     const from = lk.warehouses.get(v.warehouseId) ?? v.warehouseId;
     return v.type === 'CHUYEN' ? `${from} → ${lk.warehouses.get(v.targetWarehouseId ?? '') ?? '—'}` : from;
   };
-  const key: Record<(typeof VOUCHER_SORTS)[number], (v: ApiVoucher) => string | number> = {
+  const key: Record<(typeof VOUCHER_SORTS)[number], (v: PageVoucher) => string | number> = {
     code: (v) => v.code, date: (v) => v.date, type: (v) => KIND_LABEL[kindOf(v)], warehouse: warehouseText, source: (v) => sourceText(v, lk),
     reason: (v) => v.reason ?? '', lines: (v) => v.lines.length, qty, value, createdBy: (v) => lk.users.get(v.createdBy) ?? v.createdBy,
-    createdAt: (v) => v.createdAt.toISOString(),
+    createdAt: (v) => v.createdAt,
   };
   const sorted = sortRows(rows, key[q.sort ?? 'code'], q.dir ?? (q.sort ? 'asc' : 'desc'));
   return {

@@ -100,6 +100,10 @@ export interface Denomination {
   count: number;
 }
 
+export type CountSettlementKind = 'BOI_THUONG' | 'CHI_PHI' | 'TRA_LAI' | 'THU_NHAP';
+export interface CountSettlementInput { kind: CountSettlementKind; date: string; amount: number; personName?: string; note?: string }
+export interface CountSettlementView extends CountSettlementInput { id: string; voucherCode?: string; isCancelled: boolean; cancelReason?: string; createdBy: string }
+
 export interface CashCountView {
   id: string;
   code: string;
@@ -117,6 +121,9 @@ export interface CashCountView {
   createdBy: string;
   /** Xử lý chênh lệch: CHO_XU_LY (Nợ 1381 / Có 3381) hoặc TINH_VAO_KET_QUA (811 / 711), kèm số phiếu thu / chi đã lập. */
   resolution?: CountResolution;
+  /** Phần còn treo ở 1381 / 3381, chưa xử lý tiếp. */
+  pending: number;
+  settlements: CountSettlementView[];
   resolutionVoucherCode?: string;
 }
 
@@ -178,9 +185,12 @@ export interface CashFlowItem {
   detail: { account: string; amount: number }[];
 }
 
+export type CashFlowMethod = 'direct' | 'indirect';
+
 export interface CashFlowView {
   from: string;
   to: string;
+  method: CashFlowMethod;
   items: CashFlowItem[];
   net: number;
   opening: number;
@@ -195,8 +205,8 @@ export interface ForecastItemView {
   group: 'PHAI_THU' | 'PHAI_TRA' | 'KHAC';
   /** > 0 thu, < 0 chi */
   amount: number;
-  /** Vì sao rơi vào ngày đó: đến hạn, khách hẹn, kế hoạch thu nợ, quá hạn phải trả ngay, khoản tự nhập. */
-  basis: 'HAN' | 'HEN' | 'KE_HOACH' | 'QUA_HAN' | 'TU_NHAP';
+  /** Vì sao rơi vào ngày đó: đến hạn, khách hẹn, kế hoạch thu nợ, quá hạn phải trả ngay, khoản tự nhập, đơn hàng chưa giao hoặc chưa nhận. */
+  basis: 'HAN' | 'HEN' | 'KE_HOACH' | 'QUA_HAN' | 'TU_NHAP' | 'DON_HANG';
   ref: string;
   name: string;
 }
@@ -219,6 +229,7 @@ export interface CashForecastView {
   today: string;
   to: string;
   step: ForecastStep;
+  orders: boolean;
   opening: number;
   closing: number;
   accounts: { id: string; name: string; balance: number }[];

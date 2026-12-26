@@ -54,6 +54,7 @@ const SOURCES = [
   { label: 'Chứng từ bán hàng', idKey: 'salesOrderId', pattern: null, path: '/don-hang', list: (d: SourceLookup) => d.salesOrders() },
   { label: 'Lệnh sản xuất', idKey: 'productionOrderId', pattern: /(LSX\d+)/, path: '/san-xuat', list: (d: SourceLookup) => d.productionOrders() },
   { label: 'Chuyến giao hàng', idKey: null, pattern: /chuyến (CH\d+)/, path: '/giao-hang', list: (d: SourceLookup) => d.deliveryTrips() },
+  { label: 'Lắp ráp, tháo dỡ', idKey: null, pattern: /^(?:Lắp ráp|Tháo dỡ) .*\(((?:LR|TD)\d+)\)$/, path: '/kho/lap-rap', list: (): Doc[] => [] },
 ] as const;
 
 /**
@@ -66,7 +67,7 @@ export function sourceOf(v: WarehouseVoucher, data?: SourceLookup): { label: str
     const code = !id && s.pattern ? s.pattern.exec(v.reason ?? '')?.[1] : undefined;
     if (!id && !code) continue;
     const doc = data ? s.list(data).find((d) => (id ? d.id === id : d.code === code)) : undefined;
-    return { label: s.label, code: doc?.code ?? code, link: doc ? [s.path, doc.id] : id ? [s.path, id] : undefined };
+    return { label: s.label, code: doc?.code ?? code, link: doc ? [s.path, doc.id] : id ? [s.path, id] : s.path === '/kho/lap-rap' ? [s.path] : undefined };
   }
   return null;
 }

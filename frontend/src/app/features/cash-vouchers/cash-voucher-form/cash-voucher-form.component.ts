@@ -254,6 +254,9 @@ export class CashVoucherFormComponent {
   });
 
   /** Chi vượt số dư: allowed (the money may arrive later), but say so. */
+  /** Trả nhà cung cấp bằng tiền mặt từ 5 triệu: thuế GTGT của hoá đơn đó có thể không được khấu trừ (Điều 26 Nghị định 181/2025/NĐ-CP). */
+  readonly cashOverLimit = computed(() => this.kind() === 'CHI' && this.category().partnerType === 'NHA_CUNG_CAP' && this.account()?.type === 'TIEN_MAT' && (this.amount() ?? 0) >= 5_000_000);
+
   readonly overdraw = computed(() => {
     const a = this.account();
     return this.kind() === 'CHI' && !!a && (this.amount() ?? 0) > a.balance ? a.balance : null;

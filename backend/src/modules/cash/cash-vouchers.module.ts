@@ -21,8 +21,9 @@ import { COUNT_CATEGORY_NAMES } from './cash-count.rules.js';
 import { SYSTEM_CATEGORY, SystemCategory, systemCategoryOf } from './advance.rules.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
-import { listParam, parsePageQuery, windowStart } from '../../common/paging.js';
-import { CashVoucherPageQuery, cashPageOf, cashWhere, refWhere } from './cash-voucher-page.js';
+import { inOrderOf, listParam, parsePageQuery, windowStart } from '../../common/paging.js';
+import { SnapshotCache } from '../../common/snapshot-cache.js';
+import { PAGE_CASH_SELECT, type PageCash, pageCash, CashVoucherPageQuery, cashPageOf, cashWhere, refWhere } from './cash-voucher-page.js';
 import { LedgerService } from '../accounting/ledger.service.js';
 import { assertAfterRevaluation, assertFxCovers, cancelDifferences } from '../fx/fx-book.js';
 import { AccountingModule } from '../accounting/accounting.module.js';
@@ -63,6 +64,9 @@ const PREFIX: Record<VoucherKind, string> = { THU: 'PT', CHI: 'PC' };
  */
 @Injectable()
 export class CashVouchersService {
+  /** Phiếu of the last few bộ lọc: turning the page does not read them all again. */
+  private readonly listed = new SnapshotCache<PageCash[]>(3);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sequences: SequenceService,
@@ -85,13 +89,13 @@ export class CashVouchersService {
   /** Danh sách phiếu thu chi theo trang (Pha 1.1), see cash-voucher-page.ts. */
   async page(q: CashVoucherPageQuery) {
     const [rows, customers, suppliers, accounts, users] = await Promise.all([
-      this.prisma.cashVoucher.findMany({ where: cashWhere(q), include: CASH_INCLUDE }),
+      this.listed.get(this.prisma, JSON.stringify(cashWhere(q)), async () => (await this.prisma.cashVoucher.findMany({ where: cashWhere(q), select: PAGE_CASH_SELECT })).map(pageCash)),
       this.prisma.customer.findMany({ select: { id: true, code: true, name: true, companyName: true } }),
       this.prisma.supplier.findMany({ select: { id: true, code: true, name: true } }),
       this.prisma.cashAccount.findMany({ select: { id: true, name: true, type: true } }),
       this.prisma.user.findMany({ select: { email: true, name: true } }),
     ]);
-    return cashPageOf(rows.map(cashToApi), q, {
+    const page = cashPageOf(rows, q, {
       partners: new Map([
         ...customers.map((c) => [c.id, `${c.code} · ${c.companyName || c.name}`] as const),
         ...suppliers.map((x) => [x.id, `${x.code} · ${x.name}`] as const),
@@ -99,6 +103,8 @@ export class CashVouchersService {
       accounts: new Map(accounts.map((a) => [a.id, a])),
       users: new Map(users.map((u) => [u.email, u.name])),
     });
+    const full = await this.prisma.cashVoucher.findMany({ where: { id: { in: page.rows.map((v) => v.id) } }, include: CASH_INCLUDE });
+    return { ...page, rows: inOrderOf(page.rows, full).map(cashToApi) };
   }
 
   /** Số phiếu chưa huỷ của từng tài khoản tiền và từng loại thu chi ("THU|Tên loại") trên toàn bộ lịch sử. */
@@ -133,6 +139,9 @@ export class CashVouchersService {
     }
     if (own === 'advance' || own === 'refund') {
       throw new BadRequestException('Tạm ứng, hoàn ứng lập ở màn hình Tạm ứng nhân viên, không lập bằng phiếu thu chi thường.');
+    }
+    if (own === 'countCompensation' || own === 'countRefund') {
+      throw new BadRequestException('Bồi thường thiếu quỹ, trả lại tiền thừa lập ở màn hình Kiểm kê quỹ (nút Xử lý tiếp), không lập bằng phiếu thu chi thường.');
     }
     if (own === 'disposal') {
       throw new BadRequestException('Tiền thanh lý tài sản lập ở Kế toán › Tài sản cố định (nút Thanh lý), không lập bằng phiếu thu chi thường.');
@@ -245,10 +254,11 @@ export class CashVouchersService {
     const count = await this.prisma.cashCount.findFirst({ where: { resolutionVoucherId: id }, select: { code: true } });
     if (count) throw new BadRequestException(`Phiếu này xử lý chênh lệch của biên bản kiểm kê ${count.code} — huỷ ở màn hình Kiểm kê quỹ.`);
     const linked = await this.prisma.cashVoucher.findUnique({
-      where: { id }, select: { advance: { select: { code: true } }, advanceSettlement: { select: { advance: { select: { code: true } } } }, assetDisposal: { select: { asset: { select: { code: true } } } }, payrollPayment: { select: { id: true } }, revaluationId: true,
+      where: { id }, select: { countSettlement: { select: { count: { select: { code: true } } } }, advance: { select: { code: true } }, advanceSettlement: { select: { advance: { select: { code: true } } } }, assetDisposal: { select: { asset: { select: { code: true } } } }, payrollPayment: { select: { id: true } }, revaluationId: true,
         loanEntry: { select: { loan: { select: { code: true } } } }, loanInterest: { select: { loan: { select: { code: true } } } }, deferredRevenue: { select: { code: true } }, deferredRefund: { select: { code: true } },
         importDuty: { select: { code: true } }, importVat: { select: { code: true } }, importExcise: { select: { code: true } }, importEnv: { select: { code: true } } },
     });
+    if (linked?.countSettlement) throw new BadRequestException(`Phiếu này xử lý thừa, thiếu quỹ của biên bản kiểm kê ${linked.countSettlement.count.code} — huỷ ở màn hình Kiểm kê quỹ.`);
     const advance = linked?.advance?.code ?? linked?.advanceSettlement?.advance.code;
     if (advance) throw new BadRequestException(`Phiếu này thuộc tạm ứng ${advance} — huỷ ở màn hình Tạm ứng nhân viên.`);
     if (linked?.assetDisposal) throw new BadRequestException(`Phiếu này thu tiền thanh lý tài sản ${linked.assetDisposal.asset.code} — huỷ thanh lý ở Kế toán › Tài sản cố định.`);

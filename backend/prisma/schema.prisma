@@ -178,6 +178,8 @@ model Warehouse {
   stockLevels        StockLevel[]
   vouchersFrom       WarehouseVoucher[]  @relation("VoucherWarehouse")
   vouchersTo         WarehouseVoucher[]  @relation("VoucherTargetWarehouse")
+  assembliesFrom     Assembly[]          @relation("AssemblyFrom")
+  assembliesTo       Assembly[]          @relation("AssemblyTo")
   defaultForProducts Product[]
   purchaseLines      PurchaseOrderLine[]
   salesLines         SalesOrderLine[]
@@ -233,6 +235,8 @@ model Product {
   stockLevels           StockLevel[]
   bomLines              BomLine[]              @relation("BomFinishedProduct")
   bomComponentOf        BomLine[]              @relation("BomComponent")
+  assemblies            Assembly[]             @relation("AssemblyProduct")
+  assemblyParts         AssemblyLine[]         @relation("AssemblyPart")
   supplierProducts      SupplierProduct[]
   salesOrderLines       SalesOrderLine[]
   quotationLines        QuotationLine[]
@@ -329,6 +333,8 @@ model WarehouseVoucher {
   productionOrder   ProductionOrder?     @relation(fields: [productionOrderId], references: [id])
   deliveryTripId    String?
   deliveryTrip      DeliveryTrip?        @relation(fields: [deliveryTripId], references: [id])
+  assemblyId        String?
+  assembly          Assembly?            @relation(fields: [assemblyId], references: [id])
   isCancelled       Boolean              @default(false)
   cancelReason      String?
   cancelledAt       DateTime?
@@ -344,6 +350,58 @@ model WarehouseVoucher {
   lines          WarehouseVoucherLine[]
   salesReturn    SalesReturn?
   purchaseReturn PurchaseReturn?
+
+  @@index([date])
+  @@index([salesOrderId])
+  @@index([purchaseOrderId])
+  @@index([productionOrderId])
+  @@index([deliveryTripId])
+  @@index([assemblyId])
+}
+
+enum AssemblyKind {
+  LAP_RAP
+  THAO_DO
+}
+
+/// Lắp ráp, tháo dỡ hàng không qua lệnh sản xuất: một phiếu xuất và một phiếu nhập kho lập cùng lúc (WarehouseVoucher.assemblyId).
+model Assembly {
+  id              String       @id @default(uuid())
+  code            String       @unique // LR… lắp ráp, TD… tháo dỡ
+  kind            AssemblyKind
+  date            DateTime     @db.Date
+  productId       String // hàng được lắp ra, hoặc hàng bị tháo
+  product         Product      @relation("AssemblyProduct", fields: [productId], references: [id])
+  quantity        Decimal // ĐVT chính
+  fromWarehouseId String // kho xuất
+  fromWarehouse   Warehouse    @relation("AssemblyFrom", fields: [fromWarehouseId], references: [id])
+  toWarehouseId   String // kho nhập
+  toWarehouse     Warehouse    @relation("AssemblyTo", fields: [toWarehouseId], references: [id])
+  note            String?
+  isCancelled     Boolean      @default(false)
+  cancelReason    String?
+  cancelledAt     DateTime?
+  createdById     String
+  createdByName   String
+  createdAt       DateTime     @default(now())
+
+  lines    AssemblyLine[]
+  vouchers WarehouseVoucher[]
+
+  @@index([date])
+}
+
+model AssemblyLine {
+  id         String   @id @default(uuid())
+  assemblyId String
+  assembly   Assembly @relation(fields: [assemblyId], references: [id], onDelete: Cascade)
+  productId  String
+  product    Product  @relation("AssemblyPart", fields: [productId], references: [id])
+  quantity   Decimal // ĐVT chính, cho cả phiếu
+  share      Decimal? // tháo dỡ: phần giá trị của hàng bị tháo mà bộ phận này nhận (0–1)
+  sortOrder  Int      @default(0)
+
+  @@index([assemblyId])
 }
 
 model WarehouseVoucherLine {
@@ -362,6 +420,9 @@ model WarehouseVoucherLine {
   bookQuantity    Decimal? // kiểm kê: tồn sổ sách lúc lưu
   note            String?
   sortOrder       Int              @default(0)
+
+  @@index([voucherId])
+  @@index([productId])
 }
 
 // ---------- Production ----------
@@ -396,6 +457,8 @@ model ProductionOrder {
   warehouseVouchers WarehouseVoucher[]
   costs             ProductionCost[]
   piecework         PieceworkEntry[]
+
+  @@index([sourceOrderId])
 }
 
 // Bộ phận của nhân viên — quyết định TK chi phí lương: quản lý → 642, bán hàng → 641, sản xuất trực tiếp → 154.
@@ -798,6 +861,8 @@ model PurchaseOrder {
   receipts          PurchaseOrderReceipt[]
   returns           PurchaseReturn[]
   costBills         PurchaseBill[]
+
+  @@index([supplierId])
 }
 
 model PurchaseOrderLine {
@@ -818,6 +883,8 @@ model PurchaseOrderLine {
   sortOrder        Int           @default(0)
 
   returnLines PurchaseReturnLine[]
+
+  @@index([orderId])
 }
 
 /**
@@ -943,6 +1010,8 @@ model PurchaseReturnLine {
   quantity       Decimal // in the order line's unit
   amount         Decimal // số lượng × đơn giá × (1 + VAT)
   sortOrder      Int               @default(0)
+
+  @@index([returnId])
 }
 
 // ---------- Sales ----------
@@ -1077,6 +1146,9 @@ model SalesOrder {
   einvoices          EInvoice[]
   proofs             DeliveryProof[]
   trackingLink       OrderTrackingLink?
+
+  @@index([customerId])
+  @@index([orderDate])
 }
 
 /**
@@ -1098,6 +1170,7 @@ model SalesOrderDelivery {
   batchItems EInvoiceBatchItem[]
 
   @@index([orderId])
+  @@index([date])
 }
 
 /**
@@ -1113,6 +1186,7 @@ model SalesOrderDeliveryLine {
   quantity    Decimal // in the order line's unit
 
   @@index([deliveryId])
+  @@index([orderLineId])
 }
 
 model SalesOrderTag {
@@ -1154,6 +1228,9 @@ model SalesOrderLine {
   tripLoads     DeliveryTripLoad[]
   deliveryLines SalesOrderDeliveryLine[]
   returnLines   SalesReturnLine[]
+
+  @@index([orderId])
+  @@index([productId])
 }
 
 // ---------- Delivery ----------
@@ -1269,6 +1346,7 @@ model DeliveryTripOrder {
   confirmNote String?
 
   @@id([tripId, orderId])
+  @@index([orderId])
 }
 
 // Hàng xếp lên xe lúc xuất kho, per sales-order line, in the line's unit.
@@ -1377,34 +1455,38 @@ model CashVoucher {
 
   allocations       CashAllocation[]
   // Chuyển tiền nội bộ: hai phiếu (chi ở quỹ đi, thu ở quỹ đến) thuộc một CashTransfer; đối chiếu sao kê khớp một dòng sao kê.
-  transferOut       CashTransfer?      @relation("TransferOut")
-  transferIn        CashTransfer?      @relation("TransferIn")
+  transferOut       CashTransfer?        @relation("TransferOut")
+  transferIn        CashTransfer?        @relation("TransferIn")
   statementLine     BankStatementLine?
   // Kiểm kê quỹ: phiếu xử lý chênh lệch thừa / thiếu quỹ của một biên bản (CashCount.resolutionVoucher).
-  countResolution   CashCount?         @relation("CashCountResolution")
+  countResolution   CashCount?           @relation("CashCountResolution")
   // Tạm ứng: phiếu chi tạm ứng, phiếu thu hoàn ứng hoặc chi thêm khi quyết toán; tiền thanh lý tài sản cố định.
-  advance           Advance?           @relation("AdvanceVoucher")
-  advanceSettlement AdvanceSettlement? @relation("AdvanceSettlementVoucher")
-  assetDisposal     AssetDisposal?     @relation("AssetDisposalVoucher")
-  payrollPayment    PayrollPayment?    @relation("PayrollPaymentVoucher")
+  advance           Advance?             @relation("AdvanceVoucher")
+  advanceSettlement AdvanceSettlement?   @relation("AdvanceSettlementVoucher")
+  assetDisposal     AssetDisposal?       @relation("AssetDisposalVoucher")
+  payrollPayment    PayrollPayment?      @relation("PayrollPaymentVoucher")
   // Khế ước vay, doanh thu nhận trước, thuế hàng nhập khẩu: phiếu lập và huỷ ở màn hình của nghiệp vụ đó.
-  loanEntry         LoanEntry?         @relation("LoanVoucher")
-  loanInterest      LoanEntry?         @relation("LoanInterestVoucher")
-  deferredRevenue   DeferredRevenue?   @relation("DeferredVoucher")
-  deferredRefund    DeferredRevenue?   @relation("DeferredRefundVoucher")
-  importDuty        PurchaseBill?      @relation("ImportDutyVoucher")
-  importVat         PurchaseBill?      @relation("ImportVatVoucher")
-  importExcise      PurchaseBill?      @relation("ImportExciseVoucher")
-  importEnv         PurchaseBill?      @relation("ImportEnvVoucher")
+  loanEntry         LoanEntry?           @relation("LoanVoucher")
+  loanInterest      LoanEntry?           @relation("LoanInterestVoucher")
+  deferredRevenue   DeferredRevenue?     @relation("DeferredVoucher")
+  deferredRefund    DeferredRevenue?     @relation("DeferredRefundVoucher")
+  countSettlement   CashCountSettlement? @relation("CashCountSettlementVoucher")
+  importDuty        PurchaseBill?        @relation("ImportDutyVoucher")
+  importVat         PurchaseBill?        @relation("ImportVatVoucher")
+  importExcise      PurchaseBill?        @relation("ImportExciseVoucher")
+  importEnv         PurchaseBill?        @relation("ImportEnvVoucher")
   // Quỹ ngoại tệ: số nguyên tệ và tỷ giá ghi sổ (amount là VND). Phiếu đánh giá lại có fxAmount = 0.
   fxAmount          Decimal?
   fxRate            Decimal?
   revaluationId     String?
-  revaluation       FxRevaluation?     @relation(fields: [revaluationId], references: [id])
+  revaluation       FxRevaluation?       @relation(fields: [revaluationId], references: [id])
   fxDifferences     FxDifference[]
 
   @@index([salesOrderId])
   @@index([salesOrderDeliveryId])
+  @@index([date])
+  @@index([customerId])
+  @@index([supplierId])
 }
 
 /**
@@ -1497,29 +1579,59 @@ model CashTransfer {
  * Biên bản kiểm kê quỹ tiền mặt KQ…: số dư sổ sách tại ngày kiểm kê (chốt lúc lưu), số đếm thực tế (theo mệnh giá) và chênh lệch.
  */
 model CashCount {
-  id                  String       @id @default(uuid())
-  code                String       @unique
-  date                DateTime     @db.Date
+  id                  String                @id @default(uuid())
+  code                String                @unique
+  date                DateTime              @db.Date
   accountId           String
-  account             CashAccount  @relation(fields: [accountId], references: [id])
+  account             CashAccount           @relation(fields: [accountId], references: [id])
   bookAmount          Decimal
   countedAmount       Decimal
   difference          Decimal // thực tế − sổ sách: dương = thừa quỹ, âm = thiếu quỹ
   denominations       Json? // [{ value, count }]
   countedBy           String? // người kiểm kê
   note                String?
-  isCancelled         Boolean      @default(false)
+  isCancelled         Boolean               @default(false)
   cancelReason        String?
   cancelledAt         DateTime?
   // Xử lý chênh lệch: CHO_XU_LY (Nợ 1381 / Có 3381) hoặc TINH_CHI_PHI / TINH_THU_NHAP (811 / 711) bằng một phiếu thu hoặc chi.
   resolution          String?
-  resolutionVoucherId String?      @unique
-  resolutionVoucher   CashVoucher? @relation("CashCountResolution", fields: [resolutionVoucherId], references: [id], onDelete: Restrict)
+  resolutionVoucherId String?               @unique
+  resolutionVoucher   CashVoucher?          @relation("CashCountResolution", fields: [resolutionVoucherId], references: [id], onDelete: Restrict)
   createdById         String
-  createdBy           User         @relation("CashCountCreatedBy", fields: [createdById], references: [id])
-  createdAt           DateTime     @default(now())
+  createdBy           User                  @relation("CashCountCreatedBy", fields: [createdById], references: [id])
+  createdAt           DateTime              @default(now())
+  settlements         CashCountSettlement[]
 
   @@index([accountId, date])
+}
+
+enum CashCountSettlementKind {
+  BOI_THUONG
+  CHI_PHI
+  TRA_LAI
+  THU_NHAP
+}
+
+/// Xử lý tiếp phần thừa, thiếu quỹ đang treo ở 1381 / 3381: thu bồi thường, trả lại người nộp thừa (có phiếu thu chi), hoặc tính vào 811 / 711.
+model CashCountSettlement {
+  id            String                  @id @default(uuid())
+  countId       String
+  count         CashCount               @relation(fields: [countId], references: [id])
+  kind          CashCountSettlementKind
+  date          DateTime                @db.Date
+  amount        Decimal
+  personName    String? // người bồi thường hoặc người nhận lại tiền
+  note          String?
+  voucherId     String?                 @unique
+  voucher       CashVoucher?            @relation("CashCountSettlementVoucher", fields: [voucherId], references: [id])
+  isCancelled   Boolean                 @default(false)
+  cancelReason  String?
+  cancelledAt   DateTime?
+  createdById   String
+  createdByName String
+  createdAt     DateTime                @default(now())
+
+  @@index([countId])
 }
 
 /**
@@ -1550,6 +1662,9 @@ model CashAllocation {
   voucher   CashVoucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
   ref       String
   amount    Decimal
+
+  @@index([voucherId])
+  @@index([ref])
 }
 
 // ---------- Kế toán (sổ cái, TT133) ----------
@@ -1589,6 +1704,8 @@ enum JournalSource {
   FX
   DEFERRED
   LOAN
+  ASSEMBLY
+  CASH_COUNT
   MANUAL
   REVERSAL
 }
@@ -1674,26 +1791,63 @@ enum FixedAssetStatus {
 
 // Tài sản cố định — khấu hao đường thẳng (nguyên giá / số tháng sử dụng).
 model FixedAsset {
-  id               String           @id @default(uuid())
-  code             String           @unique // TS#####
-  name             String
-  cost             Decimal // nguyên giá
-  usageStartDate   DateTime         @db.Date // ngày đưa vào sử dụng
-  usefulLifeMonths Int // số tháng khấu hao
-  expenseAccount   String           @default("642") // TK chi phí khấu hao (642/627/641)
-  accumulated      Decimal          @default(0) // hao mòn luỹ kế đã ghi
-  status           FixedAssetStatus @default(DANG_DUNG)
-  disposedDate     DateTime?        @db.Date
-  department       String? // bộ phận đang dùng; đổi bằng phiếu điều chuyển
-  note             String?
-  createdById      String
-  createdBy        User             @relation("FixedAssetCreatedBy", fields: [createdById], references: [id])
-  createdAt        DateTime         @default(now())
+  id                 String           @id @default(uuid())
+  code               String           @unique // TS#####
+  name               String
+  cost               Decimal // nguyên giá
+  usageStartDate     DateTime         @db.Date // ngày đưa vào sử dụng
+  usefulLifeMonths   Int // số tháng khấu hao
+  // Sau lần nâng cấp, đánh giá lại gần nhất: trích giá trị còn lại lúc đó trong số tháng còn lại. Null = trích theo nguyên giá.
+  depreciationBase   Decimal?
+  depreciationMonths Int?
+  expenseAccount     String           @default("642") // TK chi phí khấu hao (642/627/641)
+  accumulated        Decimal          @default(0) // hao mòn luỹ kế đã ghi
+  status             FixedAssetStatus @default(DANG_DUNG)
+  disposedDate       DateTime?        @db.Date
+  department         String? // bộ phận đang dùng; đổi bằng phiếu điều chuyển
+  note               String?
+  createdById        String
+  createdBy          User             @relation("FixedAssetCreatedBy", fields: [createdById], references: [id])
+  createdAt          DateTime         @default(now())
 
   depreciations DepreciationEntry[]
   disposals     AssetDisposal[]
   transfers     AssetTransfer[]
   countLines    AssetCountLine[]
+  adjustments   AssetAdjustment[]
+}
+
+enum AssetAdjustmentKind {
+  NANG_CAP
+  DANH_GIA_LAI
+}
+
+/// Nâng cấp hoặc đánh giá lại tài sản cố định: nguyên giá, hao mòn và số tháng khấu hao còn lại đổi từ tháng điều chỉnh.
+model AssetAdjustment {
+  id              String              @id @default(uuid())
+  code            String              @unique // DGT…
+  assetId         String
+  asset           FixedAsset          @relation(fields: [assetId], references: [id])
+  kind            AssetAdjustmentKind
+  date            DateTime            @db.Date
+  reason          String
+  fromCost        Decimal
+  toCost          Decimal
+  fromAccumulated Decimal
+  toAccumulated   Decimal
+  fromMonths      Int // số tháng còn phải trích trước khi điều chỉnh
+  toMonths        Int
+  previousBase    Decimal? // FixedAsset.depreciationBase, depreciationMonths trước đó, để huỷ thì trả lại
+  previousMonths  Int?
+  counterAccount  String? // null = chi phí nâng cấp đã ghi vào 211 từ hoá đơn mua, không ghi bút toán
+  isCancelled     Boolean             @default(false)
+  cancelReason    String?
+  cancelledAt     DateTime?
+  createdById     String
+  createdByName   String
+  createdAt       DateTime            @default(now())
+
+  @@index([assetId])
 }
 
 // Điều chuyển tài sản cố định giữa các bộ phận (DTS…). Không ghi sổ: chỉ đổi bộ phận và TK chi phí khấu hao từ tháng điều chuyển trở đi.
@@ -1926,6 +2080,8 @@ model SalesReturnLine {
   quantity    Decimal // in the order line's unit
   amount      Decimal // giá trị trả của dòng: phần tương ứng của tổng dòng (gồm VAT, sau chiết khấu)
   sortOrder   Int            @default(0)
+
+  @@index([returnId])
 }
 
 // ---------- Báo giá (Pha 1.4) ----------

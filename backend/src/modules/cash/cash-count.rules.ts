@@ -35,6 +35,16 @@ export function resolutionPlan(difference: number, option: CountResolution): Res
   return PLANS[difference < 0 ? 'THIEU' : 'THUA'][option];
 }
 
+/** Xử lý tiếp phần đang treo ở 1381 (thiếu) / 3381 (thừa): bằng phiếu thu chi (`category` là loại thu chi hệ thống) hoặc bút toán (`entry`). */
+export const SETTLEMENT_PLANS: Record<'BOI_THUONG' | 'CHI_PHI' | 'TRA_LAI' | 'THU_NHAP', {
+  short: boolean; label: string; category?: 'countCompensation' | 'countRefund'; entry?: { debit: string; credit: string };
+}> = {
+  BOI_THUONG: { short: true, label: 'Thu bồi thường thiếu quỹ', category: 'countCompensation' },
+  CHI_PHI: { short: true, label: 'Tính thiếu quỹ vào chi phí khác', entry: { debit: '811', credit: '1381' } },
+  TRA_LAI: { short: false, label: 'Trả lại tiền thừa quỹ', category: 'countRefund' },
+  THU_NHAP: { short: false, label: 'Tính thừa quỹ vào thu nhập khác', entry: { debit: '3381', credit: '711' } },
+};
+
 /** Các cách xử lý chọn được cho một chênh lệch (để giao diện hiện đúng lựa chọn). */
 export const resolutionOptions = (difference: number): { option: CountResolution; label: string }[] =>
   difference ? COUNT_RESOLUTIONS.map((option) => ({ option, label: resolutionPlan(difference, option)!.label })) : [];

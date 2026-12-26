@@ -39,6 +39,12 @@ export function sortRows<R extends { code: string }>(rows: R[], key: (r: R) => s
   });
 }
 
+/** The rows read in full, in the order the page listed them. */
+export function inOrderOf<R extends { id: string }>(page: { id: string }[], full: R[]): R[] {
+  const byId = new Map(full.map((r) => [r.id, r]));
+  return page.flatMap((p) => byId.get(p.id) ?? []);
+}
+
 /** One page of already sorted rows; a page past the end shows the last one. */
 export function slicePage<R>(sorted: R[], page = 1, pageSize = 20) {
   const p = Math.max(1, Math.min(page, Math.max(1, Math.ceil(sorted.length / pageSize))));

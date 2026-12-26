@@ -764,6 +764,12 @@ input[appmoney] {
   text-align: right !important;
 }
 
+// Lời giải thích đứng riêng một đoạn; đặt trước .text-danger / .text-warning để đoạn báo lỗi giữ màu.
+:where(p).hint {
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
 .text-danger {
   color: var(--color-danger);
 }

@@ -11,7 +11,9 @@ import { fromDay, toDay } from '../../common/text.js';
 import { documentDay } from '../../common/period-lock.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { TaxBucket, invoiceBuckets, mergeBuckets } from '../../common/vat.js';
+import { PayablesService } from '../purchasing/payables.service.js';
 import { LedgerService } from './ledger.service.js';
+import { overCashLimit } from './vat-cash.rules.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const num = (d: Prisma.Decimal | null | undefined) => (d ? d.toNumber() : 0);
@@ -38,7 +40,7 @@ const keyOf = (k: InvoiceKey) => `${k.supplierId}|${k.series ?? ''}|${k.no}`;
  */
 @Injectable()
 export class VatService {
-  constructor(private readonly prisma: PrismaService, private readonly ledger: LedgerService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly ledger: LedgerService, private readonly audit: AuditService, private readonly payables: PayablesService) {}
 
   /** Bảng kê hoá đơn bán ra: hoá đơn điện tử ĐÃ phát hành trong kỳ (hoá đơn bị thay thế không tính; điều chỉnh giảm ghi số âm). */
   async outputs(fromQ?: string, toQ?: string) {
@@ -102,12 +104,13 @@ export class VatService {
 
   /**
    * Bảng kê hoá đơn mua vào. Chỉ các khoản CÓ số hoá đơn NCC mới được kê khai khấu trừ (theo ngày hoá đơn; thiếu ngày thì theo
-   * ngày nhận); khoản chưa có hoá đơn nằm ở `uninvoiced`. Trả lại hàng mua là dòng âm (cần hoá đơn điều chỉnh của NCC).
+   * ngày nhận); khoản chưa có hoá đơn nằm ở `uninvoiced`. Hoá đơn từ mức quy định trở lên mà có trả
+   * tiền mặt thì `cashWarning` = true (có thể không được khấu trừ); số thuế vẫn tính, kế toán quyết định. Trả lại hàng mua là dòng âm (cần hoá đơn điều chỉnh của NCC).
    */
   async inputs(fromQ?: string, toQ?: string) {
     const r = range(fromQ, toQ);
     const inRange = { gte: r.gte, lt: r.lt };
-    const [receipts, bills, returns, advances, imports] = await Promise.all([
+    const [receipts, bills, returns, advances, imports, cash] = await Promise.all([
       this.prisma.purchaseOrderReceipt.findMany({
         where: { OR: [{ invoiceNo: { not: null }, invoiceDate: inRange }, { invoiceNo: { not: null }, invoiceDate: null, date: inRange }, { invoiceNo: null, date: inRange }] },
         include: { order: { select: { code: true, supplier: { select: { id: true, code: true, name: true, taxCode: true } } } } },
@@ -126,13 +129,14 @@ export class VatService {
       // Hoá đơn nhân viên mang về khi quyết toán tạm ứng (dòng có thuế bắt buộc có số hoá đơn).
       this.prisma.advanceSettlementLine.findMany({
         where: { invoiceNo: { not: null }, settlement: { isCancelled: false }, OR: [{ invoiceDate: inRange }, { invoiceDate: null, settlement: { date: inRange } }] },
-        include: { settlement: { select: { date: true, advance: { select: { code: true } } } } }, orderBy: [{ settlement: { date: 'asc' } }, { sortOrder: 'asc' }],
+        include: { settlement: { select: { date: true, advance: { select: { code: true, voucher: { select: { account: { select: { type: true } } } } } } } } }, orderBy: [{ settlement: { date: 'asc' } }, { sortOrder: 'asc' }],
       }),
       // Hàng nhập khẩu: thuế GTGT được khấu trừ theo chứng từ nộp thuế, nên kê khai vào ngày nộp; chưa nộp thì nằm ở phần chưa đủ chứng từ.
       this.prisma.purchaseBill.findMany({
         where: { isCancelled: false, isImport: true, vat: { gt: 0 }, OR: [{ vatVoucher: { date: inRange } }, { vatVoucherId: null, date: inRange }] },
         include: { supplier: { select: { id: true, name: true, taxCode: true } }, vatVoucher: { select: { date: true } } }, orderBy: [{ date: 'asc' }, { code: 'asc' }],
       }),
+      this.payables.cashPaid(),
     ]);
 
     // Lần nhận cũ chưa lưu tách thuế: lấy thuế 133 từ bút toán của chính lần nhận đó (nếu sổ cái đã ghi).
@@ -148,7 +152,7 @@ export class VatService {
 
     type Item = {
       source: 'NHAN_HANG' | 'HOA_DON_MUA' | 'TAM_UNG' | 'NHAP_KHAU'; ref: string; date: string; supplierId: string; supplierName: string; supplierTaxCode: string;
-      series: string | null; no: string | null; invoiceDate: string | null; buckets: TaxBucket[]; known: boolean;
+      series: string | null; no: string | null; invoiceDate: string | null; buckets: TaxBucket[]; known: boolean; cash: number;
     };
     const items: Item[] = [];
     for (const x of receipts) {
@@ -162,7 +166,7 @@ export class VatService {
       }
       items.push({
         source: 'NHAN_HANG', ref: x.order.code, date: toDay(x.date)!, supplierId: x.order.supplier.id, supplierName: x.order.supplier.name, supplierTaxCode: x.order.supplier.taxCode ?? '',
-        series: x.invoiceSeries, no: x.invoiceNo, invoiceDate: toDay(x.invoiceDate), buckets, known,
+        series: x.invoiceSeries, no: x.invoiceNo, invoiceDate: toDay(x.invoiceDate), buckets, known, cash: cash.get(x.id) ?? 0,
       });
     }
     for (const b of bills) {
@@ -173,7 +177,7 @@ export class VatService {
       if (diff && buckets.length) buckets[buckets.length - 1].vat += diff;
       items.push({
         source: 'HOA_DON_MUA', ref: b.code, date: toDay(b.date)!, supplierId: b.supplier.id, supplierName: b.supplier.name, supplierTaxCode: b.supplier.taxCode ?? '',
-        series: b.invoiceSeries, no: b.invoiceNo, invoiceDate: toDay(b.invoiceDate), buckets, known: true,
+        series: b.invoiceSeries, no: b.invoiceNo, invoiceDate: toDay(b.invoiceDate), buckets, known: true, cash: cash.get(b.code) ?? 0,
       });
     }
 
@@ -182,6 +186,7 @@ export class VatService {
       items.push({
         source: 'TAM_UNG', ref: l.settlement.advance.code, date: toDay(l.settlement.date)!, supplierId: `TU:${taxCode || seller}`, supplierName: seller, supplierTaxCode: taxCode,
         series: l.invoiceSeries, no: l.invoiceNo, invoiceDate: toDay(l.invoiceDate), buckets: [{ rate: num(l.vatRate), taxable: num(l.amount), vat: num(l.vat) }], known: true,
+        cash: l.settlement.advance.voucher.account.type === 'TIEN_MAT' ? num(l.amount) + num(l.vat) : 0,
       });
     }
 
@@ -189,13 +194,13 @@ export class VatService {
       const paid = toDay(b.vatVoucher?.date ?? null);
       items.push({
         source: 'NHAP_KHAU', ref: b.code, date: paid ?? toDay(b.date)!, supplierId: `NK:${b.id}`, supplierName: b.supplier.name, supplierTaxCode: b.supplier.taxCode ?? '',
-        series: 'Tờ khai NK', no: paid ? b.invoiceNo : null, invoiceDate: paid, buckets: [{ rate: num(b.importVatRate), taxable: num(b.customsValue) + num(b.taxable), vat: num(b.vat) }], known: true,
+        series: 'Tờ khai NK', no: paid ? b.invoiceNo : null, invoiceDate: paid, buckets: [{ rate: num(b.importVatRate), taxable: num(b.customsValue) + num(b.taxable), vat: num(b.vat) }], known: true, cash: 0,
       });
     }
 
     // Có số hoá đơn → gom theo (NCC, ký hiệu, số): một hoá đơn có thể phủ nhiều lần nhận.
     const invoiced = new Map<string, {
-      supplierId: string; supplierName: string; supplierTaxCode: string; series: string | null; number: string; date: string; refs: string[]; buckets: TaxBucket[][];
+      supplierId: string; supplierName: string; supplierTaxCode: string; series: string | null; number: string; date: string; refs: string[]; buckets: TaxBucket[][]; cash: number;
     }>();
     const uninvoiced: { source: Item['source']; ref: string; date: string; supplierName: string; taxable: number; vat: number; known: boolean }[] = [];
     for (const it of items) {
@@ -204,15 +209,19 @@ export class VatService {
         continue;
       }
       const k = keyOf({ supplierId: it.supplierId, series: it.series, no: it.no });
-      const g = invoiced.get(k) ?? { supplierId: it.supplierId, supplierName: it.supplierName, supplierTaxCode: it.supplierTaxCode, series: it.series, number: it.no, date: it.invoiceDate ?? it.date, refs: [], buckets: [] };
-      g.refs.push(it.ref); g.buckets.push(it.buckets);
+      const g = invoiced.get(k) ?? { supplierId: it.supplierId, supplierName: it.supplierName, supplierTaxCode: it.supplierTaxCode, series: it.series, number: it.no, date: it.invoiceDate ?? it.date, refs: [], buckets: [], cash: 0 };
+      g.refs.push(it.ref); g.buckets.push(it.buckets); g.cash += it.cash;
       invoiced.set(k, g);
     }
-    const rows = [...invoiced.values()].map((g) => {
+    const groups = [...invoiced.values()];
+    const gross = (g: (typeof groups)[number]) => sum(g.buckets.flat(), 'taxable') + sum(g.buckets.flat(), 'vat');
+    const over = overCashLimit(groups.map((g) => ({ supplierId: g.supplierId, date: g.date, total: gross(g), cash: g.cash })));
+    const rows = groups.map((g, i) => {
       const buckets = mergeBuckets(g.buckets);
       return {
         kind: 'HOA_DON' as const, series: g.series, number: g.number, date: g.date, supplierName: g.supplierName, supplierTaxCode: g.supplierTaxCode,
         refs: [...new Set(g.refs)].join(', '), taxable: sum(buckets, 'taxable'), vat: sum(buckets, 'vat'), buckets,
+        cashPaid: Math.min(g.cash, gross(g)), cashWarning: over[i],
       };
     }).sort((a, b) => a.date.localeCompare(b.date) || a.number.localeCompare(b.number));
 
@@ -231,7 +240,7 @@ export class VatService {
       if (diff && buckets.length) buckets[buckets.length - 1].vat += diff;
       return {
         kind: 'TRA_HANG' as const, series: null, number: x.code, date: toDay(x.date)!, supplierName: x.order.supplier.name, supplierTaxCode: x.order.supplier.taxCode ?? '',
-        refs: x.order.code, taxable: sum(buckets, 'taxable'), vat: sum(buckets, 'vat'), buckets,
+        refs: x.order.code, taxable: sum(buckets, 'taxable'), vat: sum(buckets, 'vat'), buckets, cashPaid: 0, cashWarning: false,
       };
     });
 
@@ -240,6 +249,7 @@ export class VatService {
     return {
       from: r.from, to: r.to, rows: all, buckets, totals: { taxable: sum(buckets, 'taxable'), vat: sum(buckets, 'vat') },
       uninvoiced, uninvoicedVat: uninvoiced.reduce((s, x) => s + x.vat, 0),
+      cashWarnings: { count: rows.filter((x) => x.cashWarning).length, vat: rows.reduce((s, x) => s + (x.cashWarning ? x.vat : 0), 0) },
     };
   }
 

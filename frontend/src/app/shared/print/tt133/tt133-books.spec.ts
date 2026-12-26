@@ -78,14 +78,17 @@ describe('Sổ kế toán theo mẫu TT133', () => {
 
 describe('Báo cáo B03-DNN và ngày', () => {
   it('lưu chuyển tiền tệ: tiêu đề phần I–III, chỉ tiêu theo mã số, kỳ trước ở cột riêng', () => {
-    const view = (amount: number) => ({
-      from: '2026-01-01', to: '2026-12-31', net: 0, opening: 0, closing: 0, check: { ledgerClosing: 0, difference: 0 },
-      items: ['01', '20', '30', '40', '50', '60', '61', '70'].map((code) => ({ code, label: `Chỉ tiêu ${code}`, amount, total: false, detail: [] })),
+    const view = (amount: number, method: 'direct' | 'indirect' = 'direct') => ({
+      from: '2026-01-01', to: '2026-12-31', method, net: 0, opening: 0, closing: 0, check: { ledgerClosing: 0, difference: 0 },
+      items: ['01', ...(method === 'indirect' ? ['08', '17'] : []), '20', '30', '40', '50', '60', '61', '70'].map((code) => ({ code, label: `Chỉ tiêu ${code}`, amount, total: false, detail: [] })),
     });
     const lines = cashFlowLines(view(5), view(3));
     expect(lines[0]).toMatchObject({ code: '', label: 'I. Lưu chuyển tiền từ hoạt động kinh doanh', bold: true });
     expect(lines.find((l) => l.code === '01')).toMatchObject({ label: '1. Chỉ tiêu 01', amount: 5, prior: 3 });
     expect(lines.at(-1)).toMatchObject({ code: '70', amount: 5, prior: 3 });
+    // Gián tiếp: phần I theo các chỉ tiêu máy chủ trả về, không theo mẫu trực tiếp.
+    const indirect = cashFlowLines(view(7, 'indirect'), null).map((l) => l.code);
+    expect(indirect.slice(0, 5)).toEqual(['', '01', '08', '17', '20']);
   });
 
   it('ngày: "Tại ngày …" và cùng ngày năm trước (29/02 → 28/02)', () => {

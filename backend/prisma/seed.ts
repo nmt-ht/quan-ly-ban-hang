@@ -81,6 +81,8 @@ const CASH_CATEGORIES = [
   // Tạm ứng nhân viên và thanh lý tài sản: mã khớp cash/advance.rules.ts (lập qua màn hình riêng).
   { code: 'CHI_TAM_UNG', name: 'Tạm ứng nhân viên', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 12, defaultAccountCode: '141' },
   { code: 'THU_HOAN_UNG', name: 'Hoàn tạm ứng', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 13, defaultAccountCode: '141' },
+  { code: 'THU_BOI_THUONG_QUY', name: 'Thu bồi thường thiếu quỹ', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 34, defaultAccountCode: '1381' },
+  { code: 'CHI_TRA_THUA_QUY', name: 'Trả lại tiền thừa quỹ', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 35, defaultAccountCode: '3381' },
   { code: 'THU_THANH_LY', name: 'Thu thanh lý tài sản cố định', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 14, defaultAccountCode: '711' },
   // Khế ước vay, doanh thu nhận trước, thuế hàng nhập khẩu (lập qua màn hình riêng).
   { code: 'THU_VAY', name: 'Nhận tiền vay', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 25, defaultAccountCode: '341' },
@@ -111,6 +113,10 @@ const CHART = [
   ['156', 'Hàng hóa', null, 'TAI_SAN', 'NO', true],
   ['211', 'Tài sản cố định', null, 'TAI_SAN', 'NO', true],
   ['214', 'Hao mòn tài sản cố định', null, 'TAI_SAN', 'CO', true],
+  ['241', 'Xây dựng cơ bản dở dang', null, 'TAI_SAN', 'NO', false],
+  ['2411', 'Mua sắm TSCĐ', '241', 'TAI_SAN', 'NO', true],
+  ['2412', 'Xây dựng cơ bản', '241', 'TAI_SAN', 'NO', true],
+  ['2413', 'Sửa chữa lớn TSCĐ', '241', 'TAI_SAN', 'NO', true],
   ['242', 'Chi phí trả trước', null, 'TAI_SAN', 'NO', true],
   ['331', 'Phải trả cho người bán', null, 'NO_PHAI_TRA', 'CO', true],
   ['333', 'Thuế và các khoản phải nộp Nhà nước', null, 'NO_PHAI_TRA', 'CO', false],

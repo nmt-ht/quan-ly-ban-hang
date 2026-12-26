@@ -7,7 +7,7 @@ import { IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, Min
 import { Prisma, SalesOrderStatus } from '@prisma/client';
 import { foldVi, fromDay } from '../../common/text.js';
 import { STATUS_LABEL, round4 } from './sales-order.rules.js';
-import type { orderToApi } from './sales.service.js';
+import type { OrderFacts } from './order-facts.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const toArray = (value: unknown): string[] | undefined =>
@@ -40,7 +40,7 @@ export function normaliseListQuery(raw: Record<string, unknown>): Record<string,
   return out;
 }
 
-type ApiOrder = ReturnType<typeof orderToApi>;
+export type PageOrder = OrderFacts & { totalOrder: number; receivedValue: number };
 
 export interface PageLookups {
   customers: Map<string, { code: string; name: string; companyName: string | null; phone: string | null }>;
@@ -60,13 +60,13 @@ export function orderWhere(q: SalesOrderPageQuery): Prisma.SalesOrderWhereInput 
 }
 
 /** Chưa giao xong mà đã quá ngày cần giao — same rule as the list screen. */
-export function isLate(o: ApiOrder, today: string): boolean {
+export function isLate(o: PageOrder, today: string): boolean {
   return !!o.neededByDate && o.neededByDate < today && !o.closedDate && o.status !== 'HUY' && o.status !== 'HOAN_THANH'
     && o.status !== 'TRA_TOAN_BO'
-    && o.lines.some((l) => round4(l.quantity.toNumber() - l.receivedQuantity.toNumber()) > 0);
+    && o.lines.some((l) => round4(l.quantity - l.receivedQuantity) > 0);
 }
 
-function searchText(o: ApiOrder, lk: PageLookups): string {
+function searchText(o: PageOrder, lk: PageLookups): string {
   const c = lk.customers.get(o.customerId);
   const items = o.lines.map((l) => {
     const p = lk.products.get(l.productId);
@@ -80,7 +80,7 @@ function searchText(o: ApiOrder, lk: PageLookups): string {
  * One page of orders plus what the list shows around it: tổng giá trị / đã nhận / chờ giao / số đơn trễ of everything
  * that matched, and the count per trạng thái of what matched apart from the trạng thái filter.
  */
-export function pageOf(all: ApiOrder[], q: SalesOrderPageQuery, lk: PageLookups, today: string) {
+export function pageOf(all: PageOrder[], q: SalesOrderPageQuery, lk: PageLookups, today: string) {
   const text = foldVi((q.q ?? '').trim());
   const matched = all.filter((o) => {
     if (text && !searchText(o, lk).includes(text)) return false;
@@ -93,11 +93,11 @@ export function pageOf(all: ApiOrder[], q: SalesOrderPageQuery, lk: PageLookups,
   for (const o of matched) statusCounts[o.status] = (statusCounts[o.status] ?? 0) + 1;
   const rows = q.status?.length ? matched.filter((o) => q.status!.includes(o.status)) : matched;
 
-  const name = (o: ApiOrder) => {
+  const name = (o: PageOrder) => {
     const c = lk.customers.get(o.customerId);
     return c ? c.companyName || c.name : o.customerId;
   };
-  const key: Record<(typeof ORDER_SORTS)[number], (o: ApiOrder) => string | number> = {
+  const key: Record<(typeof ORDER_SORTS)[number], (o: PageOrder) => string | number> = {
     code: (o) => o.code, orderDate: (o) => o.orderDate, customer: name, lines: (o) => o.lines.length, totalOrder: (o) => o.totalOrder,
     receivedValue: (o) => o.receivedValue, neededByDate: (o) => o.neededByDate ?? '', status: (o) => STATUS_LABEL[o.status],
     salesRep: (o) => lk.users.get(o.salesRep) ?? o.salesRep,

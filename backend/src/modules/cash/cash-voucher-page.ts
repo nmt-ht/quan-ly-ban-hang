@@ -3,9 +3,8 @@
 import { Type } from 'class-transformer';
 import { IsArray, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
 import { CashAccountType, PartnerType, Prisma, VoucherKind } from '@prisma/client';
-import { foldVi, fromDay } from '../../common/text.js';
+import { foldVi, fromDay, toDay } from '../../common/text.js';
 import { DAY, slicePage, sortRows } from '../../common/paging.js';
-import type { cashToApi } from './cash-voucher.mapper.js';
 import { TRANSFER_CATEGORY_NAMES } from './transfer-categories.js';
 
 export const CASH_SORTS = ['code', 'date', 'category', 'partner', 'account', 'amount', 'description', 'createdBy', 'createdAt'] as const;
@@ -49,7 +48,16 @@ export function refWhere(ref: string): Prisma.CashVoucherWhereInput {
   return { OR: [{ allocations: { some: { ref } } }, { description: { contains: ref } }] };
 }
 
-type ApiCash = ReturnType<typeof cashToApi>;
+/** What filtering, sorting and the totals need of a phiếu; the page's own phiếu are read in full afterwards. */
+export const PAGE_CASH_SELECT = {
+  id: true, code: true, kind: true, date: true, category: true, customerId: true, supplierId: true, accountId: true, amount: true, description: true,
+  isCancelled: true, createdAt: true, createdBy: { select: { email: true } },
+} as const satisfies Prisma.CashVoucherSelect;
+
+export const pageCash = ({ createdBy, customerId, supplierId, date, amount, ...v }: Prisma.CashVoucherGetPayload<{ select: typeof PAGE_CASH_SELECT }>) => ({
+  ...v, partnerId: customerId ?? supplierId, date: toDay(date)!, amount: amount.toNumber(), createdBy: createdBy.email,
+});
+export type PageCash = ReturnType<typeof pageCash>;
 
 export interface CashLookups {
   /** Khách hàng and nhà cung cấp: id → "KH0001 · Tên". */
@@ -62,9 +70,9 @@ export interface CashLookups {
  * One page plus the thẻ tổng of the kỳ (thu / chi by tiền mặt and chuyển khoản, phiếu đã huỷ không tính) and the count
  * per loại thu chi — both over what matched apart from loại, thu/chi and đã huỷ.
  */
-export function cashPageOf(all: ApiCash[], q: CashVoucherPageQuery, lk: CashLookups) {
+export function cashPageOf(all: PageCash[], q: CashVoucherPageQuery, lk: CashLookups) {
   const text = foldVi((q.q ?? '').trim());
-  const partner = (v: ApiCash) => (v.partnerId ? (lk.partners.get(v.partnerId) ?? '—') : '—');
+  const partner = (v: PageCash) => (v.partnerId ? (lk.partners.get(v.partnerId) ?? '—') : '—');
   const matched = text
     ? all.filter((v) => foldVi(`${v.code} ${partner(v)} ${v.description ?? ''} ${v.category}`).includes(text))
     : all;
@@ -77,7 +85,7 @@ export function cashPageOf(all: ApiCash[], q: CashVoucherPageQuery, lk: CashLook
   // Chuyển tiền nội bộ chỉ đổi chỗ tiền, không phải thu hay chi: không cộng vào thẻ tổng (vẫn có trong danh sách).
   const real = live.filter((v) => !TRANSFER_CATEGORY_NAMES.has(v.category));
   const sum = (kind: VoucherKind, type?: CashAccountType) =>
-    real.filter((v) => v.kind === kind && (!type || lk.accounts.get(v.accountId)?.type === type)).reduce((s, v) => s + v.amount.toNumber(), 0);
+    real.filter((v) => v.kind === kind && (!type || lk.accounts.get(v.accountId)?.type === type)).reduce((s, v) => s + v.amount, 0);
   const thu = sum('THU');
   const chi = sum('CHI');
   const cards = {
@@ -86,9 +94,9 @@ export function cashPageOf(all: ApiCash[], q: CashVoucherPageQuery, lk: CashLook
   };
 
   const rows = ofCategory.filter((v) => (!q.kind || v.kind === q.kind) && (q.cancelled || !v.isCancelled));
-  const key: Record<(typeof CASH_SORTS)[number], (v: ApiCash) => string | number> = {
+  const key: Record<(typeof CASH_SORTS)[number], (v: PageCash) => string | number> = {
     code: (v) => v.code, date: (v) => v.date, category: (v) => `${v.kind === 'THU' ? 'Phiếu thu' : 'Phiếu chi'} · ${v.category}`, partner,
-    account: (v) => lk.accounts.get(v.accountId)?.name ?? v.accountId, amount: (v) => v.amount.toNumber(),
+    account: (v) => lk.accounts.get(v.accountId)?.name ?? v.accountId, amount: (v) => v.amount,
     description: (v) => v.description ?? '', createdBy: (v) => lk.users.get(v.createdBy) ?? v.createdBy,
     createdAt: (v) => v.createdAt.toISOString(),
   };

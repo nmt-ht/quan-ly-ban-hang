@@ -34,6 +34,7 @@ function ctxOf(env: ReportEnv): Ctx {
 // ---------------------------------------------------------------- Chiết khấu đã cấp
 const discount: ReportDef = {
   slug: 'chiet-khau',
+  uses: ['salesOrders'],
   group: 'sell',
   groups: ['customer', 'product', 'rep', 'order'],
   run(env, { range, group }): ReportResult {
@@ -84,6 +85,7 @@ const discount: ReportDef = {
 // ---------------------------------------------------------------- Khách ngừng mua
 const lostCustomers: ReportDef = {
   slug: 'khach-ngung-mua',
+  uses: ['salesOrders'],
   group: 'sell',
   run(env, { range }): ReportResult {
     const cx = ctxOf(env);
@@ -128,6 +130,7 @@ const lostCustomers: ReportDef = {
 // ---------------------------------------------------------------- Lãi gộp
 const grossProfit: ReportDef = {
   slug: 'loi-nhuan',
+  uses: ['salesOrders', 'issueCosts'],
   group: 'profit',
   groups: ['product', 'customer', 'category'],
   run(env, { range, group }): ReportResult {
@@ -178,6 +181,7 @@ const grossProfit: ReportDef = {
 // ---------------------------------------------------------------- Hàng bán dưới giá vốn
 const belowCost: ReportDef = {
   slug: 'ban-duoi-gia-von',
+  uses: ['salesOrders', 'issueCosts'],
   group: 'profit',
   run(env, { range }): ReportResult {
     const cx = ctxOf(env);

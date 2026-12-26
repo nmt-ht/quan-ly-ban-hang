@@ -40,6 +40,7 @@ export interface SettleResult {
   overdue: number;
   invoiceOpen: Map<string, number>; // ref → còn nợ
   paymentUsed: Map<string, number>; // payment id → đã đối trừ
+  links: { ref: string; paymentId: string; amount: number }[]; // khoản nào do lần trả nào đối trừ
 }
 
 const DAY = 86_400_000;
@@ -71,18 +72,25 @@ export const daysBetween = (fromDay: string, today: number) => Math.floor((today
 export function settle(invoices: DebtInvoice[], payments: DebtPayment[], today: number): SettleResult {
   const open = new Map(invoices.map((i) => [i.ref, i.amount]));
   const used = new Map(payments.map((p) => [p.id, 0]));
+  const links: SettleResult['links'] = [];
+  // Khoản by its own mã, and by the đơn its đợt belong to, earliest due first.
+  const named = new Map<string, DebtInvoice[]>();
+  for (const i of [...invoices].sort((x, y) => x.dueDate.localeCompare(y.dueDate) || x.ref.localeCompare(y.ref))) {
+    for (const key of new Set([i.ref, i.group ?? i.ref])) named.set(key, [...(named.get(key) ?? []), i]);
+  }
   const byDate = [...payments].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 
   for (const p of byDate) {
     for (const a of p.allocations ?? []) {
-      // The khoản itself, or every đợt of the đơn it names (earliest due first).
-      const targets = invoices.filter((i) => i.ref === a.ref || i.group === a.ref).sort((x, y) => x.dueDate.localeCompare(y.dueDate) || x.ref.localeCompare(y.ref));
+      // The khoản itself, or every đợt of the đơn it names.
+      const targets = named.get(a.ref) ?? [];
       let left = a.amount;
       for (const t of targets) {
         const take = Math.min(left, open.get(t.ref) ?? 0, p.amount - used.get(p.id)!);
         if (take <= 0) continue;
         open.set(t.ref, open.get(t.ref)! - take);
         used.set(p.id, used.get(p.id)! + take);
+        links.push({ ref: t.ref, paymentId: p.id, amount: take });
         left -= take;
       }
     }
@@ -98,6 +106,7 @@ export function settle(invoices: DebtInvoice[], payments: DebtPayment[], today: 
       need -= take;
       q.left -= take;
       used.set(q.id, used.get(q.id)! + take);
+      links.push({ ref: inv.ref, paymentId: q.id, amount: take });
       if (q.left <= 0) queue.shift();
     }
     open.set(inv.ref, need);
@@ -115,5 +124,5 @@ export function settle(invoices: DebtInvoice[], payments: DebtPayment[], today: 
     if (days > 0) overdue += amount;
   }
   const prepaid = queue.reduce((s, q) => s + q.left, 0);
-  return { items, prepaid, aging, overdue, invoiceOpen: open, paymentUsed: used };
+  return { items, prepaid, aging, overdue, invoiceOpen: open, paymentUsed: used, links };
 }

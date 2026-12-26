@@ -27,6 +27,10 @@ const EXPENSE_ACCOUNTS = [
   { code: '635', label: '635 — Chi phí tài chính' },
   { code: '811', label: '811 — Chi phí khác' },
   { code: '242', label: '242 — Chi phí trả trước' },
+  { code: '211', label: '211 — Tài sản cố định' },
+  { code: '2411', label: '2411 — Mua sắm TSCĐ' },
+  { code: '2412', label: '2412 — Xây dựng cơ bản' },
+  { code: '2413', label: '2413 — Sửa chữa lớn TSCĐ' },
   // Không phải TK: chi phí mua hàng (vận chuyển, bốc xếp…) chia vào giá nhập hàng đã nhận của một đơn nhập.
   { code: GIA_NHAP, label: 'Chi phí mua hàng — phân bổ vào giá nhập' },
 ];

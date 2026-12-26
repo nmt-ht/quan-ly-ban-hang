@@ -4,8 +4,8 @@ import { LoanShape, interestDue, interestFrom, principalMoves } from '../account
 
 export type ForecastStep = 'day' | 'week' | 'month';
 export type ForecastGroup = 'PHAI_THU' | 'PHAI_TRA' | 'KHAC';
-/** Vì sao khoản rơi vào ngày đó: đến hạn, khách hẹn, kế hoạch thu nợ, quá hạn phải trả ngay, khoản tự nhập. */
-export type ForecastBasis = 'HAN' | 'HEN' | 'KE_HOACH' | 'QUA_HAN' | 'TU_NHAP';
+/** Vì sao khoản rơi vào ngày đó: đến hạn, khách hẹn, kế hoạch thu nợ, quá hạn phải trả ngay, khoản tự nhập, đơn hàng chưa giao nhận. */
+export type ForecastBasis = 'HAN' | 'HEN' | 'KE_HOACH' | 'QUA_HAN' | 'TU_NHAP' | 'DON_HANG';
 
 export interface ForecastItem {
   date: string;
@@ -94,6 +94,23 @@ export function receivableItems(
 /** Nợ phải trả vào ngày đến hạn; khoản đã quá hạn coi như phải trả ngay hôm nay. */
 export const payableItems = (s: DebtorDue, today: string): ForecastItem[] =>
   s.items.map((i) => ({ group: 'PHAI_TRA', name: `${s.code} ${s.name}`, ref: i.ref, amount: -i.amount, date: i.dueDate < today ? today : i.dueDate, basis: i.dueDate < today ? 'QUA_HAN' : 'HAN' }));
+
+/**
+ * Đơn đã đặt mà hàng chưa giao (bán) hoặc chưa nhận (mua) của một đối tượng, vào ngày dự kiến thu chi; ngày đã qua thì tính hôm nay. Tiền trả trước
+ * đang có trừ vào đơn đến ngày sớm nhất trước, vì tiền đó đã nằm trong quỹ hoặc đã chi.
+ */
+export function openOrderItems(p: { code: string; name: string; prepaid: number; orders: { ref: string; date: string; amount: number }[] }, sign: 1 | -1, today: string): ForecastItem[] {
+  let prepaid = p.prepaid;
+  const items: ForecastItem[] = [];
+  for (const o of [...p.orders].sort((a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref))) {
+    const covered = Math.min(prepaid, o.amount);
+    prepaid -= covered;
+    if (o.amount > covered) {
+      items.push({ group: sign > 0 ? 'PHAI_THU' : 'PHAI_TRA', name: `${p.code} ${p.name}`, ref: o.ref, amount: sign * (o.amount - covered), date: o.date < today ? today : o.date, basis: 'DON_HANG' });
+    }
+  }
+  return items;
+}
 
 /** Gộp các khoản vào từng kỳ, số dư luỹ kế, và ngày số dư thấp nhất (tính theo từng ngày, không chỉ cuối kỳ). */
 export function buildForecast(opening: number, items: ForecastItem[], from: string, to: string, step: ForecastStep) {

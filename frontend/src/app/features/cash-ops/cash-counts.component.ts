@@ -4,34 +4,47 @@ import { FormsModule } from '@angular/forms';
 import { errorText } from '../../core/api/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { DataStore } from '../../core/services/data-store.service';
-import { CashCountView, CountResolution } from '../../core/models/cash-ops.models';
+import { CashCountView, CountResolution, CountSettlementKind, CountSettlementView } from '../../core/models/cash-ops.models';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { DataTableColumn, DataTableComponent } from '../../shared/data-table/data-table.component';
 import { formatVnd } from '../../shared/format.util';
 import { formatDay, isoDay } from '../../shared/period';
 import { CashOpsService } from './cash-ops.service';
 import { DateInputDirective } from '../../shared/date-input/date-input.directive';
+import { MoneyInputDirective } from '../../shared/money-input.directive';
+import { ConfirmService } from '../../shared/confirm/confirm.service';
 import { newestFirst } from '../../shared/column-sort';
 import { ToastService } from '../../core/services/toast.service';
 
 /** Mệnh giá tiền Việt Nam đang lưu hành, từ cao xuống thấp. */
 const NOTES = [500_000, 200_000, 100_000, 50_000, 20_000, 10_000, 5_000, 2_000, 1_000, 500];
 
+interface SettleForm { id: string; kind: CountSettlementKind; date: string; amount: number | null; personName: string; note: string }
+
+/** Xử lý tiếp phần thừa, thiếu đang treo (khớp SETTLEMENT_PLANS ở máy chủ). */
+const SETTLE: Record<CountSettlementKind, { short: boolean; option: string; done: string; person?: string; hint: string }> = {
+  BOI_THUONG: { short: true, option: 'Người làm mất bồi thường', done: 'Bồi thường', person: 'Người bồi thường', hint: 'Lập phiếu thu vào quỹ này (Nợ 1111 / Có 1381).' },
+  CHI_PHI: { short: true, option: 'Không tìm ra, tính vào chi phí khác', done: 'Vào chi phí khác', hint: 'Ghi bút toán Nợ 811 / Có 1381, tiền trong quỹ không đổi.' },
+  TRA_LAI: { short: false, option: 'Trả lại người nộp thừa', done: 'Trả lại', person: 'Người nhận lại tiền', hint: 'Lập phiếu chi từ quỹ này (Nợ 3381 / Có 1111).' },
+  THU_NHAP: { short: false, option: 'Không rõ của ai, tính vào thu nhập khác', done: 'Vào thu nhập khác', hint: 'Ghi bút toán Nợ 3381 / Có 711, tiền trong quỹ không đổi.' },
+};
+
 /**
  * /thu-chi/kiem-ke-quy — kiểm kê quỹ tiền mặt: đếm tiền theo mệnh giá, so với số dư sổ sách cuối ngày, ghi biên bản thừa / thiếu quỹ.
  * Chênh lệch ghi trên biên bản; "Xử lý chênh lệch" lập phiếu chi (thiếu) hoặc phiếu thu (thừa) để sổ quỹ và sổ cái khớp số đếm.
+ * Phần để chờ (1381, 3381) xử lý tiếp được từng phần: bồi thường, trả lại, hoặc vào chi phí, thu nhập khác.
  */
 @Component({
   selector: 'app-cash-counts',
   standalone: true,
-  imports: [DateInputDirective, FormsModule, NavIconComponent, DataTableComponent],
+  imports: [DateInputDirective, FormsModule, MoneyInputDirective, NavIconComponent, DataTableComponent],
   template: `
     <div class="page-header">
       <div>
         <h1>Kiểm kê quỹ</h1>
         <p class="subtitle">Đếm tiền mặt theo mệnh giá và so với số dư sổ sách cuối ngày kiểm kê.</p>
       </div>
-      @if (canCreate() && !creating()) {
+      @if (canCreate() && !creating() && !settling()) {
         <div class="toolbar">
           <button type="button" class="btn btn-primary" (click)="start()"><app-nav-icon name="plus" />Lập biên bản kiểm kê</button>
         </div>
@@ -116,6 +129,71 @@ const NOTES = [500_000, 200_000, 100_000, 50_000, 20_000, 10_000, 5_000, 2_000, 
           <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="resolve(c)"><app-nav-icon name="check" />Lập phiếu {{ c.difference < 0 ? 'chi' : 'thu' }}</button>
         </div>
       </div>
+    } @else if (settleRow(); as c) {
+      <section class="card section-block" aria-labelledby="kk-set">
+        <h2 id="kk-set" class="form-section-title">Xử lý tiếp {{ c.code }}: {{ diffText(c.difference) }}</h2>
+        <dl class="list-totals">
+          <div><dt>Quỹ</dt><dd>{{ c.accountName }}</dd></div>
+          <div><dt>Ngày kiểm kê</dt><dd class="num">{{ formatDay(c.date) }}</dd></div>
+          <div><dt>Đang treo ở TK {{ c.difference < 0 ? '1381' : '3381' }}</dt><dd class="num" [class.text-warning]="c.pending > 0">{{ money(c.pending) }}</dd></div>
+        </dl>
+        @if (c.pending > 0) {
+          @let f = settling()!;
+          <div class="form-grid-3">
+            <div class="field span-2">
+              <label for="kk-skind">Cách xử lý</label>
+              <select id="kk-skind" [ngModel]="f.kind" (ngModelChange)="patchSettle({ kind: $event })">
+                @for (o of settleOptions(c); track o.kind) { <option [value]="o.kind">{{ o.label }}</option> }
+              </select>
+              <span class="hint">{{ settle[f.kind].hint }}</span>
+            </div>
+            <div class="field">
+              <label for="kk-sdate">Ngày <span class="required-mark">*</span></label>
+              <input id="kk-sdate" appDate [min]="c.date" [max]="today" [ngModel]="f.date" (ngModelChange)="patchSettle({ date: $event })" />
+            </div>
+            <div class="field">
+              <label for="kk-samount">Số tiền <span class="required-mark">*</span></label>
+              <input id="kk-samount" type="text" appMoney class="num" [ngModel]="f.amount" (ngModelChange)="patchSettle({ amount: $event })" />
+              <span class="hint">Xử lý một phần cũng được, phần còn lại vẫn treo.</span>
+            </div>
+            @if (settle[f.kind].person; as person) {
+              <div class="field span-2">
+                <label for="kk-sperson">{{ person }} <span class="required-mark">*</span></label>
+                <input id="kk-sperson" type="text" maxlength="100" [ngModel]="f.personName" (ngModelChange)="patchSettle({ personName: $event })" />
+              </div>
+            }
+            <div class="field span-2">
+              <label for="kk-snote">Ghi chú</label>
+              <input id="kk-snote" type="text" maxlength="300" [ngModel]="f.note" (ngModelChange)="patchSettle({ note: $event })" />
+            </div>
+          </div>
+        }
+        @if (c.settlements.length) {
+          <h3 class="form-section-title">Các lần đã xử lý</h3>
+          <div class="rp-surface book-wrap">
+            <table class="book-table">
+              <thead><tr><th scope="col">Ngày</th><th scope="col">Cách xử lý</th><th scope="col">Người</th><th scope="col">Phiếu</th><th scope="col" class="r">Số tiền</th><th scope="col">Ghi chú</th><th scope="col" aria-label="Thao tác"></th></tr></thead>
+              <tbody>
+                @for (s of c.settlements; track s.id) {
+                  <tr>
+                    <td class="num">{{ formatDay(s.date) }}</td><td>{{ settle[s.kind].done }}</td><td>{{ s.personName ?? '' }}</td><td class="num">{{ s.voucherCode ?? 'Bút toán' }}</td>
+                    <td class="r num">{{ money(s.amount) }}</td><td>{{ s.isCancelled ? 'Đã huỷ' + (s.cancelReason ? ': ' + s.cancelReason : '') : (s.note ?? '') }}</td>
+                    <td class="r">@if (!s.isCancelled) { <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="cancelSettlement(c, s)">Huỷ</button> }</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </section>
+
+      <div class="form-actions-bar">
+        <span class="hint" [class.text-danger]="attempted() && settleIssue()" role="status">{{ c.pending <= 0 ? 'Đã xử lý hết' : attempted() && settleIssue() ? settleIssue() : 'Điền thông tin rồi bấm Lưu' }}</span>
+        <div class="form-actions">
+          <button type="button" class="btn" (click)="settling.set(null)">Đóng</button>
+          @if (c.pending > 0) { <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="saveSettle(c)"><app-nav-icon name="check" />Lưu xử lý</button> }
+        </div>
+      </div>
     } @else {
     <div class="filters-bar">
       <button type="button" class="filter-toggle" [attr.aria-pressed]="pendingOnly()" (click)="pendingOnly.set(!pendingOnly())">Chỉ chênh lệch chưa xử lý</button>
@@ -126,6 +204,8 @@ const NOTES = [500_000, 200_000, 100_000, 50_000, 20_000, 10_000, 5_000, 2_000, 
       <dl class="list-totals">
         <div><dt>Biên bản</dt><dd class="num">{{ liveCount() }}</dd></div>
         <div><dt>Chênh lệch chưa xử lý</dt><dd class="num" [class.text-warning]="pendingCount() > 0">{{ pendingCount() }}</dd></div>
+        <div><dt>Thiếu quỹ đang treo (1381)</dt><dd class="num" [class.text-warning]="hanging().short > 0">{{ money(hanging().short) }}</dd></div>
+        <div><dt>Thừa quỹ đang treo (3381)</dt><dd class="num" [class.text-warning]="hanging().over > 0">{{ money(hanging().over) }}</dd></div>
       </dl>
     }
 
@@ -140,10 +220,13 @@ const NOTES = [500_000, 200_000, 100_000, 50_000, 20_000, 10_000, 5_000, 2_000, 
           @if (c.difference !== 0 && !c.resolutionVoucherCode) {
             <button type="button" class="btn row-act-btn" (click)="resolving.set({ id: c.id, option: 'CHO_XU_LY' })">Xử lý chênh lệch</button>
           }
-          @if (c.resolutionVoucherCode) {
+          @if (c.pending > 0 || c.settlements.length) {
+            <button type="button" class="btn row-act-btn" (click)="startSettle(c)">{{ c.pending > 0 ? 'Xử lý tiếp' : 'Xem xử lý' }}</button>
+          }
+          @if (c.resolutionVoucherCode && !hasSettled(c)) {
             <button type="button" class="btn row-act-btn" (click)="unresolve(c)">Huỷ xử lý</button>
           }
-          <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="cancel(c)">Huỷ</button>
+          @if (!hasSettled(c)) { <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="cancel(c)">Huỷ</button> }
         </span>
       }
     </ng-template>
@@ -155,9 +238,11 @@ export class CashCountsComponent {
   private readonly svc = inject(CashOpsService);
   private readonly auth = inject(AuthService);
   private readonly store = inject(DataStore);
+  private readonly dialogs = inject(ConfirmService);
   readonly money = formatVnd;
   readonly formatDay = formatDay;
   readonly notes = NOTES;
+  readonly settle = SETTLE;
   readonly today = isoDay(new Date());
   private readonly rowActionsRef = viewChild<TemplateRef<{ $implicit: CashCountView }>>('rowActionsTpl');
   readonly rowActions = computed(() => this.rowActionsRef());
@@ -169,6 +254,7 @@ export class CashCountsComponent {
     { key: 'bookAmount', label: 'Sổ sách', align: 'right', format: (c) => formatVnd(c.bookAmount) },
     { key: 'countedAmount', label: 'Thực tế', align: 'right', format: (c) => formatVnd(c.countedAmount) },
     { key: 'difference', label: 'Chênh lệch', align: 'right', format: (c) => this.diffText(c.difference), tone: (c) => c.difference, toneFlow: false },
+    { key: 'pending', label: 'Còn treo', align: 'right', format: (c) => (c.pending > 0 ? formatVnd(c.pending) : ''), filterValue: (c) => c.pending },
     { key: 'countedBy', label: 'Người kiểm kê' },
     { key: 'status', label: 'Trạng thái', format: (c) => this.statusText(c), badge: (c) => this.statusClass(c) },
   ];
@@ -181,10 +267,27 @@ export class CashCountsComponent {
   /** Biên bản đang chọn cách xử lý chênh lệch. */
   readonly resolving = signal<{ id: string; option: CountResolution } | null>(null);
   readonly resolveRow = computed(() => this.rows().find((c) => c.id === this.resolving()?.id) ?? null);
+  /** Biên bản đang xử lý tiếp phần treo. */
+  readonly settling = signal<SettleForm | null>(null);
+  readonly attempted = signal(false);
+  readonly settleRow = computed(() => this.rows().find((c) => c.id === this.settling()?.id) ?? null);
+  readonly settleIssue = computed(() => {
+    const f = this.settling(), c = this.settleRow();
+    if (!f || !c) return '';
+    if (!f.date) return 'Chọn ngày.';
+    if (!((f.amount ?? 0) > 0)) return 'Nhập số tiền.';
+    if (f.amount! > c.pending) return `Số tiền không được quá ${formatVnd(c.pending)} đang treo.`;
+    return SETTLE[f.kind].person && !f.personName.trim() ? `Nhập ${SETTLE[f.kind].person!.toLowerCase()}.` : '';
+  });
+  readonly hanging = computed(() => {
+    const live = this.rows().filter((c) => !c.isCancelled);
+    return { short: live.filter((c) => c.difference < 0).reduce((s, c) => s + c.pending, 0), over: live.filter((c) => c.difference > 0).reduce((s, c) => s + c.pending, 0) };
+  });
+  readonly hasSettled = (c: CashCountView) => c.settlements.some((s) => !s.isCancelled);
   readonly canCreate = computed(() => this.auth.can('voucher.manage_account'));
   readonly accounts = computed(() => this.store.cashAccounts().filter((a) => a.type === 'TIEN_MAT' && a.isActive !== false && !a.currency));
 
-  private readonly needsResolve = (c: CashCountView) => !c.isCancelled && c.difference !== 0 && !c.resolutionVoucherCode;
+  private readonly needsResolve = (c: CashCountView) => !c.isCancelled && ((c.difference !== 0 && !c.resolutionVoucherCode) || c.pending > 0);
   readonly liveCount = computed(() => this.rows().filter((c) => !c.isCancelled).length);
   readonly pendingCount = computed(() => this.rows().filter(this.needsResolve).length);
   readonly visible = computed(() =>
@@ -223,13 +326,14 @@ export class CashCountsComponent {
   private statusText(c: CashCountView): string {
     if (c.isCancelled) return 'Đã huỷ';
     if (c.difference === 0) return 'Khớp';
+    if (c.pending > 0) return `Chờ xử lý tiếp · ${c.resolutionVoucherCode}`;
     if (c.resolutionVoucherCode) return `Đã xử lý · ${c.resolutionVoucherCode}`;
     return c.difference > 0 ? 'Thừa quỹ' : 'Thiếu quỹ';
   }
 
   private statusClass(c: CashCountView): string {
     if (c.isCancelled) return 'badge-muted';
-    if (c.difference === 0 || c.resolutionVoucherCode) return 'badge-success';
+    if (c.difference === 0 || (c.resolutionVoucherCode && !c.pending)) return 'badge-success';
     return 'badge-warning';
   }
 
@@ -287,6 +391,48 @@ export class CashCountsComponent {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  settleOptions(c: CashCountView) {
+    return (Object.keys(SETTLE) as CountSettlementKind[]).filter((k) => SETTLE[k].short === c.difference < 0).map((kind) => ({ kind, label: SETTLE[kind].option }));
+  }
+
+  startSettle(c: CashCountView) {
+    this.attempted.set(false);
+    this.settling.set({ id: c.id, kind: this.settleOptions(c)[0].kind, date: this.today, amount: c.pending, personName: '', note: '' });
+  }
+
+  patchSettle(p: Partial<SettleForm>) { this.settling.update((f) => f && { ...f, ...p }); }
+
+  async saveSettle(c: CashCountView) {
+    const f = this.settling();
+    this.attempted.set(true);
+    if (!f || this.settleIssue() || this.busy()) return;
+    this.busy.set(true);
+    try {
+      const out = await this.svc.settleCount(c, { kind: f.kind, date: f.date, amount: f.amount!, personName: SETTLE[f.kind].person ? f.personName.trim() : undefined, note: f.note.trim() || undefined });
+      this.toast.success(`Đã xử lý ${formatVnd(f.amount!)} của ${c.code}${out.pending > 0 ? `, còn treo ${formatVnd(out.pending)}` : ''}.`);
+      await this.load();
+      if (out.pending > 0) this.startSettle(out);
+      else this.settling.set(null);
+    } catch (e) {
+      this.toast.error(errorText(e));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async cancelSettlement(c: CashCountView, s: CountSettlementView) {
+    const ok = await this.dialogs.form({
+      title: `Huỷ lần xử lý ${formatVnd(s.amount)}?`, message: `Số tiền này trở lại treo ở ${c.code}${s.voucherCode ? `, phiếu ${s.voucherCode} huỷ theo` : ', bút toán được đảo'}.`,
+      confirmLabel: 'Huỷ lần xử lý', cancelLabel: 'Không huỷ', tone: 'danger',
+      fields: [{ key: 'reason', label: 'Lý do huỷ', type: 'textarea', placeholder: 'Không bắt buộc', maxLength: 300 }], run: (v) => this.svc.cancelCountSettlement(c, s, v['reason'] || undefined),
+    });
+    if (!ok) return;
+    this.toast.success(`Đã huỷ lần xử lý ${formatVnd(s.amount)} của ${c.code}.`);
+    await this.load();
+    const now = this.settleRow();
+    if (now) this.startSettle(now);
   }
 
   async unresolve(c: CashCountView) {

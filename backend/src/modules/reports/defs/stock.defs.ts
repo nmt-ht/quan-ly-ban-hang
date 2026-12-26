@@ -14,6 +14,7 @@ function stockByProduct(env: ReportEnv): Map<string, number> {
 // ---------------------------------------------------------------- Tồn kho hiện tại
 const stockNow: ReportDef = {
   slug: 'ton-kho',
+  uses: [],
   group: 'stock',
   groups: ['product', 'warehouse'],
   run(env, { group }): ReportResult {
@@ -79,6 +80,7 @@ const stockNow: ReportDef = {
 // ---------------------------------------------------------------- Hàng dưới tồn tối thiểu
 const belowMin: ReportDef = {
   slug: 'duoi-ton-toi-thieu',
+  uses: [],
   group: 'stock',
   run(env): ReportResult {
     const qty = stockByProduct(env);
@@ -115,6 +117,7 @@ const belowMin: ReportDef = {
 // ---------------------------------------------------------------- Nhập xuất tồn
 const movement: ReportDef = {
   slug: 'nhap-xuat-ton',
+  uses: ['warehouseVouchers'],
   group: 'stock',
   run(env, { range }): ReportResult {
     const now = stockByProduct(env);
@@ -209,6 +212,7 @@ const TYPE_LABEL: Record<Move['type'], string> = { NHAP: 'Nhập kho', XUAT: 'Xu
 // ---------------------------------------------------------------- Hàng không phát sinh lâu ngày
 const idle: ReportDef = {
   slug: 'hang-nam-im',
+  uses: ['warehouseVouchers'],
   group: 'stock',
   groups: ['60', '90', '180', '365'],
   run(env, { group }): ReportResult {
@@ -266,6 +270,7 @@ const idle: ReportDef = {
 // ---------------------------------------------------------------- Thẻ kho
 const stockCard: ReportDef = {
   slug: 'the-kho',
+  uses: ['warehouseVouchers'],
   group: 'stock',
   run(env, { range, item }): ReportResult {
     const columns: ReportResult['columns'] = [
@@ -323,6 +328,7 @@ const stockCard: ReportDef = {
 // ---------------------------------------------------------------- Vòng quay tồn kho
 const turnover: ReportDef = {
   slug: 'vong-quay-ton-kho',
+  uses: ['warehouseVouchers'],
   group: 'stock',
   run(env, { range }): ReportResult {
     const all = moves(env);

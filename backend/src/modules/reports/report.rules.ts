@@ -50,22 +50,26 @@ export interface CostBook {
 
 export function costBook(data: ReportData): CostBook {
   const now = unitCosts(data);
-  const sum = new Map<string, { q: number; v: number }>();
-  const add = (key: string, q: number, c: number) => {
-    const s = sum.get(key) ?? { q: 0, v: 0 };
-    sum.set(key, { q: s.q + q, v: s.v + q * c });
-  };
-  for (const x of data.issueCosts()) {
-    if (x.salesOrderId) add(`o|${x.salesOrderId}|${x.productId}`, x.quantity, x.unitCost);
-    if (x.deliveryTripId) add(`t|${x.deliveryTripId}|${x.productId}`, x.quantity, x.unitCost);
-  }
   const trips = new Map<string, string[]>();
-  for (const t of data.orderTrips()) trips.set(t.orderId, [...(trips.get(t.orderId) ?? []), t.tripId]);
+  let sums: Map<string, { q: number; v: number }> | undefined; // built on the first issued(): most báo cáo never ask
+  const issuedSums = () => {
+    const sum = new Map<string, { q: number; v: number }>();
+    const add = (key: string, q: number, c: number) => {
+      const s = sum.get(key) ?? { q: 0, v: 0 };
+      sum.set(key, { q: s.q + q, v: s.v + q * c });
+    };
+    for (const x of data.issueCosts()) {
+      if (x.salesOrderId) add(`o|${x.salesOrderId}|${x.productId}`, x.quantity, x.unitCost);
+      if (x.deliveryTripId) add(`t|${x.deliveryTripId}|${x.productId}`, x.quantity, x.unitCost);
+    }
+    for (const t of data.orderTrips()) trips.set(t.orderId, [...(trips.get(t.orderId) ?? []), t.tripId]);
+    return sum;
+  };
   const frozen = (keys: string[]) => {
     let q = 0;
     let v = 0;
     for (const k of keys) {
-      const s = sum.get(k);
+      const s = (sums ??= issuedSums()).get(k);
       if (s && s.q > 0) {
         q += s.q;
         v += s.v;
@@ -143,8 +147,7 @@ export function revenueLines(orders: Order[]): RevenueLine[] {
       });
     });
     // Trả hàng: the same line, negative, on the ngày trả — total is the phiếu's own amount, so doanh thu ties to công nợ.
-    for (const r of o.returns ?? []) {
-      if (r.isCancelled) continue;
+    for (const r of o.returns) {
       for (const rl of r.lines) {
         const i = o.lines.findIndex((l) => l.id === rl.orderLineId);
         const l = o.lines[i];
@@ -164,8 +167,7 @@ export function revenueLines(orders: Order[]): RevenueLine[] {
       }
     }
     // Giảm giá hàng bán: a negative line per dòng on the phiếu's date, no quantity (the goods stay with the customer).
-    for (const a of o.allowances ?? []) {
-      if (a.isCancelled) continue;
+    for (const a of o.allowances) {
       for (const al of a.lines) {
         const l = o.lines.find((x) => x.id === al.orderLineId);
         if (!l) continue;

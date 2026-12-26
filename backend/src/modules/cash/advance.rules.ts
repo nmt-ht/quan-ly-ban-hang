@@ -18,6 +18,8 @@ export const SYSTEM_CATEGORY = {
   importExcise: { code: 'CHI_TTDB_NK', name: 'Nộp thuế tiêu thụ đặc biệt hàng nhập khẩu', kind: 'CHI', account: '3332', sortOrder: 32 },
   importEnv: { code: 'CHI_BVMT_NK', name: 'Nộp thuế bảo vệ môi trường hàng nhập khẩu', kind: 'CHI', account: '33381', sortOrder: 33 },
   importVat: { code: 'CHI_GTGT_NK', name: 'Nộp thuế GTGT hàng nhập khẩu', kind: 'CHI', account: '33312', sortOrder: 31 },
+  countCompensation: { code: 'THU_BOI_THUONG_QUY', name: 'Thu bồi thường thiếu quỹ', kind: 'THU', account: '1381', sortOrder: 34 },
+  countRefund: { code: 'CHI_TRA_THUA_QUY', name: 'Trả lại tiền thừa quỹ', kind: 'CHI', account: '3381', sortOrder: 35 },
   disposal: { code: 'THU_THANH_LY', name: 'Thu thanh lý tài sản cố định', kind: 'THU', account: '711', sortOrder: 14 },
 } as const;
 export type SystemCategory = keyof typeof SYSTEM_CATEGORY;
@@ -27,7 +29,7 @@ export const systemCategoryOf = (c: { code: string; name: string; kind: string }
   (Object.keys(SYSTEM_CATEGORY) as SystemCategory[]).find((k) => SYSTEM_CATEGORY[k].kind === c.kind && (SYSTEM_CATEGORY[k].code === c.code || SYSTEM_CATEGORY[k].name === c.name));
 
 /** TK nhận chi phí khi quyết toán: chi phí, chi phí trả trước, công cụ, tài sản cố định. Hàng tồn kho đi qua phiếu nhập kho. */
-export const SPEND_ACCOUNTS = ['641', '642', '635', '811', '242', '153', '211'];
+export const SPEND_ACCOUNTS = ['641', '642', '635', '811', '242', '153', '211', '2411', '2412', '2413'];
 
 export interface SettlementMoney { spent: number; refund: number; topUp: number }
 

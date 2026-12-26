@@ -9,7 +9,7 @@ const MAX_PASSES = 100;
 
 /**
  * FIXED: có giá riêng (nhập mua, trả hàng mua, nhập tay có đơn giá, khách trả hàng của tháng trước) — tạo nên giá bình quân.
- * PRODUCED: thành phẩm nhập từ lệnh sản xuất, giá suy từ vật tư. FLOAT: đi theo giá bình quân (xuất, kiểm kê, khách trả hàng trong tháng).
+ * PRODUCED: thành phẩm nhập từ lệnh sản xuất, hàng nhập từ lắp ráp, tháo dỡ: giá suy từ các dòng xuất tương ứng. FLOAT: đi theo giá bình quân (xuất, kiểm kê, khách trả hàng trong tháng).
  */
 export type CostMode = 'FIXED' | 'PRODUCED' | 'FLOAT';
 
@@ -23,8 +23,10 @@ export interface CostLine {
   mode: CostMode;
   /** FIXED: giá phải dùng, khi khác `cost`. */
   fixedCost?: number;
-  /** PRODUCED: lệnh sản xuất. */
+  /** PRODUCED: lệnh sản xuất, hoặc phiếu lắp ráp, tháo dỡ. */
   orderId?: string;
+  /** Tháo dỡ: phần (0–1) giá trị của hàng bị tháo mà dòng này nhận; không có = nhận hết. */
+  share?: number;
 }
 
 export interface CostOrder {
@@ -73,7 +75,7 @@ export function periodCosts(input: CostInput): CostResult {
       const o = l.mode === 'PRODUCED' ? input.orders.get(l.orderId ?? '') : undefined;
       if (!o || l.quantity <= 0) continue;
       const material = o.materialIds.reduce((s, id) => s + Math.abs(lineOf.get(id)?.quantity ?? 0) * (costs.get(id) ?? 0), 0);
-      set(l.id, r4((material + o.otherCost) / l.quantity));
+      set(l.id, r4(((material + o.otherCost) * (l.share ?? 1)) / l.quantity));
     }
 
     const averages = new Map<string, number>();
@@ -91,7 +93,7 @@ export function periodCosts(input: CostInput): CostResult {
     }
     if (!changed) return { averages, costs, skipped };
   }
-  throw new Error('Các lệnh sản xuất dùng thành phẩm của nhau thành vòng lặp, không tính được giá bình quân.');
+  throw new Error('Các lệnh sản xuất hoặc phiếu lắp ráp, tháo dỡ dùng hàng của nhau thành vòng lặp, không tính được giá bình quân.');
 }
 
 /** Phần chênh lệch ghi sổ: cộng dồn theo tài khoản, + là Nợ, − là Có. Mỗi lần cộng ghi cả hai vế nên luôn cân. */

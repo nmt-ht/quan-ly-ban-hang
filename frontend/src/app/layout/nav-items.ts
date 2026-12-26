@@ -27,6 +27,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { label: 'Vật tư hàng hoá', path: '/hang-hoa', icon: 'product' },
     { label: 'Tồn kho', path: '/kho/ton-kho', icon: 'stock' },
     { label: 'Nhập, xuất kho', path: '/kho/phieu', icon: 'arrows-inout' },
+    { label: 'Lắp ráp, tháo dỡ', path: '/kho/lap-rap', icon: 'grid' },
     { label: 'Lệnh sản xuất', path: '/san-xuat', icon: 'factory' },
   ]},
   { label: 'Mua hàng', icon: 'cart', hub: '/so-do/mua-hang', links: [

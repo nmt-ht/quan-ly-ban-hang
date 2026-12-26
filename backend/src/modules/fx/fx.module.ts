@@ -17,7 +17,8 @@ import { vnd } from '../../audit/audit.diff.js';
 import { AccountingModule } from '../accounting/accounting.module.js';
 import { LedgerService } from '../accounting/ledger.service.js';
 import { CashVouchersModule, CashVouchersService } from '../cash/cash-vouchers.module.js';
-import { SALE_CHARGE_INCLUDE, saleCharges } from '../sales/receivables.service.js';
+import { orderFactsWithMoves } from '../sales/order-facts.js';
+import { saleCharges } from '../sales/receivables.service.js';
 import { PURCHASE_CHARGE_INCLUDE, purchaseCharges } from '../purchasing/payables.service.js';
 import { assertAfterRevaluation, assertFxCovers, cancelDifferences, fxBalance } from './fx-book.js';
 import { FxDoc, differenceEntry, issueValue, roundFx, settleDocs } from './fx.rules.js';
@@ -105,7 +106,7 @@ export class FxService {
     const end = { lte: fromDay(until)! };
     const foreign = { currency: { not: null }, exchangeRate: { gt: 0 }, status: { not: 'HUY' as const } };
     const [sales, purchases, bills] = await Promise.all([
-      side === 'NHA_CUNG_CAP' ? [] : db.salesOrder.findMany({ where: { ...foreign, ...(partnerId ? { customerId: partnerId } : {}) }, include: { ...SALE_CHARGE_INCLUDE, customer: { select: { name: true, creditDays: true } } }, orderBy: { code: 'asc' } }),
+      side === 'NHA_CUNG_CAP' ? [] : db.salesOrder.findMany({ where: { ...foreign, ...(partnerId ? { customerId: partnerId } : {}) }, select: { id: true, code: true, currency: true, exchangeRate: true, customerId: true, customer: { select: { name: true, creditDays: true } } }, orderBy: { code: 'asc' } }),
       side === 'KHACH_HANG' ? [] : db.purchaseOrder.findMany({ where: { ...foreign, ...(partnerId ? { supplierId: partnerId } : {}) }, include: { ...PURCHASE_CHARGE_INCLUDE, supplier: { select: { name: true, creditDays: true } } }, orderBy: { code: 'asc' } }),
       side === 'KHACH_HANG' ? [] : db.purchaseBill.findMany({ where: { currency: { not: null }, exchangeRate: { gt: 0 }, isCancelled: false, date: end, ...(partnerId ? { supplierId: partnerId } : {}) }, include: { supplier: { select: { name: true } } }, orderBy: { code: 'asc' } }),
     ]);
@@ -116,18 +117,22 @@ export class FxService {
       db.fxDifference.findMany({ where: { ref: { in: codes }, isCancelled: false, date: end }, select: { ref: true, amount: true } }),
       db.fxDifference.findMany({ where: { ref: { in: codes }, isCancelled: false, voucherId: null, date: end }, orderBy: { date: 'asc' }, select: { ref: true, rate: true } }),
     ]);
+    const facts = new Map((sales.length ? await orderFactsWithMoves(db, { ids: sales.map((o) => o.id) }) : []).map((o) => [o.id, o]));
     const base = (ref: string) => ref.split('·')[0];
-    const doc = (o: { code: string; currency: string | null; exchangeRate: Prisma.Decimal | null }, s: Side, id: string, name: string, charges: Pick<DebtCharge, 'date' | 'amount'>[], less: { date: Date; amount: Prisma.Decimal }[]): OpenDoc[] => {
+    const doc = (o: { code: string; currency: string | null; exchangeRate: Prisma.Decimal | null }, s: Side, id: string, name: string, charges: Pick<DebtCharge, 'date' | 'amount'>[], less: { date: string; amount: number }[]): OpenDoc[] => {
       const got = charges.filter((c) => c.date <= until);
       const paid = allocations.filter((a) => base(a.ref) === o.code && a.voucher.kind === (s === 'KHACH_HANG' ? 'THU' : 'CHI')).reduce((x, a) => x + n(a.amount), 0);
-      const vndOpen = Math.round(got.reduce((x, c) => x + c.amount, 0) - less.filter((l) => toDay(l.date)! <= until).reduce((x, l) => x + n(l.amount), 0) - paid + differences.filter((d) => d.ref === o.code).reduce((x, d) => x + n(d.amount), 0));
+      const vndOpen = Math.round(got.reduce((x, c) => x + c.amount, 0) - less.filter((l) => l.date <= until).reduce((x, l) => x + l.amount, 0) - paid + differences.filter((d) => d.ref === o.code).reduce((x, d) => x + n(d.amount), 0));
       const bookRate = n(revalued.filter((r) => r.ref === o.code).at(-1)?.rate ?? o.exchangeRate);
       const fxOpen = roundFx(vndOpen / bookRate, o.currency!);
       return got.length && vndOpen > 0 && fxOpen > 0 ? [{ side: s, partnerId: id, partnerName: name, ref: o.code, currency: o.currency!, date: got.at(-1)!.date, vndOpen, fxOpen, bookRate }] : [];
     };
     return [
-      ...sales.flatMap((o) => doc(o, 'KHACH_HANG', o.customerId, o.customer.name, saleCharges(o, o.customer.creditDays), [...o.returns, ...o.allowances, ...o.paymentDiscounts])),
-      ...purchases.flatMap((o) => doc(o, 'NHA_CUNG_CAP', o.supplierId, o.supplier.name, purchaseCharges(o, o.supplier.creditDays), o.returns)),
+      ...sales.flatMap((o) => {
+        const f = facts.get(o.id)!;
+        return doc(o, 'KHACH_HANG', o.customerId, o.customer.name, saleCharges(f, o.customer.creditDays), [...f.returns, ...f.allowances, ...f.paymentDiscounts]);
+      }),
+      ...purchases.flatMap((o) => doc(o, 'NHA_CUNG_CAP', o.supplierId, o.supplier.name, purchaseCharges(o, o.supplier.creditDays), o.returns.map((r) => ({ date: toDay(r.date)!, amount: n(r.amount) })))),
       ...bills.flatMap((b) => doc(b, 'NHA_CUNG_CAP', b.supplierId, b.supplier.name, [{ date: toDay(b.date)!, amount: n(b.total) }], [])),
     ];
   }

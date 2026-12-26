@@ -12,6 +12,7 @@ import { listParam, parsePageQuery, windowStart } from '../../common/paging.js';
 import { AccountingModule } from '../accounting/accounting.module.js';
 import { InventoryService, withoutLinePrices } from './inventory.service.js';
 import { StocktakeService } from './stocktake.js';
+import { AssembliesController, AssembliesService } from './assemblies.js';
 import { WarehouseVoucherPageQuery } from './warehouse-voucher-page.js';
 
 export class VoucherLineDto {
@@ -137,8 +138,8 @@ export class InventoryController {
 
 @Module({
   imports: [AccountingModule],
-  controllers: [InventoryController],
-  providers: [InventoryService, StocktakeService],
+  controllers: [InventoryController, AssembliesController],
+  providers: [InventoryService, StocktakeService, AssembliesService],
   exports: [InventoryService],
 })
 export class InventoryModule {}

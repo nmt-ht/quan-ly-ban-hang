@@ -28,7 +28,7 @@ export interface PrepaidItemInput { name: string; cost: number; startDate: strin
 export type AssetKind = 'asset' | 'tool';
 
 import { PayrollDue, PayrollPaymentInput, PayrollPaymentView, PieceworkInput, PieceworkRow, PieceworkView, PitView, TimesheetInput, TimesheetView } from '../models/payroll.models';
-import { AssetBookRow, AssetCountInput, AssetCountView, AssetTransferInput, AssetTransferView } from '../models/asset.models';
+import { AssetAdjustmentInput, AssetAdjustmentView, AssetBookRow, AssetCountInput, AssetCountView, AssetTransferInput, AssetTransferView } from '../models/asset.models';
 
 export interface FixedAssetInput { name: string; cost: number; usageStartDate: string; usefulLifeMonths: number; openingAccumulated?: number; expenseAccount?: string; department?: string; note?: string }
 
@@ -206,6 +206,18 @@ export class AccountingService {
 
   undoDepreciation(period: string) {
     return this.api.post<{ period: string; total: number; count: number }>('/accounting/assets/depreciate/undo', { period });
+  }
+
+  assetAdjustments() {
+    return this.api.get<AssetAdjustmentView[]>('/accounting/asset-adjustments');
+  }
+
+  adjustAsset(dto: AssetAdjustmentInput) {
+    return this.api.post<AssetAdjustmentView>('/accounting/asset-adjustments', dto);
+  }
+
+  cancelAssetAdjustment(id: string, reason?: string) {
+    return this.api.post<AssetAdjustmentView>(`/accounting/asset-adjustments/${id}/cancel`, { reason });
   }
 
   assetTransfers(kind: AssetKind = 'asset') {

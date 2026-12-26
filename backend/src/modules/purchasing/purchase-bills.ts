@@ -24,7 +24,7 @@ import type { AllocationBasis } from './landed-cost.rules.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** TK được hạch toán trên hoá đơn không qua kho: chi phí bán hàng, quản lý, tài chính, khác và chi phí trả trước. Hàng tồn kho đi qua phiếu nhập kho, không qua đây. */
-export const BILL_ACCOUNTS = ['641', '642', '635', '811', '242'];
+export const BILL_ACCOUNTS = ['641', '642', '635', '811', '242', '211', '2411', '2412', '2413'];
 /** "Tài khoản" của một dòng chi phí mua hàng: không phải TK, mà là lệnh phân bổ vào giá nhập hàng đã nhận của một đơn nhập. */
 export const GIA_NHAP = 'GIA_NHAP';
 export const VAT_RATES = [0, 5, 8, 10];

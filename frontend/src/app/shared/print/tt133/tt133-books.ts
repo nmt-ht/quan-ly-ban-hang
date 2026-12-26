@@ -174,13 +174,14 @@ const FLOW_SECTIONS: { title: string; codes: string[]; total: string }[] = [
 ];
 const FLOW_TAIL = ['50', '60', '61', '70'];
 
-/** B03-DNN (phương pháp trực tiếp): kỳ này và cùng kỳ năm trước, theo thứ tự và mã số của mẫu. */
+/** B03-DNN (phương pháp trực tiếp hoặc gián tiếp): kỳ này và cùng kỳ năm trước, theo thứ tự và mã số của mẫu. */
 export function cashFlowLines(current: CashFlowView, prior: CashFlowView | null): StatementPrintLine[] {
   const get = (v: CashFlowView | null, code: string) => v?.items.find((i) => i.code === code)?.amount ?? null;
   const out: StatementPrintLine[] = [];
   const add = (code: string, label: string, level: number, bold = false) =>
     out.push({ code, label, level, bold, amount: get(current, code), prior: prior ? get(prior, code) : null });
-  for (const s of FLOW_SECTIONS) {
+  for (const [i, section] of FLOW_SECTIONS.entries()) {
+    const s = i === 0 && current.method === 'indirect' ? { ...section, codes: current.items.filter((x) => x.code < section.total).map((x) => x.code) } : section;
     out.push({ code: '', label: s.title, level: 0, bold: true });
     s.codes.forEach((c, i) => add(c, `${i + 1}. ${current.items.find((x) => x.code === c)?.label ?? c}`, 1));
     add(s.total, current.items.find((x) => x.code === s.total)?.label ?? s.total, 0, true);

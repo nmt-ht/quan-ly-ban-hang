@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { buildForecast, interestPlan, occurrences, payableItems, periods, receivableItems } from './cash-forecast.rules.js';
+import { buildForecast, interestPlan, occurrences, openOrderItems, payableItems, periods, receivableItems } from './cash-forecast.rules.js';
 
 const T = '2026-01-14'; // thứ Tư
 
 describe('Dự báo dòng tiền', () => {
+  it('đơn hàng chưa giao: ngày đã qua tính hôm nay, tiền trả trước trừ đơn sớm nhất trước', () => {
+    const p = { code: 'KH1', name: 'A', prepaid: 150, orders: [{ ref: 'DH2', date: '2026-02-01', amount: 200 }, { ref: 'DH1', date: '2026-01-01', amount: 100 }, { ref: 'DH3', date: '2026-03-01', amount: 0 }] };
+    expect(openOrderItems(p, 1, T)).toEqual([{ group: 'PHAI_THU', name: 'KH1 A', ref: 'DH2', amount: 150, date: '2026-02-01', basis: 'DON_HANG' }]);
+    expect(openOrderItems({ ...p, prepaid: 0 }, -1, T).map((i) => [i.ref, i.date, i.amount, i.group])).toEqual([['DH1', T, -100, 'PHAI_TRA'], ['DH2', '2026-02-01', -200, 'PHAI_TRA']]);
+  });
+
   it('khoản lặp hằng tháng: ngày 31 rơi vào cuối tháng ngắn, dừng đúng hạn', () => {
     expect(occurrences({ date: '2025-10-31', monthly: true }, T, '2026-04-30')).toEqual(['2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30']);
     expect(occurrences({ date: '2025-12-05', monthly: true, untilDate: '2026-02-05' }, T, '2026-06-30')).toEqual(['2026-02-05']);

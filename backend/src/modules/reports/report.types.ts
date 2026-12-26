@@ -1,6 +1,6 @@
 // Báo cáo dạng bảng, as the frontend's <app-table-report> shows them. The screen owns kỳ, cách nhóm,
 // tìm kiếm, sắp xếp, phân trang and xuất Excel; the server answers "what rows, what columns".
-import type { ReportData } from './report-data.service.js';
+import type { HeavyList, ReportData } from './report-data.service.js';
 import type { CostBook } from './report.rules.js';
 
 export type ColKind = 'text' | 'money' | 'qty' | 'int' | 'pct' | 'date';
@@ -45,6 +45,8 @@ export type ReportGroupKey = 'sell' | 'profit' | 'stock' | 'buy' | 'make' | 'del
 export interface ReportDef {
   slug: string; // ?name= on the screen
   group: ReportGroupKey;
+  /** The long lists run() reads. */
+  uses: HeavyList[];
   /** Cách nhóm the report accepts; the first is the default. */
   groups?: string[];
   run: (env: ReportEnv, opts: ReportOptions) => ReportResult;

@@ -8,6 +8,7 @@ export interface DebtCharge extends DebtInvoice {
   typeLabel: string;
   description: string;
   sourceId?: string; // id of the đơn nhập / đơn bán, for a link
+  roundId?: string; // id of the lần nhận hàng this khoản is
 }
 
 /** Money that settles the debt (phiếu chi to a supplier, phiếu thu from a customer). */
@@ -58,9 +59,9 @@ export const creditLabel = (days: number) => (days > 0 ? `${days} ngày` : 'Tr�
  */
 export function chargesOfOrder(
   o: { code: string; sourceId: string; typeLabel: string; description: string },
-  total: number, rounds: { date: string; amount: number }[], legacyDate: string, dueOf: (date: string) => string,
+  total: number, rounds: { date: string; amount: number; id?: string }[], legacyDate: string, dueOf: (date: string) => string,
 ): DebtCharge[] {
-  const parts: { date: string; amount: number }[] = [];
+  const parts: { date: string; amount: number; id?: string }[] = [];
   const recorded = rounds.reduce((s, r) => s + r.amount, 0);
   if (total - recorded > 0) parts.push({ date: legacyDate, amount: total - recorded });
   for (const r of rounds) if (r.amount > 0) parts.push(r);
@@ -68,7 +69,7 @@ export function chargesOfOrder(
   if (total <= 0) return [];
   return parts.map((p, i) => ({
     ref: i ? `${o.code}·${i + 1}` : o.code, group: parts.length > 1 ? o.code : undefined, date: p.date, dueDate: dueOf(p.date),
-    amount: p.amount, typeLabel: o.typeLabel, description: parts.length > 1 ? `${o.description} (đợt ${i + 1})` : o.description, sourceId: o.sourceId,
+    amount: p.amount, typeLabel: o.typeLabel, description: parts.length > 1 ? `${o.description} (đợt ${i + 1})` : o.description, sourceId: o.sourceId, roundId: p.id,
   }));
 }
 

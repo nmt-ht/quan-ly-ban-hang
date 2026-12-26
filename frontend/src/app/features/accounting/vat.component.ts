@@ -186,6 +186,11 @@ const KIND_LABEL: Record<string, string> = { ORIGINAL: 'Gốc', ADJUST: 'Điều
       </div>
       <p class="rp-notes">Chỉ hoá đơn điện tử đã phát hành hoặc đã ghi nhận số; hoá đơn bị thay thế hay đã gỡ không tính; hoá đơn điều chỉnh giảm ghi số âm.</p>
     } @else {
+      @if (inputs()?.cashWarnings?.count) {
+        <div class="notice is-error" role="alert">
+          {{ inputs()!.cashWarnings.count }} hoá đơn (thuế {{ money(inputs()!.cashWarnings.vat) }}) có trả bằng tiền mặt trong khi phải chuyển khoản, có thể không được khấu trừ. Số thuế vẫn đang cộng vào bảng kê, kế toán xem lại trước khi nộp tờ khai.
+        </div>
+      }
       <div class="rp-surface rp-grid">
         <table class="book-table">
           <thead><tr>
@@ -196,7 +201,7 @@ const KIND_LABEL: Record<string, string> = { ORIGINAL: 'Gốc', ADJUST: 'Điều
             @for (r of inputs()?.rows ?? []; track $index) {
               <tr>
                 <td class="code">{{ r.series || '' }}</td>
-                <td class="code">{{ r.number }} @if (r.kind === 'TRA_HANG') { <span class="badge badge-warning">Trả hàng</span> }</td>
+                <td class="code">{{ r.number }} @if (r.kind === 'TRA_HANG') { <span class="badge badge-warning">Trả hàng</span> } @if (r.cashWarning) { <span class="badge badge-danger" [title]="'Đã trả tiền mặt ' + money(r.cashPaid)">Trả tiền mặt</span> }</td>
                 <td class="num">{{ formatDay(r.date) }}</td><td>{{ r.supplierName }}</td><td class="code">{{ r.supplierTaxCode }}</td><td class="code">{{ r.refs }}</td>
                 <td class="r num">{{ money(r.taxable) }}</td><td class="r num">{{ money(r.vat) }}</td>
               </tr>
@@ -211,7 +216,7 @@ const KIND_LABEL: Record<string, string> = { ORIGINAL: 'Gốc', ADJUST: 'Điều
           }
         </table>
       </div>
-      <p class="rp-notes">Dòng "Trả hàng" là phiếu trả lại hàng mua, giảm thuế đầu vào; cần hoá đơn điều chỉnh của NCC để kê khai.</p>
+      <p class="rp-notes">Dòng "Trả hàng" là phiếu trả lại hàng mua, giảm thuế đầu vào; cần hoá đơn điều chỉnh của NCC để kê khai. "Trả tiền mặt": hoá đơn từ 5 triệu đồng gồm thuế (trước 01/07/2025 là 20 triệu), tính cả nhiều hoá đơn cùng nhà cung cấp trong một ngày, mà có phiếu chi tiền mặt đối trừ vào.</p>
 
       @if (inputs()?.uninvoiced?.length) {
         <section class="section-bare">
@@ -353,12 +358,12 @@ export class AccountingVatComponent {
   async exportInputs() {
     const i = this.inputs();
     if (!i) return;
-    const rows: unknown[][] = i.rows.map((r, k) => [k + 1, r.series ?? '', r.number, formatDay(r.date), r.supplierName, r.supplierTaxCode, r.refs, r.kind === 'TRA_HANG' ? 'Trả hàng' : 'Hoá đơn', r.taxable, r.vat]);
+    const rows: unknown[][] = i.rows.map((r, k) => [k + 1, r.series ?? '', r.number, formatDay(r.date), r.supplierName, r.supplierTaxCode, r.refs, r.kind === 'TRA_HANG' ? 'Trả hàng' : 'Hoá đơn', r.taxable, r.vat, r.cashWarning ? `Trả tiền mặt ${formatVnd(r.cashPaid)}` : '']);
     rows.push(['', '', '', '', '', '', '', 'TỔNG CỘNG', i.totals.taxable, i.totals.vat]);
     const n = (header: string) => ({ header, width: 16, numFmt: '#,##0' });
     const sheets = [{
       name: 'Mua vào',
-      columns: [{ header: 'STT', width: 6 }, { header: 'Ký hiệu', width: 12 }, { header: 'Số hoá đơn', width: 16 }, { header: 'Ngày', width: 12 }, { header: 'Nhà cung cấp', width: 34 }, { header: 'MST', width: 16 }, { header: 'Chứng từ', width: 22 }, { header: 'Loại', width: 10 }, n('Chưa thuế'), n('Thuế GTGT')],
+      columns: [{ header: 'STT', width: 6 }, { header: 'Ký hiệu', width: 12 }, { header: 'Số hoá đơn', width: 16 }, { header: 'Ngày', width: 12 }, { header: 'Nhà cung cấp', width: 34 }, { header: 'MST', width: 16 }, { header: 'Chứng từ', width: 22 }, { header: 'Loại', width: 10 }, n('Chưa thuế'), n('Thuế GTGT'), { header: 'Lưu ý', width: 28 }],
       rows,
     }, {
       name: 'Chưa có hoá đơn',

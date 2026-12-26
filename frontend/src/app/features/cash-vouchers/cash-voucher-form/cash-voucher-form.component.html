@@ -64,6 +64,9 @@
         @if (overdraw() !== null) {
           <span class="hint text-warning">Số tiền chi lớn hơn số dư hiện tại ({{ money(overdraw()!) }}) — số dư tài khoản sẽ âm.</span>
         }
+        @if (cashOverLimit()) {
+          <span class="hint text-warning">Hoá đơn từ 5 triệu đồng trả bằng tiền mặt có thể không được khấu trừ thuế GTGT. Nên trả qua ngân hàng.</span>
+        }
       </div>
 
       <div class="field span-3">

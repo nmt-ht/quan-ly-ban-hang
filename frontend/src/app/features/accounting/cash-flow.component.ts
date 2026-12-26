@@ -2,7 +2,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { errorText } from '../../core/api/api.service';
-import { CashFlowView } from '../../core/models/cash-ops.models';
+import { CashFlowMethod, CashFlowView } from '../../core/models/cash-ops.models';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { downloadWorkbook, exportFileName } from '../../shared/excel.util';
 import { formatVnd } from '../../shared/format.util';
@@ -14,16 +14,19 @@ import { CashOpsService } from '../cash-ops/cash-ops.service';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const lastDay = (year: number, month: number) => new Date(year, month, 0).getDate();
-const SECTIONS: { title: string; codes: string[]; total: string }[] = [
-  { title: 'I. Lưu chuyển tiền từ hoạt động kinh doanh', codes: ['01', '02', '03', '04', '05', '06', '07'], total: '20' },
+const OPERATING: Record<CashFlowMethod, string[]> = {
+  direct: ['01', '02', '03', '04', '05', '06', '07'],
+  indirect: ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17'],
+};
+const OTHER_SECTIONS: { title: string; codes: string[]; total: string }[] = [
   { title: 'II. Lưu chuyển tiền từ hoạt động đầu tư', codes: ['21', '22', '23', '24', '25'], total: '30' },
   { title: 'III. Lưu chuyển tiền từ hoạt động tài chính', codes: ['31', '32', '33', '34', '35'], total: '40' },
 ];
 const TAIL = ['50', '60', '61', '70'];
 
 /**
- * /ke-toan/luu-chuyen-tien-te — báo cáo lưu chuyển tiền tệ theo phương pháp trực tiếp (mẫu B03-DNN), lập từ sổ cái: các bút toán có tiền
- * (111, 112, 113) được xếp theo tài khoản đối ứng. Chuyển tiền nội bộ không xuất hiện.
+ * /ke-toan/luu-chuyen-tien-te — báo cáo lưu chuyển tiền tệ (mẫu B03-DNN) lập từ sổ cái. Trực tiếp: các bút toán có tiền (111, 112, 113) xếp
+ * theo tài khoản đối ứng. Gián tiếp: phần hoạt động kinh doanh đi từ lợi nhuận trước thuế. Chuyển tiền nội bộ không xuất hiện.
  */
 @Component({
   selector: 'app-accounting-cash-flow',
@@ -34,7 +37,7 @@ const TAIL = ['50', '60', '61', '70'];
     <div class="page-header">
       <div>
         <h1>Báo cáo lưu chuyển tiền tệ</h1>
-        <p class="subtitle">Phương pháp trực tiếp (B03-DNN). Phân loại theo tài khoản đối ứng của bút toán tiền — cách xếp từng tài khoản vào chỉ tiêu nên được kế toán trưởng xác nhận.</p>
+        <p class="subtitle">Mẫu B03-DNN, lập từ sổ cái. Cách xếp từng tài khoản vào chỉ tiêu nên được kế toán trưởng xác nhận.</p>
       </div>
       <div class="toolbar">
         <button type="button" class="btn" [disabled]="!data() || printBusy()" (click)="printReport()"><app-nav-icon name="printer" />In báo cáo B03-DNN</button>
@@ -43,6 +46,10 @@ const TAIL = ['50', '60', '61', '70'];
     </div>
 
     <div class="filters-bar rp-toolbar">
+      <div class="segmented" role="group" aria-label="Phương pháp">
+        <button type="button" [attr.aria-pressed]="method() === 'direct'" (click)="setMethod('direct')">Trực tiếp</button>
+        <button type="button" [attr.aria-pressed]="method() === 'indirect'" (click)="setMethod('indirect')">Gián tiếp</button>
+      </div>
       <div class="segmented" role="group" aria-label="Kỳ báo cáo">
         <button type="button" [attr.aria-pressed]="kind() === 'nam'" (click)="setKind('nam')">Cả năm</button>
         <button type="button" [attr.aria-pressed]="kind() === 'quy'" (click)="setKind('quy')">Quý</button>
@@ -72,7 +79,7 @@ const TAIL = ['50', '60', '61', '70'];
         <table class="book-table">
           <thead><tr><th scope="col">Chỉ tiêu</th><th scope="col">Mã số</th><th scope="col" class="r">Số tiền</th></tr></thead>
           <tbody>
-            @for (s of sections; track s.title) {
+            @for (s of sections(); track s.title) {
               <tr class="book-head"><td colspan="3">{{ s.title }}</td></tr>
               @for (c of s.codes; track c) {
                 @if (item(c); as it) {
@@ -97,7 +104,12 @@ const TAIL = ['50', '60', '61', '70'];
       <details class="rp-notes">
         <summary>Cách tính số liệu</summary>
         <p>Rê chuột vào một chỉ tiêu để xem các tài khoản đối ứng tạo nên số đó. Số âm là tiền chi ra.</p>
-        <p>Thuế GTGT, bảo hiểm và thuế TNCN nộp ghi vào "chi khác" (07). Tiền đầu kỳ = số dư đầu năm đã nhập + biến động từ đầu năm; ảnh hưởng tỷ giá (61) chưa tính.</p>
+        @if (d.method === 'indirect') {
+          <p>Đi từ lợi nhuận trước thuế (01), cộng lại các khoản không phải tiền như khấu hao, rồi cộng trừ thay đổi của công nợ và hàng tồn kho. Mã số 20 luôn bằng mã số 20 của phương pháp trực tiếp.</p>
+        } @else {
+          <p>Thuế GTGT, bảo hiểm và thuế TNCN nộp ghi vào "chi khác" (07).</p>
+        }
+        <p>Tiền đầu kỳ = số dư đầu năm đã nhập + biến động từ đầu năm.</p>
       </details>
     } @else if (!failure()) {
       <div class="empty-state"><h3>Đang tính số liệu…</h3></div>
@@ -106,7 +118,7 @@ const TAIL = ['50', '60', '61', '70'];
 
    @if (doc(); as lines) {
      <app-statement-print
-       formNo="B03-DNN" title="BÁO CÁO LƯU CHUYỂN TIỀN TỆ" [sub]="docSub()" sub2="(Theo phương pháp trực tiếp) · Đơn vị tính: đồng"
+       formNo="B03-DNN" title="BÁO CÁO LƯU CHUYỂN TIỀN TỆ" [sub]="docSub()" [sub2]="docMethod() + ' · Đơn vị tính: đồng'"
        [heads]="['Kỳ này', 'Kỳ trước']" [lines]="lines" />
    }
   `,
@@ -117,7 +129,8 @@ export class AccountingCashFlowComponent {
   private readonly printer = inject(PrintService);
   readonly money = formatVnd;
   readonly formatDay = formatDay;
-  readonly sections = SECTIONS;
+  readonly method = signal<CashFlowMethod>('direct');
+  readonly sections = computed(() => [{ title: 'I. Lưu chuyển tiền từ hoạt động kinh doanh', codes: OPERATING[this.data()?.method ?? 'direct'], total: '20' }, ...OTHER_SECTIONS]);
   readonly tail = TAIL;
 
   readonly kind = signal<'nam' | 'quy' | 'thang'>('nam');
@@ -137,6 +150,8 @@ export class AccountingCashFlowComponent {
   /** Báo cáo B03-DNN đang dựng để in (chỉ có trong lúc in). */
   readonly doc = signal<StatementPrintLine[] | null>(null);
   readonly docSub = signal('');
+  readonly docMethod = signal('');
+  private seq = 0;
   readonly printBusy = signal(false);
 
   constructor() { this.load(); }
@@ -144,6 +159,11 @@ export class AccountingCashFlowComponent {
   setKind(k: 'nam' | 'quy' | 'thang') {
     this.kind.set(k);
     this.n.set(1);
+    this.load();
+  }
+
+  setMethod(m: CashFlowMethod) {
+    this.method.set(m);
     this.load();
   }
 
@@ -157,9 +177,15 @@ export class AccountingCashFlowComponent {
 
   async load() {
     this.failure.set('');
-    const { from, to } = this.range();
-    try { this.data.set(await this.svc.cashFlow(from, to)); }
-    catch (e) { this.data.set(null); this.failure.set(errorText(e)); }
+    const { from, to } = this.range(), seq = ++this.seq;
+    try {
+      const d = await this.svc.cashFlow(from, to, this.method());
+      if (seq === this.seq) this.data.set(d);
+    } catch (e) {
+      if (seq !== this.seq) return;
+      this.data.set(null);
+      this.failure.set(errorText(e));
+    }
   }
 
   async printReport() {
@@ -169,9 +195,10 @@ export class AccountingCashFlowComponent {
     this.failure.set('');
     try {
       // Cột kỳ trước: cùng khoảng ngày năm trước (trước ngày bắt đầu ghi sổ thì toàn số 0).
-      const prior = await this.svc.cashFlow(yearBefore(d.from), yearBefore(d.to)).catch(() => null);
+      const prior = await this.svc.cashFlow(yearBefore(d.from), yearBefore(d.to), d.method).catch(() => null);
       const lines = cashFlowLines(d, prior);
       this.docSub.set(`Từ ngày ${formatDay(d.from)} đến ngày ${formatDay(d.to)}`);
+      this.docMethod.set(d.method === 'indirect' ? '(Theo phương pháp gián tiếp)' : '(Theo phương pháp trực tiếp)');
       await this.printer.print('tt133-b03', 'A4', () => this.doc.set(lines), () => this.doc.set(null));
     } catch (e) {
       this.failure.set(errorText(e));
@@ -184,13 +211,13 @@ export class AccountingCashFlowComponent {
     const d = this.data();
     if (!d) return;
     const rows: unknown[][] = [];
-    for (const s of SECTIONS) {
+    for (const s of this.sections()) {
       rows.push([s.title, '', '']);
       for (const c of s.codes) { const it = this.item(c); if (it) rows.push([it.label, it.code, it.amount]); }
       const t = this.item(s.total); if (t) rows.push([t.label, t.code, t.amount]);
     }
     for (const c of TAIL) { const it = this.item(c); if (it) rows.push([it.label, it.code, it.amount]); }
-    await downloadWorkbook(exportFileName(`Báo cáo lưu chuyển tiền tệ ${d.from} đến ${d.to}`), [{
+    await downloadWorkbook(exportFileName(`Báo cáo lưu chuyển tiền tệ ${d.method === 'indirect' ? 'gián tiếp ' : ''}${d.from} đến ${d.to}`), [{
       name: 'B03-DNN', columns: [{ header: 'Chỉ tiêu', width: 80 }, { header: 'Mã số', width: 8 }, { header: 'Số tiền', width: 18, numFmt: '#,##0' }], rows,
     }]);
   }

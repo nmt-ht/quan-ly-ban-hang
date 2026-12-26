@@ -6,7 +6,7 @@ import { errorText } from '../../core/api/api.service';
 import { AccountingService, AssetKind } from '../../core/services/accounting.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ToastService } from '../../core/services/toast.service';
-import { AssetBookRow, AssetCondition, AssetCountLineView, AssetCountView, AssetTransferView } from '../../core/models/asset.models';
+import { AssetAdjustmentView, AssetBookRow, AssetCondition, AssetCountLineView, AssetCountView, AssetTransferView } from '../../core/models/asset.models';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { ConfirmService } from '../../shared/confirm/confirm.service';
 import { DataTableColumn, DataTableComponent } from '../../shared/data-table/data-table.component';
@@ -28,8 +28,8 @@ interface Extra { name: string; department: string; quantity: number | null; not
 /** Lời trên trang theo loại: tài sản cố định hay công cụ dụng cụ (route data `kind`). */
 const TEXT: Record<AssetKind, { thing: string; Thing: string; title: string; lead: string; cost: string; used: string; expense: string; gone: string; moveHint: string; printTitle: string; formNo: string }> = {
   asset: {
-    thing: 'tài sản', Thing: 'Tài sản', title: 'Kiểm kê, điều chuyển tài sản', cost: 'Nguyên giá', used: 'Hao mòn', expense: 'khấu hao', gone: 'Đã thanh lý',
-    lead: 'So tài sản trên sổ với thực tế, và xem tài sản đã chuyển qua bộ phận nào. Tài sản mất hoặc hỏng thì thanh lý ở Tài sản cố định.',
+    thing: 'tài sản', Thing: 'Tài sản', title: 'Kiểm kê, biến động tài sản', cost: 'Nguyên giá', used: 'Hao mòn', expense: 'khấu hao', gone: 'Đã thanh lý',
+    lead: 'So tài sản trên sổ với thực tế, xem tài sản đã chuyển qua bộ phận nào, đã nâng cấp hay đánh giá lại lần nào. Tài sản mất hoặc hỏng thì thanh lý ở Tài sản cố định.',
     moveHint: 'Bấm Điều chuyển ở dòng tài sản trong trang Tài sản cố định.', printTitle: 'BIÊN BẢN KIỂM KÊ TÀI SẢN CỐ ĐỊNH', formNo: '05-TSCĐ',
   },
   tool: {
@@ -133,11 +133,14 @@ const TEXT: Record<AssetKind, { thing: string; Thing: string; title: string; lea
           <div class="segmented" role="group" aria-label="Xem">
             <button type="button" [attr.aria-pressed]="tab() === 'count'" (click)="tab.set('count')">Kiểm kê</button>
             <button type="button" [attr.aria-pressed]="tab() === 'move'" (click)="tab.set('move')">Điều chuyển</button>
+            @if (!tool) { <button type="button" [attr.aria-pressed]="tab() === 'adjust'" (click)="tab.set('adjust')">Nâng cấp, đánh giá lại</button> }
           </div>
           <button type="button" class="filter-toggle" [attr.aria-pressed]="showCancelled()" (click)="showCancelled.set(!showCancelled())">Hiện phiếu đã huỷ</button>
         </div>
         @if (tab() === 'count') {
           <app-data-table [columns]="countColumns" [rows]="visibleCounts()" [actions]="countActions()" emptyTitle="Chưa có biên bản kiểm kê" [emptyHint]="'Lập biên bản để so ' + t.thing + ' trên sổ với thực tế.'" />
+        } @else if (tab() === 'adjust') {
+          <app-data-table [columns]="adjustColumns" [rows]="visibleAdjusts()" [actions]="canEdit ? adjustActions() : undefined" emptyTitle="Chưa nâng cấp, đánh giá lại tài sản nào" emptyHint="Bấm Nâng cấp, đánh giá ở dòng tài sản trong trang Tài sản cố định." />
         } @else {
           <app-data-table [columns]="moveColumns" [rows]="visibleMoves()" [actions]="canEdit ? moveActions() : undefined" [emptyTitle]="'Chưa điều chuyển ' + t.thing + ' nào'" [emptyHint]="t.moveHint" />
         }
@@ -169,6 +172,9 @@ const TEXT: Record<AssetKind, { thing: string; Thing: string; title: string; lea
     <ng-template #moveActionsTpl let-t>
       @if (!t.isCancelled) { <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="cancelMove(t)">Huỷ</button> }
     </ng-template>
+    <ng-template #adjustActionsTpl let-a>
+      @if (!a.isCancelled) { <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="cancelAdjust(a)">Huỷ</button> }
+    </ng-template>
   `,
   styles: [`.kts-note { margin-top: var(--space-md); } .qty-input { width: 5.5rem; text-align: right; }`],
 })
@@ -187,6 +193,8 @@ export class AccountingAssetRecordsComponent {
   readonly conditions = CONDITIONS;
   private readonly countRef = viewChild<TemplateRef<{ $implicit: AssetCountView }>>('countActionsTpl');
   private readonly moveRef = viewChild<TemplateRef<{ $implicit: AssetTransferView }>>('moveActionsTpl');
+  private readonly adjustRef = viewChild<TemplateRef<{ $implicit: AssetAdjustmentView }>>('adjustActionsTpl');
+  readonly adjustActions = computed(() => this.adjustRef());
   readonly countActions = computed(() => this.countRef());
   readonly moveActions = computed(() => this.moveRef());
 
@@ -232,13 +240,28 @@ export class AccountingAssetRecordsComponent {
     { key: 'reason', label: 'Lý do', format: (t) => t.reason ?? '' },
     { key: 'status', label: 'Trạng thái', format: (t) => (t.isCancelled ? 'Đã huỷ' : 'Đã chuyển'), badge: (t) => (t.isCancelled ? 'badge-muted' : 'badge-success') },
   ];
+  readonly adjustColumns: DataTableColumn<AssetAdjustmentView>[] = [
+    { key: 'code', label: 'Số phiếu', copy: true },
+    { key: 'date', label: 'Ngày', format: (a) => formatDay(a.date), mono: true },
+    { key: 'asset', label: 'Tài sản', format: (a) => `${a.assetCode} ${a.assetName}` },
+    { key: 'kind', label: 'Loại', format: (a) => (a.kind === 'NANG_CAP' ? 'Nâng cấp' : 'Đánh giá lại'), filter: 'select' },
+    { key: 'fromCost', label: 'Nguyên giá cũ', align: 'right', format: (a) => formatVnd(a.fromCost) },
+    { key: 'toCost', label: 'Nguyên giá mới', align: 'right', format: (a) => formatVnd(a.toCost) },
+    { key: 'toAccumulated', label: 'Hao mòn', align: 'right', format: (a) => (a.fromAccumulated === a.toAccumulated ? formatVnd(a.toAccumulated) : `${formatVnd(a.fromAccumulated)} → ${formatVnd(a.toAccumulated)}`), filterValue: (a) => a.toAccumulated },
+    { key: 'months', label: 'Số tháng còn trích', align: 'right', format: (a) => (a.fromMonths === a.toMonths ? String(a.toMonths) : `${a.fromMonths} → ${a.toMonths}`), filterValue: (a) => a.toMonths },
+    { key: 'counterAccount', label: 'TK đối ứng', format: (a) => a.counterAccount ?? '', mono: true },
+    { key: 'reason', label: 'Lý do' },
+    { key: 'status', label: 'Trạng thái', format: (a) => (a.isCancelled ? 'Đã huỷ' : 'Đã ghi'), badge: (a) => (a.isCancelled ? 'badge-muted' : 'badge-success') },
+  ];
 
-  readonly tab = signal<'count' | 'move'>('count');
+  readonly tab = signal<'count' | 'move' | 'adjust'>('count');
   readonly showCancelled = signal(false);
   readonly counts = signal<AssetCountView[]>([]);
   readonly moves = signal<AssetTransferView[]>([]);
   readonly visibleCounts = computed(() => this.counts().filter((c) => this.showCancelled() || !c.isCancelled));
   readonly visibleMoves = computed(() => this.moves().filter((t) => this.showCancelled() || !t.isCancelled));
+  readonly adjusts = signal<AssetAdjustmentView[]>([]);
+  readonly visibleAdjusts = computed(() => this.adjusts().filter((a) => this.showCancelled() || !a.isCancelled));
   readonly openId = signal('');
   readonly current = computed(() => this.counts().find((c) => c.id === this.openId()));
   readonly printing = signal<AssetCountView | null>(null);
@@ -267,9 +290,10 @@ export class AccountingAssetRecordsComponent {
 
   async load() {
     try {
-      const [counts, moves] = await Promise.all([this.svc.assetCounts(this.kind), this.svc.assetTransfers(this.kind)]);
+      const [counts, moves, adjusts] = await Promise.all([this.svc.assetCounts(this.kind), this.svc.assetTransfers(this.kind), this.tool ? [] : this.svc.assetAdjustments()]);
       this.counts.set(counts);
       this.moves.set(moves);
+      this.adjusts.set(adjusts);
     } catch (e) { this.toast.error(errorText(e)); }
   }
 
@@ -334,6 +358,10 @@ export class AccountingAssetRecordsComponent {
 
   cancelMove(m: AssetTransferView) {
     return this.cancel(`Huỷ điều chuyển ${m.code}?`, `${m.assetCode} trở lại ${m.fromDepartment ?? 'bộ phận chưa ghi'}, ${this.t.expense} vào TK ${m.fromAccount}.`, (r) => this.svc.cancelAssetTransfer(m.id, r, this.kind), `Đã huỷ ${m.code}.`);
+  }
+
+  cancelAdjust(a: AssetAdjustmentView) {
+    return this.cancel(`Huỷ điều chỉnh ${a.code}?`, `${a.assetCode} trở lại nguyên giá ${formatVnd(a.fromCost)}, còn trích ${a.fromMonths} tháng${a.counterAccount ? ', bút toán được đảo' : ''}.`, (r) => this.svc.cancelAssetAdjustment(a.id, r), `Đã huỷ ${a.code}.`);
   }
 
   signers(c: AssetCountView): PrintSigner[] {

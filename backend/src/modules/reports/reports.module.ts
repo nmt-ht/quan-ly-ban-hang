@@ -25,6 +25,7 @@ import { costBook, inRange, isoDay, revenueLines, unitCosts } from './report.rul
 import { dashboard } from './dashboard.js';
 import { INVOICE_LATE_DAYS, INVOICE_LOOKBACK_DAYS, alerts } from './alerts.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { SnapshotCache } from '../../common/snapshot-cache.js';
 import { SalesService } from '../sales/sales.service.js';
 import { orderVisibleTo, quotationVisibleTo } from '../sales/order-access.js';
 import { CashAccountsService } from '../cash/cash-catalog.module.js';
@@ -50,14 +51,17 @@ function day(value: string | undefined, name: string): string | undefined {
  */
 @Injectable()
 export class ReportsService {
+  private readonly dashboards = new SnapshotCache<ReturnType<typeof dashboard>>(20);
+
   constructor(
+    private readonly prisma: PrismaService,
     private readonly source: ReportDataService,
     private readonly receivables: ReceivablesService,
     private readonly payables: PayablesService,
   ) {}
 
   async run(def: ReportDef, from: string | undefined, to: string | undefined, group: string | undefined, item?: string) {
-    const data = await this.source.load();
+    const data = await this.source.load(def.uses);
     const today = isoDay();
     // Open start = from the beginning; the end is never later than today.
     const range = { from: from ?? '1970-01-01', to: !to || to > today ? today : to };
@@ -67,24 +71,29 @@ export class ReportsService {
 
   /** Doanh thu lines of [from, to] (the screen groups them); `first` = the first day with revenue. */
   async revenueLines(from: string | undefined, to: string | undefined) {
-    const lines = revenueLines((await this.source.load()).salesOrders());
+    const lines = revenueLines((await this.source.load(['salesOrders'])).salesOrders());
     const first = lines.map((l) => l.date).sort()[0] ?? null;
     return { first, lines: lines.filter((l) => inRange(l.date, { from, to })) };
   }
 
   /** Giá vốn bình quân hiện tại theo ĐVT chính của từng sản phẩm: productId → đơn giá. */
   async productCosts(): Promise<Record<string, number>> {
-    return Object.fromEntries(unitCosts(await this.source.load()));
+    return Object.fromEntries(unitCosts(await this.source.load([])));
   }
 
+  /** Người dùng cùng quyền xem cùng kỳ dùng chung một kết quả cho tới khi dữ liệu thay đổi. */
   async dashboard(user: AuthUser, from: string | undefined, to: string | undefined) {
     const can = (p: string) => user.permissions.includes(p);
     const today = isoDay();
-    const data = await this.source.load();
-    const debt = can('debt.view') ? { receivables: await this.receivables.rows(), payables: await this.payables.rows() } : null;
+    const sees = { debt: can('debt.view'), showProfit: can('report.view_profit'), showPurchases: seesPurchasePrices(user), showStockValue: can('stock.view_value') || can('product.view_cost_price') };
+    return this.dashboards.get(this.prisma, JSON.stringify([sees, from, to, today]), () => this.computeDashboard(sees, from, to ?? today, today));
+  }
+
+  private async computeDashboard(sees: { debt: boolean; showProfit: boolean; showPurchases: boolean; showStockValue: boolean }, from: string | undefined, to: string, today: string) {
+    const data = await this.source.load(['salesOrders', 'purchaseReceipts', 'cashVouchers', 'issueCosts']);
+    const debt = sees.debt ? { receivables: await this.receivables.rows(), payables: await this.payables.rows() } : null;
     return dashboard({
-      data, cost: costBook(data), debt, showProfit: can('report.view_profit'), showPurchases: seesPurchasePrices(user),
-      showStockValue: can('stock.view_value') || can('product.view_cost_price'), from, to: to ?? today, today,
+      data, cost: costBook(data), debt, showProfit: sees.showProfit, showPurchases: sees.showPurchases, showStockValue: sees.showStockValue, from, to, today,
     });
   }
 }

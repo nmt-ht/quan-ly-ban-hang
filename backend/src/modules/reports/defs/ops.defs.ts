@@ -11,6 +11,7 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0);
 // ---------------------------------------------------------------- Nhập hàng
 const purchase: ReportDef = {
   slug: 'mua-hang',
+  uses: ['warehouseVouchers'],
   group: 'buy',
   groups: ['supplier', 'product'],
   run(env, { range, group }): ReportResult {
@@ -72,6 +73,7 @@ const purchase: ReportDef = {
 // ---------------------------------------------------------------- Sản xuất
 const production: ReportDef = {
   slug: 'san-xuat',
+  uses: ['issueCosts'],
   group: 'make',
   run(env, { range }): ReportResult {
     const products = new Map(env.data.products().map((p) => [p.id, p]));
@@ -133,6 +135,7 @@ const production: ReportDef = {
 // ---------------------------------------------------------------- Chi phí xe
 const vehicleCost: ReportDef = {
   slug: 'chi-phi-xe',
+  uses: [],
   group: 'deliver',
   groups: ['vehicle', 'driver'],
   run(env, { range, group }): ReportResult {
@@ -232,6 +235,7 @@ function dropStats(ds: Drop[]) {
 
 const delivery: ReportDef = {
   slug: 'giao-hang',
+  uses: ['salesOrders'],
   group: 'deliver',
   groups: ['trip', 'customer'],
   run(env, { range, group }): ReportResult {
@@ -285,6 +289,7 @@ const delivery: ReportDef = {
 // ---------------------------------------------------------------- Hiệu quả theo tài xế
 const driverReport: ReportDef = {
   slug: 'tai-xe',
+  uses: ['salesOrders'],
   group: 'deliver',
   run(env, { range }): ReportResult {
     const ds = drops(env, range);
@@ -325,6 +330,7 @@ const driverReport: ReportDef = {
 // ---------------------------------------------------------------- Thu chi
 const cashflow: ReportDef = {
   slug: 'thu-chi',
+  uses: ['cashVouchers'],
   group: 'cash',
   groups: ['category', 'account', 'partner'],
   run(env, { range, group }): ReportResult {
@@ -332,7 +338,7 @@ const cashflow: ReportDef = {
     const customers = new Map(env.data.customers().map((c) => [c.id, c.name]));
     const suppliers = new Map(env.data.suppliers().map((s) => [s.id, s.name]));
     // Chuyển tiền nội bộ chỉ đổi chỗ tiền (có trong sổ quỹ), không phải thu hay chi.
-    const vs = env.data.cashVouchers().filter((v) => !v.isCancelled && !TRANSFER_CATEGORY_NAMES.has(v.category) && inRange(v.date, range));
+    const vs = env.data.cashVouchers().filter((v) => !TRANSFER_CATEGORY_NAMES.has(v.category) && inRange(v.date, range));
     const keyOf = (v: (typeof vs)[number]) =>
       group === 'account' ? accounts.get(v.accountId) ?? v.accountId
         : group === 'partner' ? (v.partnerType === 'KHACH_HANG' ? customers.get(v.partnerId ?? '') : v.partnerType === 'NHA_CUNG_CAP' ? suppliers.get(v.partnerId ?? '') : undefined) ?? '(Không gắn đối tác)'
@@ -369,9 +375,10 @@ const cashflow: ReportDef = {
 // ---------------------------------------------------------------- Sổ quỹ
 const cashbook: ReportDef = {
   slug: 'so-quy',
+  uses: ['cashVouchers'],
   group: 'cash',
   run(env, { range }): ReportResult {
-    const vouchers = env.data.cashVouchers().filter((v) => !v.isCancelled);
+    const vouchers = env.data.cashVouchers();
     const rows = env.data.cashAccounts().map((a) => {
       const mine = vouchers.filter((v) => v.accountId === a.id);
       const sign = (v: (typeof mine)[number]) => (v.kind === 'THU' ? v.amount : -v.amount);
@@ -405,6 +412,7 @@ const cashbook: ReportDef = {
 // ---------------------------------------------------------------- Giá mua biến động
 const priceDrift: ReportDef = {
   slug: 'gia-mua',
+  uses: ['warehouseVouchers'],
   group: 'buy',
   groups: ['product', 'line'],
   run(env, { range, group }): ReportResult {

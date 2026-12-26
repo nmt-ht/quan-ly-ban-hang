@@ -14,6 +14,7 @@ import { fromDay, toDay, vnDay } from '../../common/text.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CostLine, CostOrder, CostResult, CostingEntry, costedAllocation, monthRange, periodCosts } from './costing.rules.js';
 import { LedgerService } from './ledger.service.js';
+import { splitByShare } from '../inventory/assembly.rules.js';
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | PrismaService;
@@ -54,6 +55,7 @@ type MonthStatus = 'TRONG' | 'CHUA_TINH' | 'DA_TINH' | 'CAN_TINH_LAI';
 const VOUCHER_INCLUDE = {
   lines: { include: { product: { select: { type: true } } } },
   salesReturn: { select: { id: true } },
+  assembly: { select: { id: true, kind: true, lines: { select: { productId: true, share: true } } } },
 } as const satisfies Prisma.WarehouseVoucherInclude;
 type Voucher = Prisma.WarehouseVoucherGetPayload<{ include: typeof VOUCHER_INCLUDE }>;
 type Line = Voucher['lines'][number];
@@ -182,6 +184,7 @@ export class CostingService {
         const base = { id: l.id, productId: l.productId, quantity, cost: oldCost(l) };
         if (v.type === 'XUAT') lines.push({ ...base, mode: v.purchaseOrderId ? 'FIXED' : 'FLOAT' });
         else if (v.type === 'KIEM_KE') lines.push({ ...base, mode: 'FLOAT' });
+        else if (v.assembly) lines.push({ ...base, mode: 'PRODUCED', orderId: v.assembly.id, share: v.assembly.lines.find((x) => x.productId === l.productId)?.share?.toNumber() });
         else if (v.productionOrderId) lines.push({ ...base, mode: 'PRODUCED', orderId: v.productionOrderId });
         else if (backIn) lines.push(backIn.has(l.productId) ? { ...base, mode: 'FIXED', fixedCost: backIn.get(l.productId) } : { ...base, mode: 'FLOAT' });
         else lines.push({ ...base, mode: v.purchaseOrderId || l.unitPrice.toNumber() > 0 ? 'FIXED' : 'FLOAT' });
@@ -211,6 +214,9 @@ export class CostingService {
       if (!mine.length && !extra) for (const l of lines) if (l.orderId === o.id) l.mode = 'FLOAT';
       orders.set(o.id, { otherCost: earlier + extra, materialIds: mine.filter((m) => inMonth(m.voucher.date)).map((m) => m.id) });
     }
+
+    // Lắp ráp, tháo dỡ: phiếu xuất và phiếu nhập cùng ngày nên cùng tháng.
+    for (const v of vouchers) if (v.assembly && v.type === 'XUAT') orders.set(v.assembly.id, { otherCost: 0, materialIds: v.lines.map((l) => l.id) });
 
     // ---- chi phí mua hàng của các hoá đơn trong tháng
     const poIds = [...new Set(allocations.flatMap((a) => (a.bill.purchaseOrderId ? [a.bill.purchaseOrderId] : [])))];
@@ -301,7 +307,8 @@ export class CostingService {
     const deliveries = orderIds.length ? await db.salesOrderDelivery.findMany({ where: { orderId: { in: orderIds }, date: { gte: c.start, lt: c.end } }, select: { id: true, orderId: true, date: true } }) : [];
     const refs = [
       ...deliveries.map((d) => ['SalesOrderDelivery', d.id]), ...c.vouchers.flatMap((v) => (v.salesReturn ? [['SalesReturn', v.salesReturn.id]] : [])),
-      ...c.vouchers.filter((v) => v.type === 'KIEM_KE').map((v) => ['WarehouseVoucher', v.id]), ...c.costed.map((a) => ['PurchaseBill', a.billId]),
+      ...c.vouchers.filter((v) => v.type === 'KIEM_KE').map((v) => ['WarehouseVoucher', v.id]),
+      ...c.vouchers.flatMap((v) => (v.type === 'XUAT' && v.assembly ? [['Assembly', v.assembly.id]] : [])), ...c.costed.map((a) => ['PurchaseBill', a.billId]),
     ];
     const found = refs.length ? await db.journalEntry.findMany({
       where: { isReversal: false, refType: { in: [...new Set(refs.map((r) => r[0]))] }, refId: { in: refs.map((r) => r[1]) } }, select: { refType: true, refId: true },
@@ -324,7 +331,12 @@ export class CostingService {
       };
       if (v.type === 'XUAT' && v.salesOrderId) book(deliveredOn.has(`${v.salesOrderId}|${toDay(v.date)}`), v.lines, (acc, d) => entry.add('632', acc, d));
       else if (v.type === 'XUAT' && v.productionOrderId) book(materialPosted.has(v.productionOrderId), v.lines, (acc, d) => entry.add('154', acc, d));
-      else if (v.type === 'NHAP' && v.salesReturn) book(has.has(`SalesReturn:${v.salesReturn.id}`), v.lines, (acc, d) => entry.add(acc, '632', d));
+      else if (v.type === 'XUAT' && v.assembly) {
+        // Chênh lệch của hàng xuất theo sang TK kho của hàng nhập, chia như lúc ghi sổ.
+        const receipt = c.vouchers.find((x) => x.type === 'NHAP' && x.assembly?.id === v.assembly!.id);
+        const into = (receipt?.lines ?? []).map((l) => ({ account: accountOf(l.product.type), share: v.assembly!.lines.find((x) => x.productId === l.productId)?.share?.toNumber() ?? 1 }));
+        if (into.length) book(has.has(`Assembly:${v.assembly.id}`), v.lines, (acc, d) => splitByShare(d, into.map((i) => i.share)).forEach((part, i) => entry.add(into[i].account, acc, part)));
+      } else if (v.type === 'NHAP' && v.salesReturn) book(has.has(`SalesReturn:${v.salesReturn.id}`), v.lines, (acc, d) => entry.add(acc, '632', d));
       else if (v.type === 'KIEM_KE') {
         const posted = has.has(`WarehouseVoucher:${v.id}`);
         book(posted, v.lines.filter((l) => l.delta.toNumber() < 0), (acc, d) => entry.add('632', acc, d));
