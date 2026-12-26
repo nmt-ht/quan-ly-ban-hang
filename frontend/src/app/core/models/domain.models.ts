@@ -773,7 +773,7 @@ export interface ProductionCostRow {
 }
 export interface PrepaidItemView {
   id: string; code: string; name: string; cost: number; allocated: number; remaining: number;
-  startDate: string; allocationMonths: number; monthly: number;
+  startDate: string; allocationMonths: number; monthly: number; department?: string; quantity: number;
   expenseAccount: string; fundingAccount: string; status: 'DANG_PHAN_BO' | 'HET_PHAN_BO' | 'DA_GIAM'; note?: string;
   writeOff?: { date: string; reason: string; amount: number; accountCode: string };
 }

@@ -22,7 +22,10 @@ export interface ProductionCostInput {
   orderId: string; kind: 'NHAN_CONG' | 'SAN_XUAT_CHUNG'; amount: number; date: string; creditAccount: string; description?: string;
 }
 
-export interface PrepaidItemInput { name: string; cost: number; startDate: string; allocationMonths: number; expenseAccount?: string; fundingAccount?: string; note?: string }
+export interface PrepaidItemInput { name: string; cost: number; startDate: string; allocationMonths: number; expenseAccount?: string; fundingAccount?: string; department?: string; quantity?: number; note?: string }
+
+/** Tài sản cố định và công cụ dụng cụ dùng chung mẫu kiểm kê, điều chuyển; mỗi loại một đường dẫn. */
+export type AssetKind = 'asset' | 'tool';
 
 import { PayrollDue, PayrollPaymentInput, PayrollPaymentView, PieceworkInput, PieceworkRow, PieceworkView, PitView, TimesheetInput, TimesheetView } from '../models/payroll.models';
 import { AssetBookRow, AssetCountInput, AssetCountView, AssetTransferInput, AssetTransferView } from '../models/asset.models';
@@ -205,32 +208,32 @@ export class AccountingService {
     return this.api.post<{ period: string; total: number; count: number }>('/accounting/assets/depreciate/undo', { period });
   }
 
-  assetTransfers() {
-    return this.api.get<AssetTransferView[]>('/accounting/asset-transfers');
+  assetTransfers(kind: AssetKind = 'asset') {
+    return this.api.get<AssetTransferView[]>(`/accounting/${kind}-transfers`);
   }
 
-  transferAsset(dto: AssetTransferInput) {
-    return this.api.post<AssetTransferView>('/accounting/asset-transfers', dto);
+  transferAsset(dto: AssetTransferInput, kind: AssetKind = 'asset') {
+    return this.api.post<AssetTransferView>(`/accounting/${kind}-transfers`, dto);
   }
 
-  cancelAssetTransfer(id: string, reason?: string) {
-    return this.api.post<AssetTransferView>(`/accounting/asset-transfers/${id}/cancel`, { reason });
+  cancelAssetTransfer(id: string, reason?: string, kind: AssetKind = 'asset') {
+    return this.api.post<AssetTransferView>(`/accounting/${kind}-transfers/${id}/cancel`, { reason });
   }
 
-  assetCounts() {
-    return this.api.get<AssetCountView[]>('/accounting/asset-counts');
+  assetCounts(kind: AssetKind = 'asset') {
+    return this.api.get<AssetCountView[]>(`/accounting/${kind}-counts`);
   }
 
-  assetBook(date: string) {
-    return this.api.get<AssetBookRow[]>('/accounting/asset-counts/book?' + new URLSearchParams({ date }).toString());
+  assetBook(date: string, kind: AssetKind = 'asset') {
+    return this.api.get<AssetBookRow[]>(`/accounting/${kind}-counts/book?` + new URLSearchParams({ date }).toString());
   }
 
-  createAssetCount(dto: AssetCountInput) {
-    return this.api.post<AssetCountView>('/accounting/asset-counts', dto);
+  createAssetCount(dto: AssetCountInput, kind: AssetKind = 'asset') {
+    return this.api.post<AssetCountView>(`/accounting/${kind}-counts`, dto);
   }
 
-  cancelAssetCount(id: string, reason?: string) {
-    return this.api.post<AssetCountView>(`/accounting/asset-counts/${id}/cancel`, { reason });
+  cancelAssetCount(id: string, reason?: string, kind: AssetKind = 'asset') {
+    return this.api.post<AssetCountView>(`/accounting/${kind}-counts/${id}/cancel`, { reason });
   }
 
   employees() {

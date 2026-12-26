@@ -11,6 +11,7 @@ import {
 } from './statements.rules.js';
 import { Moves, buildNotes } from './notes.rules.js';
 import { groupMove, unmappedIncome } from './account-groups.js';
+import { LoanShape, loanShape, longTermPrincipal } from './loan.rules.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const num = (d: Prisma.Decimal | null | undefined) => (d ? d.toNumber() : 0);
@@ -36,7 +37,7 @@ export class StatementsService {
   private async positions(date: string) {
     const year = date.slice(0, 4);
     const yearStart = `${year}-01-01`;
-    const [accounts, openings, moves, ar, ap, openAr, openAp] = await Promise.all([
+    const [accounts, openings, moves, ar, ap, openAr, openAp, loans] = await Promise.all([
       this.prisma.account.findMany({ where: { isDetail: true }, select: { code: true, kind: true } }),
       this.prisma.openingBalance.findMany({ where: { period: year } }),
       this.prisma.journalLine.groupBy({ by: ['accountCode'], where: { entry: { date: { gte: fromDay(yearStart)!, lt: nextDay(date) } } }, _sum: { debit: true, credit: true } }),
@@ -44,6 +45,7 @@ export class StatementsService {
       this.books.partnerSummary({ code: '331', from: yearStart, to: date }),
       this.books.openingSides('131', year),
       this.books.openingSides('331', year),
+      this.loans(),
     ]);
     const open: Record<string, number> = {};
     for (const o of openings) open[o.accountCode] = num(o.debit) - num(o.credit);
@@ -59,10 +61,26 @@ export class StatementsService {
 
     const current: PositionInput = {
       net, receivable: { debit: ar.totals.closingNo, credit: ar.totals.closingCo }, payable: { debit: ap.totals.closingNo, credit: ap.totals.closingCo }, unclosedProfit,
+      longTermLoans: longTermPrincipal(loans, date),
     };
-    const opening: PositionInput = { net: open, unclosedProfit: 0, receivable: openAr, payable: openAp };
+    const opening: PositionInput = { net: open, unclosedProfit: 0, receivable: openAr, payable: openAp, longTermLoans: longTermPrincipal(loans, `${Number(year) - 1}-12-31`) };
     const moveSides: Moves = Object.fromEntries(moves.map((m) => [m.accountCode, { d: num(m._sum.debit), c: num(m._sum.credit) }]));
     return { yearStart, accounts, net, current, opening, moves: moveSides };
+  }
+
+  private async loans(): Promise<LoanShape[]> {
+    return (await this.prisma.loan.findMany({ where: { isCancelled: false }, include: { entries: true } })).map(loanShape);
+  }
+
+  /** Lãi vay trả trong khoảng ngày và đã ghi sổ (TK 635); null khi công ty không dùng khế ước vay. */
+  private async loanInterest(from: string, to: string): Promise<number | null> {
+    const [used, info] = await Promise.all([
+      this.prisma.loan.count({ where: { isCancelled: false } }), this.prisma.companyInfo.findUnique({ where: { id: 1 }, select: { ledgerStartDate: true } }),
+    ]);
+    if (!used || !info?.ledgerStartDate) return null;
+    const start = fromDay(from)!, booked = info.ledgerStartDate > start ? info.ledgerStartDate : start;
+    const s = await this.prisma.loanEntry.aggregate({ where: { isCancelled: false, date: { gte: booked, lt: nextDay(to) } }, _sum: { interest: true } });
+    return num(s._sum.interest);
   }
 
   /** B01b-DNN tại ngày `date`. */
@@ -121,12 +139,14 @@ export class StatementsService {
     if (from > to) throw new BadRequestException('Từ ngày phải trước đến ngày.');
     const priorFrom = yearBefore(from);
     const priorTo = yearBefore(to);
-    const [current, prior, accounts] = await Promise.all([
+    const [current, prior, accounts, interest, priorInterest] = await Promise.all([
       this.incomeMoves(from, to), this.incomeMoves(priorFrom, priorTo),
       this.prisma.account.findMany({ where: { kind: { in: ['DOANH_THU', 'CHI_PHI'] } }, select: { code: true, kind: true } }),
+      this.loanInterest(from, to), this.loanInterest(priorFrom, priorTo),
     ]);
     return {
-      from, to, priorFrom, priorTo, lines: buildIncomeStatement(this.incomeInput(current), this.incomeInput(prior)),
+      from, to, priorFrom, priorTo,
+      lines: buildIncomeStatement({ ...this.incomeInput(current), loanInterest: interest }, { ...this.incomeInput(prior), loanInterest: priorInterest }),
       unmapped: unmappedIncome(accounts, current),
     };
   }

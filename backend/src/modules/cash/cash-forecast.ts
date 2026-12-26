@@ -14,6 +14,7 @@ import { vnd } from '../../audit/audit.diff.js';
 import { ReceivablesService } from '../sales/receivables.service.js';
 import { PayablesService } from '../purchasing/payables.service.js';
 import { cashBalances } from './cash-catalog.module.js';
+import { loanShape, principalAt, principalMoves } from '../accounting/loan.rules.js';
 import { ForecastItem, ForecastStep, buildForecast, occurrences, payableItems, receivableItems } from './cash-forecast.rules.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -53,9 +54,10 @@ export class CashForecastService {
     const step = (stepQ || 'week') as ForecastStep;
     if (!STEPS.includes(step)) throw new BadRequestException('Kỳ dự báo phải là ngày, tuần hoặc tháng.');
 
-    const [accounts, moved, debtors, suppliers, own, expected] = await Promise.all([
+    const [accounts, moved, debtors, suppliers, own, expected, loans] = await Promise.all([
       this.prisma.cashAccount.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }), cashBalances(this.prisma),
       this.receivables.rows(today), this.payables.rows(today), this.prisma.cashForecastItem.findMany({ orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] }), this.expected(today),
+      this.prisma.loan.findMany({ where: { isCancelled: false }, include: { entries: true } }),
     ]);
     const balances = accounts.map((a) => ({ id: a.id, name: a.name, isActive: a.isActive, balance: a.openingBalance.toNumber() + (moved.get(a.id) ?? 0) }));
 
@@ -72,6 +74,11 @@ export class CashForecastService {
       for (const date of occurrences({ date: toDay(o.date)!, monthly: o.monthly, untilDate: toDay(o.untilDate) }, today, to)) {
         items.push({ date, group: 'KHAC', amount, basis: 'TU_NHAP', ref: '', name: o.description });
       }
+    }
+    // Gốc vay còn nợ phải trả vào ngày đáo hạn; đã quá hạn thì coi như phải trả hôm nay. Lãi định kỳ thì người dùng tự nhập (lịch trả tuỳ hợp đồng).
+    for (const l of loans) {
+      const shape = loanShape(l), balance = principalAt(principalMoves(shape), today);
+      if (balance > 0) items.push({ date: shape.dueDate < today ? today : shape.dueDate, group: 'KHAC', amount: -balance, basis: shape.dueDate < today ? 'QUA_HAN' : 'HAN', ref: l.code, name: `Trả gốc vay ${l.lender}` });
     }
     const opening = balances.reduce((s, a) => s + a.balance, 0);
     return {

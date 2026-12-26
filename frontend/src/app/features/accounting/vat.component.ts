@@ -222,7 +222,7 @@ const KIND_LABEL: Record<string, string> = { ORIGINAL: 'Gốc', ADJUST: 'Điều
               <tbody>
                 @for (u of inputs()!.uninvoiced; track $index) {
                   <tr>
-                    <td><span class="code">{{ u.ref }}</span> <span class="subtitle">{{ u.source === 'NHAN_HANG' ? '(nhận hàng)' : u.source === 'TAM_UNG' ? '(tạm ứng)' : '(hoá đơn mua)' }}</span></td>
+                    <td><span class="code">{{ u.ref }}</span> <span class="subtitle">{{ u.source === 'NHAN_HANG' ? '(nhận hàng)' : u.source === 'TAM_UNG' ? '(tạm ứng)' : u.source === 'NHAP_KHAU' ? '(tờ khai nhập khẩu, chưa nộp thuế)' : '(hoá đơn mua)' }}</span></td>
                     <td class="num">{{ formatDay(u.date) }}</td><td>{{ u.supplierName }}</td>
                     <td class="r num">{{ money(u.taxable) }}</td>
                     <td class="r num">@if (u.known) { {{ money(u.vat) }} } @else { <span class="subtitle">không có số liệu</span> }</td>

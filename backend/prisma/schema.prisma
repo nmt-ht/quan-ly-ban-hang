@@ -870,6 +870,15 @@ model PurchaseBill {
   createdAt       DateTime                 @default(now())
   lines           PurchaseBillLine[]
   allocations     PurchaseCostAllocation[]
+  // Tờ khai hàng nhập khẩu (TNK…): invoiceNo là số tờ khai, taxable là thuế nhập khẩu (vào giá nhập), vat là thuế GTGT hàng nhập khẩu.
+  // Phải nộp ngân sách (Có 3333, 33312), không phải công nợ của nhà cung cấp.
+  isImport        Boolean                  @default(false)
+  customsValue    Decimal? // trị giá tính thuế nhập khẩu
+  importVatRate   Decimal?
+  dutyVoucherId   String?                  @unique
+  dutyVoucher     CashVoucher?             @relation("ImportDutyVoucher", fields: [dutyVoucherId], references: [id])
+  vatVoucherId    String?                  @unique
+  vatVoucher      CashVoucher?             @relation("ImportVatVoucher", fields: [vatVoucherId], references: [id])
 
   @@index([supplierId])
   @@index([purchaseOrderId])
@@ -963,6 +972,8 @@ model Customer {
   reminders    DebtReminder[]
   autoMessages ReminderMessage[]
   collections  CollectionPlanLine[]
+
+  deferredRevenues DeferredRevenue[]
 }
 
 // Địa chỉ giao hàng của khách.
@@ -1336,6 +1347,13 @@ model CashVoucher {
   advanceSettlement AdvanceSettlement? @relation("AdvanceSettlementVoucher")
   assetDisposal     AssetDisposal?     @relation("AssetDisposalVoucher")
   payrollPayment    PayrollPayment?    @relation("PayrollPaymentVoucher")
+  // Khế ước vay, doanh thu nhận trước, thuế hàng nhập khẩu: phiếu lập và huỷ ở màn hình của nghiệp vụ đó.
+  loanEntry         LoanEntry?         @relation("LoanVoucher")
+  loanInterest      LoanEntry?         @relation("LoanInterestVoucher")
+  deferredRevenue   DeferredRevenue?   @relation("DeferredVoucher")
+  deferredRefund    DeferredRevenue?   @relation("DeferredRefundVoucher")
+  importDuty        PurchaseBill?      @relation("ImportDutyVoucher")
+  importVat         PurchaseBill?      @relation("ImportVatVoucher")
   // Quỹ ngoại tệ: số nguyên tệ và tỷ giá ghi sổ (amount là VND). Phiếu đánh giá lại có fxAmount = 0.
   fxAmount          Decimal?
   fxRate            Decimal?
@@ -1526,6 +1544,7 @@ enum JournalSource {
   CLOSING
   CIT
   FX
+  DEFERRED
   MANUAL
   REVERSAL
 }
@@ -1744,6 +1763,8 @@ model PrepaidItem {
   fundingAccount   String        @default("153") // TK đối ứng khi ghi nhận vào 242 (153/111/112/331)
   allocated        Decimal       @default(0) // đã phân bổ luỹ kế
   status           PrepaidStatus @default(DANG_PHAN_BO)
+  department       String? // bộ phận đang dùng
+  quantity         Int           @default(1)
   note             String?
   createdById      String
   createdBy        User          @relation("PrepaidItemCreatedBy", fields: [createdById], references: [id])
@@ -1751,6 +1772,8 @@ model PrepaidItem {
 
   allocations PrepaidAllocation[]
   writeOffs   PrepaidWriteOff[]
+  transfers   ToolTransfer[]
+  countLines  ToolCountLine[]
 }
 
 // Ghi giảm công cụ dụng cụ trước khi phân bổ hết: phần còn lại vào chi phí một lần (Nợ TK chi phí / Có 242). Bút toán refType PrepaidWriteOff.
@@ -2054,7 +2077,9 @@ model ReminderSettings {
   updatedAt    DateTime  @default(now()) @updatedAt
 }
 
-/** Từng tin nhắc nợ tự động và tin thử. SENDING = đã giữ chỗ, chưa biết kết quả. */
+/**
+ * Từng tin nhắc nợ tự động và tin thử. SENDING = đã giữ chỗ, chưa biết kết quả.
+ */
 model ReminderMessage {
   id         String    @id @default(uuid())
   at         DateTime  @default(now())
@@ -2494,4 +2519,190 @@ model Contract {
   @@index([kind, status])
   @@index([customerId])
   @@index([supplierId])
+}
+
+// Điều chuyển công cụ dụng cụ giữa các bộ phận (DCC…). Không có bút toán: các tháng sau phân bổ vào TK chi phí của bộ phận mới.
+model ToolTransfer {
+  id             String      @id @default(uuid())
+  code           String      @unique
+  itemId         String
+  item           PrepaidItem @relation(fields: [itemId], references: [id])
+  date           DateTime    @db.Date
+  fromDepartment String?
+  toDepartment   String
+  fromAccount    String
+  toAccount      String
+  reason         String?
+  isCancelled    Boolean     @default(false)
+  cancelReason   String?
+  cancelledAt    DateTime?
+  createdById    String
+  createdByName  String
+  createdAt      DateTime    @default(now())
+
+  @@index([itemId])
+}
+
+// Biên bản kiểm kê công cụ dụng cụ (KCC…): số trên sổ tại ngày kiểm kê, số đếm được và tình trạng. Không ghi sổ; mất, hỏng thì ghi giảm.
+model ToolCount {
+  id            String    @id @default(uuid())
+  code          String    @unique
+  date          DateTime  @db.Date
+  members       String?
+  note          String?
+  isCancelled   Boolean   @default(false)
+  cancelReason  String?
+  cancelledAt   DateTime?
+  createdById   String
+  createdByName String
+  createdAt     DateTime  @default(now())
+
+  lines ToolCountLine[]
+}
+
+model ToolCountLine {
+  id             String         @id @default(uuid())
+  countId        String
+  count          ToolCount      @relation(fields: [countId], references: [id], onDelete: Cascade)
+  sortOrder      Int
+  itemId         String? // null = thừa, chưa có trên sổ
+  item           PrepaidItem?   @relation(fields: [itemId], references: [id])
+  name           String
+  department     String?
+  quantity       Int            @default(0) // số lượng trên sổ
+  actualQuantity Int            @default(0)
+  cost           Decimal        @default(0)
+  accumulated    Decimal        @default(0) // đã phân bổ
+  condition      AssetCondition
+  note           String?
+
+  @@index([countId])
+  @@index([itemId])
+}
+
+/**
+ * Khế ước vay (KU…): vay ngân hàng, cá nhân. Giải ngân là phiếu thu (Có 341), trả gốc là phiếu chi (Nợ 341), trả lãi là phiếu chi (Nợ 635).
+ * Khoản vay có từ trước khi dùng phần mềm: dư gốc ghi ở openingPrincipal (sổ cái lấy từ số dư đầu kỳ TK 341, không ghi lại).
+ */
+model Loan {
+  id               String    @id @default(uuid())
+  code             String    @unique
+  lender           String
+  contractNo       String?
+  startDate        DateTime  @db.Date
+  dueDate          DateTime  @db.Date
+  limitAmount      Decimal
+  openingPrincipal Decimal   @default(0)
+  openingDate      DateTime? @db.Date // dư gốc trước khi dùng phần mềm, lãi đã trả đến ngày này
+  annualRate       Decimal // %/năm
+  dayBasis         Int       @default(365)
+  note             String?
+  isCancelled      Boolean   @default(false)
+  cancelReason     String?
+  cancelledAt      DateTime?
+  createdById      String
+  createdByName    String
+  createdAt        DateTime  @default(now())
+
+  entries LoanEntry[]
+}
+
+enum LoanEntryKind {
+  GIAI_NGAN
+  TRA_NO
+}
+
+model LoanEntry {
+  id                String        @id @default(uuid())
+  loanId            String
+  loan              Loan          @relation(fields: [loanId], references: [id])
+  kind              LoanEntryKind
+  date              DateTime      @db.Date
+  principal         Decimal       @default(0)
+  interest          Decimal       @default(0)
+  interestTo        DateTime?     @db.Date // lãi đã trả đến hết ngày này
+  note              String?
+  voucherId         String?       @unique // giải ngân hoặc trả gốc
+  voucher           CashVoucher?  @relation("LoanVoucher", fields: [voucherId], references: [id])
+  interestVoucherId String?       @unique
+  interestVoucher   CashVoucher?  @relation("LoanInterestVoucher", fields: [interestVoucherId], references: [id])
+  isCancelled       Boolean       @default(false)
+  cancelReason      String?
+  cancelledAt       DateTime?
+  createdById       String
+  createdByName     String
+  createdAt         DateTime      @default(now())
+
+  @@index([loanId])
+  @@index([date])
+}
+
+enum DeferredStatus {
+  DANG_PHAN_BO
+  HET_PHAN_BO
+  KET_THUC
+}
+
+/**
+ * Doanh thu nhận trước (DTN…): khách trả tiền cho nhiều tháng. Thu tiền: phiếu thu Có 3387 cả thuế, rồi tách Nợ 3387 / Có 3331 phần thuế.
+ * Hằng tháng ghi nhận Nợ 3387 / Có 511. Kết thúc sớm: phần còn lại vào doanh thu, hoặc trả lại khách bằng phiếu chi.
+ */
+model DeferredRevenue {
+  id              String         @id @default(uuid())
+  code            String         @unique
+  customerId      String
+  customer        Customer       @relation(fields: [customerId], references: [id])
+  name            String
+  date            DateTime       @db.Date // ngày thu tiền
+  amount          Decimal // chưa thuế
+  vatRate         Decimal        @default(0)
+  vat             Decimal        @default(0)
+  startPeriod     String // YYYY-MM
+  months          Int
+  revenueAccount  String         @default("511")
+  recognized      Decimal        @default(0)
+  status          DeferredStatus @default(DANG_PHAN_BO)
+  invoiceSeries   String?
+  invoiceNo       String?
+  voucherId       String         @unique
+  voucher         CashVoucher    @relation("DeferredVoucher", fields: [voucherId], references: [id])
+  endDate         DateTime?      @db.Date
+  endReason       String?
+  endAmount       Decimal? // phần chưa ghi nhận lúc kết thúc, chưa thuế
+  endVat          Decimal? // thuế trả lại khách; null = không hoàn tiền
+  endInvoiceNo    String?
+  refundVoucherId String?        @unique
+  refundVoucher   CashVoucher?   @relation("DeferredRefundVoucher", fields: [refundVoucherId], references: [id])
+  isCancelled     Boolean        @default(false)
+  cancelReason    String?
+  cancelledAt     DateTime?
+  createdById     String
+  createdByName   String
+  createdAt       DateTime       @default(now())
+
+  entries DeferredRevenueEntry[]
+
+  @@index([customerId])
+  @@index([date])
+}
+
+model DeferredRevenueEntry {
+  id     String          @id @default(uuid())
+  itemId String
+  item   DeferredRevenue @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  period String
+  amount Decimal
+
+  @@unique([itemId, period])
+}
+
+// Ngân sách: dự toán doanh thu, chi phí của một tài khoản (gồm cả TK chi tiết của nó) trong một tháng.
+model BudgetLine {
+  id          String  @id @default(uuid())
+  year        Int
+  accountCode String
+  month       Int
+  amount      Decimal
+
+  @@unique([year, accountCode, month])
 }

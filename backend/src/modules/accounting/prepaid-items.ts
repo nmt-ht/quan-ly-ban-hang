@@ -14,6 +14,7 @@ import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { assertMonthOpen, documentDay } from '../../common/period-lock.js';
 import { LedgerService } from './ledger.service.js';
+import { TRANSFER_ORDER, placeAt } from './asset-place.js';
 
 const r0 = (n: number) => Math.round(n);
 const FUNDING = ['153', '111', '112', '331'] as const;
@@ -27,6 +28,8 @@ export class PrepaidItemDto {
   @IsInt() @Min(1, { message: 'Số tháng phân bổ phải ≥ 1' }) allocationMonths!: number;
   @OptionalText(10) expenseAccount?: string;
   @IsOptional() @IsIn(FUNDING as unknown as string[], { message: 'TK đối ứng phải là 153, 111, 112 hoặc 331' }) fundingAccount?: string;
+  @OptionalText(120) department?: string;
+  @IsOptional() @IsInt() @Min(1, { message: 'Số lượng phải từ 1' }) quantity?: number;
   @OptionalText(300) note?: string;
 }
 
@@ -61,7 +64,7 @@ export class PrepaidItemsService {
       return {
         id: i.id, code: i.code, name: i.name, cost, allocated, remaining: i.status === 'DA_GIAM' ? 0 : cost - allocated,
         startDate: toDay(i.startDate), allocationMonths: i.allocationMonths, monthly: r0(cost / i.allocationMonths),
-        expenseAccount: i.expenseAccount, fundingAccount: i.fundingAccount, status: i.status, note: i.note,
+        expenseAccount: i.expenseAccount, fundingAccount: i.fundingAccount, status: i.status, department: i.department, quantity: i.quantity, note: i.note,
         writeOff: i.writeOffs[0] ? { date: toDay(i.writeOffs[0].date), reason: i.writeOffs[0].reason, amount: i.writeOffs[0].amount.toNumber(), accountCode: i.writeOffs[0].accountCode } : null,
       };
     });
@@ -76,7 +79,7 @@ export class PrepaidItemsService {
       const item = await tx.prepaidItem.create({
         data: {
           code, name: dto.name, cost: dto.cost, startDate: fromDay(dto.startDate)!, allocationMonths: dto.allocationMonths,
-          expenseAccount, fundingAccount: funding, note: dto.note ?? null, createdById: user.id,
+          expenseAccount, fundingAccount: funding, department: dto.department ?? null, quantity: dto.quantity ?? 1, note: dto.note ?? null, createdById: user.id,
         },
       });
       // Ghi nhận vào chi phí trả trước: Nợ 242 / Có TK đối ứng.
@@ -140,7 +143,7 @@ export class PrepaidItemsService {
     return this.prisma.$transaction(async (tx) => {
       const date = await assertMonthOpen(tx, period, 'Phân bổ công cụ');
       await tx.$queryRaw`SELECT "id" FROM "PrepaidItem" ORDER BY "id" FOR UPDATE`; // không chạy xen với ghi giảm hay lần phân bổ khác
-      const items = await tx.prepaidItem.findMany({ where: { status: 'DANG_PHAN_BO' } });
+      const items = await tx.prepaidItem.findMany({ where: { status: 'DANG_PHAN_BO' }, include: { transfers: { where: { isCancelled: false }, orderBy: TRANSFER_ORDER } } });
       const byAccount = new Map<string, number>();
       let total = 0, count = 0;
       for (const i of items) {
@@ -154,7 +157,8 @@ export class PrepaidItemsService {
         await tx.prepaidAllocation.create({ data: { itemId: i.id, period, amount } });
         const done = allocated + amount >= cost;
         await tx.prepaidItem.update({ where: { id: i.id }, data: { allocated: allocated + amount, status: done ? 'HET_PHAN_BO' : 'DANG_PHAN_BO' } });
-        byAccount.set(i.expenseAccount, (byAccount.get(i.expenseAccount) ?? 0) + amount);
+        const { account } = placeAt(i, i.transfers, date); // TK chi phí của bộ phận đang giữ công cụ vào cuối tháng đó
+        byAccount.set(account, (byAccount.get(account) ?? 0) + amount);
         total += amount;
         count++;
       }

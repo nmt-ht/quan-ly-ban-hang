@@ -16,6 +16,7 @@ import { QuickSupplierDialogComponent } from '../../shared/quick-create/quick-su
 import { DateInputDirective } from '../../shared/date-input/date-input.directive';
 import { newestFirst } from '../../shared/column-sort';
 import { ToastService } from '../../core/services/toast.service';
+import { ImportDeclarationsComponent } from './import-declarations.component';
 
 /** TK dùng được trên hoá đơn không qua kho (khớp BILL_ACCOUNTS ở server): hàng tồn kho đi qua phiếu nhập kho. */
 const GIA_NHAP = 'GIA_NHAP';
@@ -40,21 +41,36 @@ const blankRow = (): Row => ({ accountCode: '642', description: '', amount: null
 @Component({
   selector: 'app-purchase-bills',
   standalone: true,
-  imports: [DateInputDirective, FormsModule, NavIconComponent, DataTableComponent, SearchSelectComponent, QuickSupplierDialogComponent, MoneyInputDirective],
+  imports: [DateInputDirective, FormsModule, NavIconComponent, DataTableComponent, SearchSelectComponent, QuickSupplierDialogComponent, MoneyInputDirective, ImportDeclarationsComponent],
   template: `
     <div class="page-header">
       <div>
         <h1>Hoá đơn mua hàng, dịch vụ</h1>
-        <p class="subtitle">Khoản mua không nhập kho (điện, nước, vận chuyển, thuê ngoài…): ghi chi phí, thuế GTGT đầu vào và công nợ phải trả nhà cung cấp.</p>
+        <p class="subtitle">{{ tab() === 'bill' ? 'Khoản mua không nhập kho (điện, nước, vận chuyển, thuê ngoài…): ghi chi phí, thuế GTGT đầu vào và công nợ phải trả nhà cung cấp.' : 'Thuế của hàng nhập khẩu: thuế nhập khẩu cộng vào giá nhập, thuế GTGT được khấu trừ khi đã nộp.' }}</p>
       </div>
-      @if (canCreate() && !creating()) {
+      @if (canCreate() && !creating() && !imports()?.creating()) {
         <div class="toolbar">
-          <button type="button" class="btn btn-primary" (click)="startCreate()"><app-nav-icon name="plus" />Lập hoá đơn mua</button>
+          @if (tab() === 'bill') {
+            <button type="button" class="btn btn-primary" (click)="startCreate()"><app-nav-icon name="plus" />Lập hoá đơn mua</button>
+          } @else {
+            <button type="button" class="btn btn-primary" (click)="imports()?.start()"><app-nav-icon name="plus" />Lập tờ khai nhập khẩu</button>
+          }
         </div>
       }
     </div>
 
-    @if (creating()) {
+    @if (!creating() && !imports()?.creating()) {
+      <div class="filters-bar">
+        <div class="segmented" role="group" aria-label="Loại chứng từ">
+          <button type="button" [attr.aria-pressed]="tab() === 'bill'" (click)="tab.set('bill')">Hoá đơn</button>
+          <button type="button" [attr.aria-pressed]="tab() === 'import'" (click)="tab.set('import')">Tờ khai nhập khẩu</button>
+        </div>
+      </div>
+    }
+
+    @if (tab() === 'import') {
+      <app-import-declarations [rows]="declarations()" [orders]="orderOptions()" (changed)="load()" />
+    } @else if (creating()) {
       <section class="card section-block" aria-labelledby="hm-new">
         <h2 id="hm-new" class="form-section-title">Hoá đơn mua mới</h2>
         <div class="form-grid-3">
@@ -201,7 +217,11 @@ export class PurchaseBillsComponent {
     { key: 'status', label: 'Trạng thái', format: (b) => (b.isCancelled ? 'Đã huỷ' : 'Đã ghi'), badge: (b) => (b.isCancelled ? 'badge-muted' : 'badge-success') },
   ];
 
-  readonly bills = signal<PurchaseBillView[]>([]);
+  readonly tab = signal<'bill' | 'import'>('bill');
+  readonly imports = viewChild(ImportDeclarationsComponent);
+  private readonly all = signal<PurchaseBillView[]>([]);
+  readonly bills = computed(() => this.all().filter((b) => !b.isImport));
+  readonly declarations = computed(() => this.all().filter((b) => b.isImport));
   readonly busy = signal(false);
   readonly creating = signal(false);
   readonly attempted = signal(false);
@@ -267,7 +287,7 @@ export class PurchaseBillsComponent {
 
   async load() {
     try {
-      this.bills.set((await this.api.get<PurchaseBillView[]>('/purchase-bills')).sort(newestFirst));
+      this.all.set((await this.api.get<PurchaseBillView[]>('/purchase-bills')).sort(newestFirst));
     } catch (e) {
       this.toast.error(errorText(e));
     }

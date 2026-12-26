@@ -60,6 +60,14 @@ describe('B01b-DNN: báo cáo tình hình tài chính', () => {
     expect(lines.at(-1)!.code).toBe('600');
   });
 
+  it('vay TK 341: phần đáo hạn sau 12 tháng là dài hạn, không vượt số dư trên sổ; 3387 và 3333, 33312 có chỉ tiêu', () => {
+    const base: PositionInput = { net: { '341': -500, '3387': -40, '3333': -7, '33312': -3 }, receivable: { debit: 0, credit: 0 }, payable: { debit: 0, credit: 0 }, unclosedProfit: 0 };
+    const at = (longTermLoans?: number) => { const l = buildFinancialPosition({ ...base, longTermLoans }, base); return [amount(l, '416'), amount(l, '425'), amount(l, '415'), amount(l, '413')]; };
+    expect(at()).toEqual([500, 0, 40, 10]);
+    expect(at(200)).toEqual([300, 200, 40, 10]);
+    expect(at(900)).toEqual([0, 500, 40, 10]);
+  });
+
   it('TK dùng trong sổ đều có chỉ tiêu', () => {
     expect(MAPPED_ACCOUNTS).toEqual(expect.arrayContaining(['111', '131', '331', '3334', '421']));
   });

@@ -8,4 +8,5 @@ export const TRANSFER_CATEGORY_NAMES: ReadonlySet<string> = new Set([
   'Thiếu quỹ chờ xử lý', 'Thiếu quỹ tính vào chi phí khác', 'Thừa quỹ chờ giải quyết', 'Thừa quỹ tính vào thu nhập khác',
   'Tạm ứng nhân viên', 'Hoàn tạm ứng', 'Thu thanh lý tài sản cố định', 'Nộp bảo hiểm, kinh phí công đoàn', 'Nộp thuế TNCN',
   'Đánh giá lại ngoại tệ tăng', 'Đánh giá lại ngoại tệ giảm',
+  'Nhận tiền vay', 'Trả nợ gốc vay', 'Trả lãi vay', 'Thu doanh thu nhận trước', 'Hoàn doanh thu nhận trước', 'Nộp thuế nhập khẩu', 'Nộp thuế GTGT hàng nhập khẩu',
 ]);

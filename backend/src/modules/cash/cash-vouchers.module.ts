@@ -137,6 +137,15 @@ export class CashVouchersService {
     if (own === 'disposal') {
       throw new BadRequestException('Tiền thanh lý tài sản lập ở Kế toán › Tài sản cố định (nút Thanh lý), không lập bằng phiếu thu chi thường.');
     }
+    if (own === 'loanIn' || own === 'loanPrincipal' || own === 'loanInterest') {
+      throw new BadRequestException('Nhận tiền vay, trả gốc và lãi vay lập ở Kế toán › Khế ước vay, không lập bằng phiếu thu chi thường.');
+    }
+    if (own === 'deferredIn' || own === 'deferredBack') {
+      throw new BadRequestException('Doanh thu nhận trước lập ở Kế toán › Doanh thu nhận trước, không lập bằng phiếu thu chi thường.');
+    }
+    if (own === 'importDuty' || own === 'importVat') {
+      throw new BadRequestException('Nộp thuế hàng nhập khẩu lập ở Mua hàng › Hoá đơn mua dịch vụ (tờ khai nhập khẩu), không lập bằng phiếu thu chi thường.');
+    }
     // "Chi lương nhân viên" vẫn lập tay được, cho khoản lương nợ từ trước khi dùng phần mềm.
     if (own === 'insurance' || own === 'incomeTax') {
       throw new BadRequestException('Nộp bảo hiểm, thuế TNCN lập ở Kế toán › Bảng lương, không lập bằng phiếu thu chi thường.');
@@ -186,7 +195,7 @@ export class CashVouchersService {
         refs = new Set([
           ...(await tx.purchaseOrder.findMany({ where: { supplierId, status: { not: 'HUY' } }, select: { code: true } })).map((o) => o.code),
           // Hoá đơn mua hàng/dịch vụ không qua kho (HM…) cũng là khoản phải trả đối trừ được.
-          ...(await tx.purchaseBill.findMany({ where: { supplierId, isCancelled: false }, select: { code: true } })).map((b) => b.code),
+          ...(await tx.purchaseBill.findMany({ where: { supplierId, isCancelled: false, isImport: false }, select: { code: true } })).map((b) => b.code),
           ...(await tx.cashVoucher.findMany({ where: { supplierId, kind: dto.kind === 'CHI' ? 'THU' : 'CHI', isCancelled: false }, select: { code: true } })).map((v) => v.code),
         ]);
       }
@@ -236,13 +245,21 @@ export class CashVouchersService {
     const count = await this.prisma.cashCount.findFirst({ where: { resolutionVoucherId: id }, select: { code: true } });
     if (count) throw new BadRequestException(`Phiếu này xử lý chênh lệch của biên bản kiểm kê ${count.code} — huỷ ở màn hình Kiểm kê quỹ.`);
     const linked = await this.prisma.cashVoucher.findUnique({
-      where: { id }, select: { advance: { select: { code: true } }, advanceSettlement: { select: { advance: { select: { code: true } } } }, assetDisposal: { select: { asset: { select: { code: true } } } }, payrollPayment: { select: { id: true } }, revaluationId: true },
+      where: { id }, select: { advance: { select: { code: true } }, advanceSettlement: { select: { advance: { select: { code: true } } } }, assetDisposal: { select: { asset: { select: { code: true } } } }, payrollPayment: { select: { id: true } }, revaluationId: true,
+        loanEntry: { select: { loan: { select: { code: true } } } }, loanInterest: { select: { loan: { select: { code: true } } } }, deferredRevenue: { select: { code: true } }, deferredRefund: { select: { code: true } },
+        importDuty: { select: { code: true } }, importVat: { select: { code: true } } },
     });
     const advance = linked?.advance?.code ?? linked?.advanceSettlement?.advance.code;
     if (advance) throw new BadRequestException(`Phiếu này thuộc tạm ứng ${advance} — huỷ ở màn hình Tạm ứng nhân viên.`);
     if (linked?.assetDisposal) throw new BadRequestException(`Phiếu này thu tiền thanh lý tài sản ${linked.assetDisposal.asset.code} — huỷ thanh lý ở Kế toán › Tài sản cố định.`);
     if (linked?.revaluationId) throw new BadRequestException('Phiếu này do đánh giá lại ngoại tệ lập — huỷ ở Kế toán › Ngoại tệ.');
     if (linked?.payrollPayment) throw new BadRequestException('Phiếu này chi lương hoặc nộp bảo hiểm, thuế TNCN — huỷ ở Kế toán › Bảng lương.');
+    const loan = linked?.loanEntry?.loan.code ?? linked?.loanInterest?.loan.code;
+    if (loan) throw new BadRequestException(`Phiếu này thuộc khế ước vay ${loan} — huỷ ở Kế toán › Khế ước vay.`);
+    const deferred = linked?.deferredRevenue?.code ?? linked?.deferredRefund?.code;
+    if (deferred) throw new BadRequestException(`Phiếu này thuộc doanh thu nhận trước ${deferred} — huỷ ở Kế toán › Doanh thu nhận trước.`);
+    const declaration = linked?.importDuty?.code ?? linked?.importVat?.code;
+    if (declaration) throw new BadRequestException(`Phiếu này nộp thuế của tờ khai nhập khẩu ${declaration} — huỷ ở Mua hàng › Hoá đơn mua dịch vụ.`);
     return cashToApi(await this.prisma.$transaction((tx) => this.cancelIn(tx, id, reason, user)));
   }
 

@@ -46,7 +46,7 @@ const toApi = (c: Row) => ({
     remaining: l.cost.toNumber() - l.accumulated.toNumber(), condition: l.condition, note: l.note, disposed: l.asset?.status === 'DA_THANH_LY',
   })),
 });
-const lastDay = (period: string) => {
+export const lastDay = (period: string) => {
   const [y, m] = period.split('-').map(Number);
   return `${period}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
 };

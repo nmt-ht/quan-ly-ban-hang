@@ -43,7 +43,7 @@ export class VatService {
   /** Bảng kê hoá đơn bán ra: hoá đơn điện tử ĐÃ phát hành trong kỳ (hoá đơn bị thay thế không tính; điều chỉnh giảm ghi số âm). */
   async outputs(fromQ?: string, toQ?: string) {
     const r = range(fromQ, toQ);
-    const [invoices, batches, disposals] = await Promise.all([
+    const [invoices, batches, disposals, deferred] = await Promise.all([
       this.prisma.eInvoice.findMany({
         where: { status: 'ISSUED', issueDate: { gte: r.gte, lt: r.lt } },
         include: { order: { select: { code: true } } },
@@ -54,6 +54,11 @@ export class VatService {
       }),
       // Nhượng bán tài sản cố định: hoá đơn ghi trên lần thanh lý (chưa ghi số hoá đơn thì nằm ở phần chênh lệch với sổ cái).
       this.prisma.assetDisposal.findMany({ where: { isCancelled: false, invoiceNo: { not: null }, date: { gte: r.gte, lt: r.lt } }, include: { asset: { select: { code: true } } } }),
+      // Doanh thu nhận trước: hoá đơn lập khi thu tiền, và hoá đơn điều chỉnh giảm khi hoàn lại khách.
+      this.prisma.deferredRevenue.findMany({
+        where: { isCancelled: false, OR: [{ invoiceNo: { not: null }, date: { gte: r.gte, lt: r.lt } }, { endInvoiceNo: { not: null }, endVat: { not: null }, endDate: { gte: r.gte, lt: r.lt } }] },
+        include: { customer: { select: { name: true, companyName: true, companyTaxCode: true, personalTaxCode: true } } },
+      }),
     ]);
     const rows = invoices.map((i) => {
       const taxable = num(i.taxable), vat = num(i.vat);
@@ -82,6 +87,14 @@ export class VatService {
         orderCode: d.asset.code, taxable, vat, total: taxable + vat, buckets: [{ rate: num(d.vatRate), taxable, vat }],
       });
     }
+    for (const d of deferred) {
+      const add = (kind: 'ORIGINAL' | 'ADJUSTMENT', number: string, day: Date, taxable: number, vat: number) => rows.push({
+        id: `${d.id}:${kind}`, kind, templateCode: '1', series: d.invoiceSeries ?? '', number, date: toDay(day)!, buyerName: d.customer.companyName || d.customer.name, buyerTaxCode: d.customer.companyTaxCode || d.customer.personalTaxCode || '',
+        orderCode: d.code, taxable, vat, total: taxable + vat, buckets: [{ rate: num(d.vatRate), taxable, vat }],
+      });
+      if (d.invoiceNo && d.date >= r.gte && d.date < r.lt) add('ORIGINAL', d.invoiceNo, d.date, num(d.amount), num(d.vat));
+      if (d.endInvoiceNo && d.endVat && d.endDate && d.endDate >= r.gte && d.endDate < r.lt) add('ADJUSTMENT', d.endInvoiceNo, d.endDate, -num(d.endAmount), -num(d.endVat));
+    }
     rows.sort((a, b) => a.date.localeCompare(b.date));
     const buckets = mergeBuckets(rows.map((x) => x.buckets));
     return { from: r.from, to: r.to, rows, buckets, totals: { taxable: sum(buckets, 'taxable'), vat: sum(buckets, 'vat'), total: rows.reduce((s, x) => s + x.total, 0) } };
@@ -94,14 +107,14 @@ export class VatService {
   async inputs(fromQ?: string, toQ?: string) {
     const r = range(fromQ, toQ);
     const inRange = { gte: r.gte, lt: r.lt };
-    const [receipts, bills, returns, advances] = await Promise.all([
+    const [receipts, bills, returns, advances, imports] = await Promise.all([
       this.prisma.purchaseOrderReceipt.findMany({
         where: { OR: [{ invoiceNo: { not: null }, invoiceDate: inRange }, { invoiceNo: { not: null }, invoiceDate: null, date: inRange }, { invoiceNo: null, date: inRange }] },
         include: { order: { select: { code: true, supplier: { select: { id: true, code: true, name: true, taxCode: true } } } } },
         orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
       }),
       this.prisma.purchaseBill.findMany({
-        where: { isCancelled: false, OR: [{ invoiceNo: { not: null }, invoiceDate: inRange }, { invoiceNo: { not: null }, invoiceDate: null, date: inRange }, { invoiceNo: null, date: inRange }] },
+        where: { isCancelled: false, isImport: false, OR: [{ invoiceNo: { not: null }, invoiceDate: inRange }, { invoiceNo: { not: null }, invoiceDate: null, date: inRange }, { invoiceNo: null, date: inRange }] },
         include: { supplier: { select: { id: true, code: true, name: true, taxCode: true } }, lines: true },
         orderBy: [{ date: 'asc' }, { code: 'asc' }],
       }),
@@ -114,6 +127,11 @@ export class VatService {
       this.prisma.advanceSettlementLine.findMany({
         where: { invoiceNo: { not: null }, settlement: { isCancelled: false }, OR: [{ invoiceDate: inRange }, { invoiceDate: null, settlement: { date: inRange } }] },
         include: { settlement: { select: { date: true, advance: { select: { code: true } } } } }, orderBy: [{ settlement: { date: 'asc' } }, { sortOrder: 'asc' }],
+      }),
+      // Hàng nhập khẩu: thuế GTGT được khấu trừ theo chứng từ nộp thuế, nên kê khai vào ngày nộp; chưa nộp thì nằm ở phần chưa đủ chứng từ.
+      this.prisma.purchaseBill.findMany({
+        where: { isCancelled: false, isImport: true, vat: { gt: 0 }, OR: [{ vatVoucher: { date: inRange } }, { vatVoucherId: null, date: inRange }] },
+        include: { supplier: { select: { id: true, name: true, taxCode: true } }, vatVoucher: { select: { date: true } } }, orderBy: [{ date: 'asc' }, { code: 'asc' }],
       }),
     ]);
 
@@ -129,7 +147,7 @@ export class VatService {
     }
 
     type Item = {
-      source: 'NHAN_HANG' | 'HOA_DON_MUA' | 'TAM_UNG'; ref: string; date: string; supplierId: string; supplierName: string; supplierTaxCode: string;
+      source: 'NHAN_HANG' | 'HOA_DON_MUA' | 'TAM_UNG' | 'NHAP_KHAU'; ref: string; date: string; supplierId: string; supplierName: string; supplierTaxCode: string;
       series: string | null; no: string | null; invoiceDate: string | null; buckets: TaxBucket[]; known: boolean;
     };
     const items: Item[] = [];
@@ -164,6 +182,14 @@ export class VatService {
       items.push({
         source: 'TAM_UNG', ref: l.settlement.advance.code, date: toDay(l.settlement.date)!, supplierId: `TU:${taxCode || seller}`, supplierName: seller, supplierTaxCode: taxCode,
         series: l.invoiceSeries, no: l.invoiceNo, invoiceDate: toDay(l.invoiceDate), buckets: [{ rate: num(l.vatRate), taxable: num(l.amount), vat: num(l.vat) }], known: true,
+      });
+    }
+
+    for (const b of imports) {
+      const paid = toDay(b.vatVoucher?.date ?? null);
+      items.push({
+        source: 'NHAP_KHAU', ref: b.code, date: paid ?? toDay(b.date)!, supplierId: `NK:${b.id}`, supplierName: b.supplier.name, supplierTaxCode: b.supplier.taxCode ?? '',
+        series: 'Tờ khai NK', no: paid ? b.invoiceNo : null, invoiceDate: paid, buckets: [{ rate: num(b.importVatRate), taxable: num(b.customsValue) + num(b.taxable), vat: num(b.vat) }], known: true,
       });
     }
 
@@ -246,7 +272,7 @@ export class VatService {
     // Lọc theo chứng từ gốc (refType), không theo `source`: bút toán đảo khi huỷ mang source REVERSAL nhưng cùng refType với bút toán gốc,
     // nên chỉ lọc theo refType mới trừ đúng phần đã huỷ.
     const salesLines = await this.prisma.journalLine.aggregate({
-      where: { accountCode: '3331', entry: { date: { gte: r.gte, lt: r.lt }, refType: { in: ['SalesOrderDelivery', 'SalesReturn', 'SalesAllowance', 'AssetDisposal'] } } }, _sum: { debit: true, credit: true },
+      where: { accountCode: '3331', entry: { date: { gte: r.gte, lt: r.lt }, refType: { in: ['SalesOrderDelivery', 'SalesReturn', 'SalesAllowance', 'AssetDisposal', 'DeferredRevenue', 'DeferredRevenueEnd'] } } }, _sum: { debit: true, credit: true },
     });
     const ledgerOutput = num(salesLines._sum.credit) - num(salesLines._sum.debit);
     const purchaseLines = await this.prisma.journalLine.aggregate({

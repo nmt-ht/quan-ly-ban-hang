@@ -38,6 +38,10 @@ export interface AlertInput {
   openContracts?: { kind: 'BAN' | 'MUA'; endDate: string }[] | null;
   /** Đợt giao đã giao quá INVOICE_LATE_DAYS ngày mà chưa có hoá đơn (null = người dùng không xem hoá đơn, hoặc công ty chưa dùng hoá đơn). */
   uninvoiced?: { count: number; oldest: string } | null;
+  /** Khế ước vay còn nợ gốc: ngày đáo hạn và dư gốc (null = người dùng không xem kế toán). */
+  loans?: { dueDate: string; balance: number }[] | null;
+  /** Các khoản chi năm nay vượt dự toán luỹ kế (null = người dùng không xem kế toán). */
+  budget?: { names: string[]; over: number } | null;
 }
 
 const DAY = 86_400_000;
@@ -47,6 +51,7 @@ export const QUOTE_SOON_DAYS = 3; // báo giá hết hạn trong 3 ngày tới
 export const QUOTE_LAPSED_DAYS = 14; // đã hết hạn trong 14 ngày qua (older ones are history, not news)
 export const CONTRACT_LAPSED_DAYS = 60; // hợp đồng quá hạn mà chưa thanh lý, trong 60 ngày qua
 export const PAYABLE_DUE_DAYS = 7;
+export const LOAN_DUE_DAYS = 30; // khế ước vay đáo hạn trong 30 ngày tới
 export const INVOICE_LATE_DAYS = 3; // hoá đơn lập khi chuyển giao hàng hoá; quá 3 ngày chưa có là sót
 export const INVOICE_LOOKBACK_DAYS = 60; // đợt giao cũ hơn thế là lịch sử, không báo
 
@@ -87,6 +92,25 @@ export function alerts(i: AlertInput): Alert[] {
         sig: `ap-due:${dueSum}`,
       });
     }
+  }
+
+  if (i.loans?.length) {
+    const end = shift(i.today, LOAN_DUE_DAYS);
+    for (const [key, level, title, detail, mine] of [
+      ['loan-late', 'bad', 'Khế ước vay quá hạn', 'Quá ngày đáo hạn mà còn nợ gốc: trả nợ, hoặc sửa ngày đáo hạn nếu đã được gia hạn.', i.loans.filter((l) => l.dueDate < i.today)],
+      ['loan-due', 'warn', `Khế ước vay đáo hạn trong ${LOAN_DUE_DAYS} ngày`, 'Chuẩn bị tiền trả gốc, hoặc làm việc với bên cho vay để gia hạn.', i.loans.filter((l) => l.dueDate >= i.today && l.dueDate <= end)],
+    ] as const) {
+      const sum = mine.reduce((s, l) => s + l.balance, 0);
+      if (sum > 0) out.push({ key, level, area: 'cash', title: `${title}: ${vnd(sum)}`, detail: `${mine.length} khế ước. ${detail}`, to: '/ke-toan/khe-uoc-vay', cta: 'Xem khế ước vay', sig: `${key}:${sum}` });
+    }
+  }
+
+  if (i.budget?.names.length) {
+    const { names, over } = i.budget;
+    out.push({
+      key: 'budget', level: 'warn', area: 'cash', title: `${names.length} khoản chi vượt dự toán ${vnd(over)}`,
+      detail: `Tính từ đầu năm: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` và ${names.length - 3} khoản khác` : ''}.`, to: '/ke-toan/ngan-sach', cta: 'Xem ngân sách', sig: `budget:${names.length}:${over}`,
+    });
   }
 
   const negative = (i.cashAccounts ?? []).filter((a) => a.isActive && a.balance < 0);

@@ -65,6 +65,19 @@ describe('alerts (thông báo)', () => {
     expect(list[2]).toMatchObject({ to: '/hop-dong/mua', query: { expiry: 'soon' }, area: 'purchase' });
   });
 
+  it('khế ước vay: quá hạn và đáo hạn trong 30 ngày; khoản đã trả hết hoặc còn xa thì im lặng', () => {
+    const loans = [{ dueDate: '2026-11-07', balance: 100 }, { dueDate: '2026-11-08', balance: 20 }, { dueDate: '2026-12-08', balance: 3 }, { dueDate: '2026-12-09', balance: 7 }, { dueDate: '2026-11-01', balance: 0 }];
+    expect(alerts({ ...none, loans }).map((a) => [a.key, a.level, a.sig])).toEqual([['loan-late', 'bad', 'loan-late:100'], ['loan-due', 'warn', 'loan-due:23']]);
+    expect(alerts({ ...none, loans: null, budget: null })).toEqual([]);
+  });
+
+  it('ngân sách: chỉ báo khi có khoản vượt, kể tên ba khoản đầu', () => {
+    expect(alerts({ ...none, budget: { names: [], over: 0 } })).toEqual([]);
+    const [a] = alerts({ ...none, budget: { names: ['A', 'B', 'C', 'D'], over: 500 } });
+    expect(a).toMatchObject({ key: 'budget', to: '/ke-toan/ngan-sach' });
+    expect(a.detail).toContain('A, B, C và 1 khoản khác');
+  });
+
   it('the signature follows the size of the problem, so a "đã xem" mark lapses when it grows', () => {
     expect(alerts({ ...none, draftPurchases: 2 })[0].sig).not.toBe(alerts({ ...none, draftPurchases: 3 })[0].sig);
   });

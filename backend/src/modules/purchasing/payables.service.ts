@@ -46,7 +46,8 @@ export class PayablesService {
         where: { isCancelled: false, type: 'NHAP' }, select: { code: true, purchaseOrderId: true, reason: true }, orderBy: { code: 'asc' },
       }),
       // Hoá đơn mua hàng/dịch vụ không qua kho (HM…): mỗi hoá đơn một khoản phải trả, hạn tính từ ngày hoá đơn.
-      this.prisma.purchaseBill.findMany({ where: { isCancelled: false }, orderBy: [{ date: 'asc' }, { code: 'asc' }] }),
+      this.prisma.purchaseBill.findMany({ where: { isCancelled: false, isImport: false }, // thuế nhập khẩu nợ ngân sách, không nợ NCC
+        orderBy: [{ date: 'asc' }, { code: 'asc' }] }),
       this.prisma.fxDifference.findMany({ where: { isCancelled: false, amount: { not: 0 }, partnerType: 'NHA_CUNG_CAP' }, orderBy: { code: 'asc' } }),
     ]);
     const now = dayMs(today);

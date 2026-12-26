@@ -25,12 +25,14 @@ export interface PositionInput {
   payable: { debit: number; credit: number };
   /** Lãi lỗ năm nay chưa kết chuyển sang 421 (doanh thu trừ chi phí còn nằm ở các TK 5, 6, 7, 8). */
   unclosedProfit: number;
+  /** Phần dư nợ TK 341 đáo hạn sau hơn 12 tháng (theo khế ước vay); phần còn lại là vay ngắn hạn. */
+  longTermLoans?: number;
 }
 
 /** Các TK bảng cân đối mà báo cáo đã có chỉ tiêu; TK khác còn số dư thì báo là chưa phân loại. */
 export const MAPPED_ACCOUNTS = [
   '111', '112', '113', '131', '133', '1381', '141', '152', '153', '154', '155', '156', '211', '214', '242',
-  '331', '3331', '3334', '3335', '3381', '3382', '3383', '3384', '3385', '334', '411', '413', '421',
+  '331', '3331', '3333', '3334', '3335', '3381', '3382', '3383', '3384', '3385', '3387', '334', '341', '411', '413', '421',
 ];
 
 /** TK `code` đã nằm trong một chỉ tiêu: chính TK đó, hoặc TK chi tiết tự thêm của nó. Công nợ 131, 331 chỉ lấy đúng TK đó (theo đối tượng). */
@@ -38,6 +40,8 @@ export const isMapped = (code: string): boolean =>
   MAPPED_ACCOUNTS.some((m) => (m === '131' || m === '331' ? code === m : inGroup(code, m)));
 
 const n = (input: PositionInput, code: string) => groupSum(input.net, code);
+/** Vay dài hạn không vượt số dư TK 341 trên sổ. */
+const longLoans = (i: PositionInput) => Math.min(Math.max(0, i.longTermLoans ?? 0), Math.max(0, -n(i, '341')));
 const sum = (input: PositionInput, codes: string[]) => codes.reduce((s, c) => s + n(input, c), 0);
 
 interface Def {
@@ -98,10 +102,10 @@ const POSITION: Def[] = [
   T('410', 'I. Nợ ngắn hạn', 1, ['411', '412', '413', '414', '415', '416', '417', '418']),
   L('411', '1. Phải trả người bán ngắn hạn', 2, (i) => i.payable.credit),
   L('412', '2. Người mua trả tiền trước ngắn hạn', 2, (i) => i.receivable.credit),
-  L('413', '3. Thuế và các khoản phải nộp Nhà nước', 2, (i) => -sum(i, ['3331', '3334', '3335'])),
+  L('413', '3. Thuế và các khoản phải nộp Nhà nước', 2, (i) => -sum(i, ['3331', '3333', '3334', '3335'])),
   L('414', '4. Phải trả người lao động', 2, (i) => -n(i, '334')),
-  L('415', '5. Phải trả ngắn hạn khác', 2, (i) => -sum(i, ['3381', '3382', '3383', '3384', '3385'])),
-  L('416', '6. Vay và nợ thuê tài chính ngắn hạn', 2),
+  L('415', '5. Phải trả ngắn hạn khác', 2, (i) => -sum(i, ['3381', '3382', '3383', '3384', '3385', '3387'])),
+  L('416', '6. Vay và nợ thuê tài chính ngắn hạn', 2, (i) => -n(i, '341') - longLoans(i)),
   L('417', '7. Dự phòng phải trả ngắn hạn', 2),
   L('418', '8. Quỹ khen thưởng, phúc lợi', 2),
   T('420', 'II. Nợ dài hạn', 1, ['421', '422', '423', '424', '425', '426', '427']),
@@ -109,7 +113,7 @@ const POSITION: Def[] = [
   L('422', '2. Người mua trả tiền trước dài hạn', 2),
   L('423', '3. Phải trả nội bộ về vốn kinh doanh', 2),
   L('424', '4. Phải trả dài hạn khác', 2),
-  L('425', '5. Vay và nợ thuê tài chính dài hạn', 2),
+  L('425', '5. Vay và nợ thuê tài chính dài hạn', 2, longLoans),
   L('426', '6. Dự phòng phải trả dài hạn', 2),
   L('427', '7. Quỹ phát triển khoa học và công nghệ', 2),
   T('500', 'D - VỐN CHỦ SỞ HỮU', 0, ['511', '512', '513', '514', '515', '516', '517'], true),
@@ -165,6 +169,8 @@ export interface IncomeInput {
   otherIncome: number; // 711
   otherExpense: number; // 811
   incomeTax: number; // 821
+  /** Lãi vay đã trả theo khế ước vay, nằm trong 635; null = không dùng khế ước vay nên không tách được. */
+  loanInterest?: number | null;
 }
 
 interface IncomeDef { code: string; label: string; bold?: boolean; value: (i: IncomeInput, get: (c: string) => number) => number | null }
@@ -177,7 +183,7 @@ const INCOME: IncomeDef[] = [
   { code: '20', label: '5. Lợi nhuận gộp về bán hàng và cung cấp dịch vụ (20 = 10 - 11)', bold: true, value: (_, g) => g('10') - g('11') },
   { code: '21', label: '6. Doanh thu hoạt động tài chính', value: (i) => i.financeIncome },
   { code: '22', label: '7. Chi phí tài chính', value: (i) => i.financeExpense },
-  { code: '23', label: '- Trong đó: Chi phí lãi vay', value: () => null },
+  { code: '23', label: '- Trong đó: Chi phí lãi vay', value: (i) => i.loanInterest ?? null },
   { code: '24', label: '8. Chi phí quản lý kinh doanh', value: (i) => i.management },
   { code: '30', label: '9. Lợi nhuận thuần từ hoạt động kinh doanh {30 = 20 + (21 - 22) - 24}', bold: true, value: (_, g) => g('20') + g('21') - g('22') - g('24') },
   { code: '31', label: '10. Thu nhập khác', value: (i) => i.otherIncome },

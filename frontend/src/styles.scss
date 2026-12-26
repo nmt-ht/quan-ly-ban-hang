@@ -2655,8 +2655,10 @@ input[type='radio'] {
   position: static;
 }
 
-// A short table (a few rows) on the page: a surface that scrolls sideways on a phone.
+// A short table (a few rows) on the page: a surface that scrolls sideways on a phone. `position` keeps the hidden heading of the
+// last column (absolute) inside it; without it the page itself got as wide as the table.
 .book-wrap {
+  position: relative;
   overflow-x: auto;
   margin-bottom: var(--space-sm);
 }

@@ -95,7 +95,7 @@ export interface VatInputRow {
 }
 
 export interface VatUninvoicedRow {
-  source: 'NHAN_HANG' | 'HOA_DON_MUA' | 'TAM_UNG';
+  source: 'NHAN_HANG' | 'HOA_DON_MUA' | 'TAM_UNG' | 'NHAP_KHAU';
   ref: string;
   date: string;
   supplierName: string;
@@ -158,8 +158,28 @@ export interface PurchaseBillView {
   purchaseOrderCode?: string;
   allocationBasis?: AllocationBasis;
   allocations?: { productId: string; amount: number; toStock: number; toCogs: number }[];
+  /** Tờ khai hàng nhập khẩu (TNK…): `taxable` là thuế nhập khẩu, `vat` là thuế GTGT hàng nhập khẩu, `invoiceNo` là số tờ khai. */
+  isImport?: boolean;
+  customsValue?: number;
+  importVatRate?: number;
+  dutyVoucherCode?: string;
+  vatVoucherCode?: string;
   lines: PurchaseBillLineView[];
 }
+
+export interface ImportDeclarationInput {
+  purchaseOrderId: string;
+  date: string;
+  declarationNo: string;
+  customsValue: number;
+  duty: number;
+  vatRate: number;
+  vat?: number;
+  allocationBasis?: AllocationBasis;
+  description?: string;
+}
+
+export type ImportTaxPart = 'NHAP_KHAU' | 'GTGT';
 
 export type AllocationBasis = 'GIA_TRI' | 'SO_LUONG';
 

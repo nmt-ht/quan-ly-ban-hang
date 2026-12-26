@@ -82,6 +82,14 @@ const CASH_CATEGORIES = [
   { code: 'CHI_TAM_UNG', name: 'Tạm ứng nhân viên', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 12, defaultAccountCode: '141' },
   { code: 'THU_HOAN_UNG', name: 'Hoàn tạm ứng', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 13, defaultAccountCode: '141' },
   { code: 'THU_THANH_LY', name: 'Thu thanh lý tài sản cố định', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 14, defaultAccountCode: '711' },
+  // Khế ước vay, doanh thu nhận trước, thuế hàng nhập khẩu (lập qua màn hình riêng).
+  { code: 'THU_VAY', name: 'Nhận tiền vay', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 25, defaultAccountCode: '341' },
+  { code: 'CHI_TRA_GOC', name: 'Trả nợ gốc vay', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 26, defaultAccountCode: '341' },
+  { code: 'CHI_LAI_VAY', name: 'Trả lãi vay', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 27, defaultAccountCode: '635' },
+  { code: 'THU_NHAN_TRUOC', name: 'Thu doanh thu nhận trước', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 28, defaultAccountCode: '3387' },
+  { code: 'CHI_NHAN_TRUOC', name: 'Hoàn doanh thu nhận trước', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 29, defaultAccountCode: '3387' },
+  { code: 'CHI_THUE_NK', name: 'Nộp thuế nhập khẩu', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 30, defaultAccountCode: '3333' },
+  { code: 'CHI_GTGT_NK', name: 'Nộp thuế GTGT hàng nhập khẩu', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 31, defaultAccountCode: '33312' },
 ] as const;
 
 // Hệ thống tài khoản TT133 (bộ rút gọn cho nghiệp vụ hiện có). [code, name, parentCode, kind, normalSide, isDetail]
@@ -105,6 +113,8 @@ const CHART = [
   ['331', 'Phải trả cho người bán', null, 'NO_PHAI_TRA', 'CO', true],
   ['333', 'Thuế và các khoản phải nộp Nhà nước', null, 'NO_PHAI_TRA', 'CO', false],
   ['3331', 'Thuế GTGT phải nộp', '333', 'NO_PHAI_TRA', 'CO', true],
+  ['33312', 'Thuế GTGT hàng nhập khẩu', '333', 'NO_PHAI_TRA', 'CO', true],
+  ['3333', 'Thuế xuất, nhập khẩu', '333', 'NO_PHAI_TRA', 'CO', true],
   ['3334', 'Thuế thu nhập doanh nghiệp', '333', 'NO_PHAI_TRA', 'CO', true],
   ['3335', 'Thuế thu nhập cá nhân', '333', 'NO_PHAI_TRA', 'CO', true],
   ['338', 'Phải trả, phải nộp khác', null, 'NO_PHAI_TRA', 'CO', false],
@@ -113,7 +123,9 @@ const CHART = [
   ['3383', 'Bảo hiểm xã hội', '338', 'NO_PHAI_TRA', 'CO', true],
   ['3384', 'Bảo hiểm y tế', '338', 'NO_PHAI_TRA', 'CO', true],
   ['3385', 'Bảo hiểm thất nghiệp', '338', 'NO_PHAI_TRA', 'CO', true],
+  ['3387', 'Doanh thu chưa thực hiện', '338', 'NO_PHAI_TRA', 'CO', true],
   ['334', 'Phải trả người lao động', null, 'NO_PHAI_TRA', 'CO', true],
+  ['341', 'Vay và nợ thuê tài chính', null, 'NO_PHAI_TRA', 'CO', true],
   ['411', 'Vốn đầu tư của chủ sở hữu', null, 'VON_CSH', 'CO', true],
   ['413', 'Chênh lệch tỷ giá hối đoái', null, 'VON_CSH', 'CO', true],
   ['421', 'Lợi nhuận sau thuế chưa phân phối', null, 'VON_CSH', 'CO', true],

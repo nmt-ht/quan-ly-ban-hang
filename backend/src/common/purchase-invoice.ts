@@ -32,7 +32,7 @@ export async function purchaseHolding(tx: Tx, invoice: InvoiceKey, seller: Selle
       ...(name ? [{ name: same(name), ...(taxCode ? { OR: [{ taxCode: null }, { taxCode: '' }] } : {}) }] : []),
     ],
   };
-  const bill = await tx.purchaseBill.findFirst({ where: { ...invoiceOf(invoice), isCancelled: false, supplier }, select: { code: true } });
+  const bill = await tx.purchaseBill.findFirst({ where: { ...invoiceOf(invoice), isCancelled: false, isImport: false, supplier }, select: { code: true } });
   if (bill) return bill.code;
   const receipt = await tx.purchaseOrderReceipt.findFirst({ where: { ...invoiceOf(invoice), order: { supplier } }, select: { order: { select: { code: true } } } });
   return receipt?.order.code ?? null;

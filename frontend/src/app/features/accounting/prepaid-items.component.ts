@@ -17,7 +17,7 @@ import { newestFirst } from '../../shared/column-sort';
 import { ToastService } from '../../core/services/toast.service';
 
 function blankForm(): PrepaidItemInput {
-  return { name: '', cost: 0, startDate: isoDay(new Date()), allocationMonths: 12, expenseAccount: '642', fundingAccount: '153' };
+  return { name: '', cost: 0, startDate: isoDay(new Date()), allocationMonths: 12, expenseAccount: '642', fundingAccount: '153', department: '', quantity: 1 };
 }
 
 /** /ke-toan/cong-cu-dung-cu — công cụ dụng cụ & chi phí trả trước (TK 242), phân bổ theo tháng. */
@@ -49,6 +49,14 @@ function blankForm(): PrepaidItemInput {
           <div class="field">
             <label for="cc-cost">Giá trị <span class="required-mark">*</span></label>
             <input id="cc-cost" type="text" appMoney class="num money-field" placeholder="0" [(ngModel)]="form.cost" />
+          </div>
+          <div class="field">
+            <label for="cc-qty">Số lượng</label>
+            <input id="cc-qty" type="number" min="1" class="num" [(ngModel)]="form.quantity" />
+          </div>
+          <div class="field">
+            <label for="cc-dep">Bộ phận sử dụng</label>
+            <input id="cc-dep" type="text" maxlength="120" placeholder="VD: Kho, Cửa hàng" [(ngModel)]="form.department" />
           </div>
           <div class="field">
             <label for="cc-start">Bắt đầu phân bổ</label>
@@ -105,7 +113,10 @@ function blankForm(): PrepaidItemInput {
 
     <ng-template #rowActionsTpl let-i>
       @if (canAllocate && i.status === 'DANG_PHAN_BO') {
-        <button type="button" class="btn row-act-btn" (click)="writeOff(i)">Ghi giảm</button>
+        <span class="row-actions">
+          <button type="button" class="btn row-act-btn" (click)="transfer(i)">Điều chuyển</button>
+          <button type="button" class="btn row-act-btn" (click)="writeOff(i)">Ghi giảm</button>
+        </span>
       }
       @if (canAllocate && i.status === 'DA_GIAM') {
         <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="undo(i)">Huỷ ghi giảm</button>
@@ -134,6 +145,8 @@ export class AccountingPrepaidItemsComponent {
   readonly columns: DataTableColumn<PrepaidItemView>[] = [
     { key: 'code', label: 'Mã', copy: true },
     { key: 'name', label: 'Tên' },
+    { key: 'department', label: 'Bộ phận', format: (i) => i.department ?? '' },
+    { key: 'quantity', label: 'SL', align: 'right', format: (i) => String(i.quantity) },
     { key: 'cost', label: 'Giá trị', align: 'right', format: (i) => formatVnd(i.cost) },
     { key: 'startDate', label: 'Bắt đầu', format: (i) => formatDay(i.startDate), mono: true },
     { key: 'allocationMonths', label: 'Số tháng', align: 'right', format: (i) => String(i.allocationMonths) },
@@ -155,11 +168,30 @@ export class AccountingPrepaidItemsComponent {
   async save() {
     this.toast.clear(); this.saving.set(true);
     try {
-      await this.svc.createPrepaid({ ...this.form, cost: Number(this.form.cost), allocationMonths: Number(this.form.allocationMonths) });
+      await this.svc.createPrepaid({ ...this.form, cost: Number(this.form.cost), allocationMonths: Number(this.form.allocationMonths), quantity: Number(this.form.quantity) || 1, department: this.form.department?.trim() || undefined });
       this.toast.success('Đã thêm công cụ dụng cụ.'); this.showForm.set(false); this.form = blankForm();
       await this.load();
     } catch (e) { this.toast.error(errorText(e)); }
     finally { this.saving.set(false); }
+  }
+
+  async transfer(i: PrepaidItemView) {
+    const today = isoDay(new Date());
+    const done = await this.dialogs.form({
+      title: `Điều chuyển ${i.code} ${i.name}`,
+      message: `Đang ở ${i.department ?? 'bộ phận chưa ghi'}, phân bổ vào TK ${i.expenseAccount}. Phân bổ từ tháng điều chuyển vào TK mới; không có bút toán.`,
+      confirmLabel: 'Điều chuyển', tone: 'primary',
+      fields: [
+        { key: 'date', label: 'Ngày điều chuyển', type: 'date', required: true, value: today, max: today },
+        { key: 'toDepartment', label: 'Bộ phận mới', required: true, maxLength: 120, placeholder: 'VD: Xưởng, Cửa hàng' },
+        { key: 'toAccount', label: 'TK chi phí', value: i.expenseAccount, maxLength: 10, hint: '642 quản lý, 641 bán hàng, 154 sản xuất.' },
+        { key: 'reason', label: 'Lý do', type: 'textarea', placeholder: 'Không bắt buộc', maxLength: 300 },
+      ],
+      run: (v) => this.svc.transferAsset({ assetId: i.id, date: v['date'], toDepartment: v['toDepartment'], toAccount: v['toAccount'] || undefined, reason: v['reason'] || undefined }, 'tool'),
+    });
+    if (!done) return;
+    this.toast.success(`Đã điều chuyển ${i.code} sang ${done['toDepartment']}.`);
+    await this.load();
   }
 
   async writeOff(i: PrepaidItemView) {

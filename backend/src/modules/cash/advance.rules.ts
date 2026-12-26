@@ -9,6 +9,13 @@ export const SYSTEM_CATEGORY = {
   incomeTax: { code: 'CHI_THUE_TNCN', name: 'Nộp thuế TNCN', kind: 'CHI', account: '3335', sortOrder: 22 },
   fxGain: { code: 'THU_DGL_NGOAI_TE', name: 'Đánh giá lại ngoại tệ tăng', kind: 'THU', account: '413', sortOrder: 23 },
   fxLoss: { code: 'CHI_DGL_NGOAI_TE', name: 'Đánh giá lại ngoại tệ giảm', kind: 'CHI', account: '413', sortOrder: 24 },
+  loanIn: { code: 'THU_VAY', name: 'Nhận tiền vay', kind: 'THU', account: '341', sortOrder: 25 },
+  loanPrincipal: { code: 'CHI_TRA_GOC', name: 'Trả nợ gốc vay', kind: 'CHI', account: '341', sortOrder: 26 },
+  loanInterest: { code: 'CHI_LAI_VAY', name: 'Trả lãi vay', kind: 'CHI', account: '635', sortOrder: 27 },
+  deferredIn: { code: 'THU_NHAN_TRUOC', name: 'Thu doanh thu nhận trước', kind: 'THU', account: '3387', sortOrder: 28 },
+  deferredBack: { code: 'CHI_NHAN_TRUOC', name: 'Hoàn doanh thu nhận trước', kind: 'CHI', account: '3387', sortOrder: 29 },
+  importDuty: { code: 'CHI_THUE_NK', name: 'Nộp thuế nhập khẩu', kind: 'CHI', account: '3333', sortOrder: 30 },
+  importVat: { code: 'CHI_GTGT_NK', name: 'Nộp thuế GTGT hàng nhập khẩu', kind: 'CHI', account: '33312', sortOrder: 31 },
   disposal: { code: 'THU_THANH_LY', name: 'Thu thanh lý tài sản cố định', kind: 'THU', account: '711', sortOrder: 14 },
 } as const;
 export type SystemCategory = keyof typeof SYSTEM_CATEGORY;

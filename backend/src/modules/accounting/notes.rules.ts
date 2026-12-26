@@ -44,6 +44,7 @@ const total = (rows: NoteRow[], label = 'Cộng'): NoteRow => ({
 });
 const TAXES: [string, string][] = [
   ['3331', 'Thuế giá trị gia tăng'],
+  ['3333', 'Thuế xuất, nhập khẩu'],
   ['3334', 'Thuế thu nhập doanh nghiệp'],
   ['3335', 'Thuế thu nhập cá nhân'],
 ];
@@ -112,6 +113,7 @@ export function buildNotes(i: NotesInput): { balance: NoteTable[]; income: NoteT
     ['Bảo hiểm y tế', (p) => credit(p, '3384')],
     ['Bảo hiểm thất nghiệp', (p) => credit(p, '3385')],
     ['Tài sản thừa chờ giải quyết', (p) => credit(p, '3381')],
+    ['Doanh thu chưa thực hiện', (p) => credit(p, '3387')],
   ]);
 
   // Vốn chủ sở hữu: số đầu năm, tăng, giảm, cuối năm (tăng/giảm là chênh lệch cuối − đầu).

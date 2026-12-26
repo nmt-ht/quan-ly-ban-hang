@@ -2,7 +2,7 @@ import {
   BadRequestException, Body, ConflictException, Controller, Get, HttpCode, HttpStatus, Injectable, NotFoundException, Param, Post, Query, UseGuards,
 } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsIn, IsNumber, IsOptional, IsPositive, Matches, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsIn, IsNumber, IsOptional, IsPositive, Matches, Min, ValidateNested } from 'class-validator';
 import { Prisma } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
@@ -45,6 +45,20 @@ export class PurchaseBillDto extends SupplierInvoiceDto {
   lines!: PurchaseBillLineDto[];
 }
 
+/** Tờ khai hàng nhập khẩu của một đơn mua. */
+export class ImportDeclarationDto {
+  @Text(60) purchaseOrderId!: string;
+  @Matches(DAY, { message: 'Ngày phải có dạng YYYY-MM-DD' }) date!: string;
+  @Text(30) declarationNo!: string;
+  @IsNumber() @IsPositive({ message: 'Trị giá tính thuế phải lớn hơn 0' }) customsValue!: number;
+  @IsNumber() @Min(0, { message: 'Thuế nhập khẩu không được âm' }) duty!: number;
+  @IsNumber() @IsIn(VAT_RATES, { message: 'Thuế suất phải là 0, 5, 8 hoặc 10' }) vatRate!: number;
+  /** Bỏ trống = (trị giá tính thuế + thuế nhập khẩu) × thuế suất. */
+  @IsOptional() @IsNumber() @Min(0, { message: 'Thuế GTGT không được âm' }) vat?: number;
+  @IsOptional() @IsIn(['GIA_TRI', 'SO_LUONG'], { message: 'Phân bổ theo giá trị hoặc số lượng' }) allocationBasis?: AllocationBasis;
+  @OptionalText(300) description?: string;
+}
+
 export class CancelBillDto {
   @OptionalText(300) reason?: string;
 }
@@ -54,6 +68,8 @@ const INCLUDE = {
   supplier: { select: { code: true, name: true } },
   purchaseOrder: { select: { code: true } },
   allocations: true,
+  dutyVoucher: { select: { code: true } },
+  vatVoucher: { select: { code: true } },
 } as const satisfies Prisma.PurchaseBillInclude;
 type Row = Prisma.PurchaseBillGetPayload<{ include: typeof INCLUDE }>;
 
@@ -63,6 +79,7 @@ export function billToApi(b: Row) {
     date: toDay(b.date)!, description: b.description, invoiceSeries: b.invoiceSeries, invoiceNo: b.invoiceNo, invoiceDate: toDay(b.invoiceDate),
     taxable: b.taxable.toNumber(), vat: b.vat.toNumber(), total: b.total.toNumber(),
     isCancelled: b.isCancelled, cancelReason: b.cancelReason,
+    isImport: b.isImport, customsValue: b.customsValue?.toNumber() ?? null, importVatRate: b.importVatRate?.toNumber() ?? null, dutyVoucherCode: b.dutyVoucher?.code ?? null, vatVoucherCode: b.vatVoucher?.code ?? null,
     purchaseOrderId: b.purchaseOrderId, purchaseOrderCode: b.purchaseOrder?.code ?? null, allocationBasis: b.allocationBasis,
     allocations: b.allocations.map((a) => ({ productId: a.productId, amount: a.amount.toNumber(), toStock: a.toStock.toNumber(), toCogs: a.toCogs.toNumber() })),
     lines: b.lines.map((l) => ({ id: l.id, accountCode: l.accountCode, description: l.description, amount: l.amount.toNumber(), vatRate: l.vatRate.toNumber() })),
@@ -79,6 +96,17 @@ interface Allocation {
   /** Số lượng (ĐVT chính) đang tồn nhận phần toStock; lúc huỷ so với tồn hiện tại. */
   stocked: number;
   avgAfter: number;
+}
+
+/** Chi phí mua hàng ghi Nợ: 156 / 155 phần hàng còn trong kho, 632 phần của hàng đã bán. */
+function landedDebits(allocations: Allocation[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const a of allocations) {
+    const stock = a.type === 'THANH_PHAM' ? '155' : '156';
+    if (a.toStock) out.set(stock, (out.get(stock) ?? 0) + a.toStock);
+    if (a.toCogs) out.set('632', (out.get('632') ?? 0) + a.toCogs);
+  }
+  return out;
 }
 
 /** Tổng chưa thuế, thuế và tổng thanh toán của các dòng (thuế làm tròn từng dòng, như hoá đơn). */
@@ -129,7 +157,7 @@ export class PurchaseBillsService {
       const { series, no, date: invoiceDate } = cleanSupplierInvoice(dto);
       if (no) {
         // Cùng một hoá đơn của cùng NCC không ghi hai lần (kê khai trùng làm khấu trừ thuế hai lần).
-        const dup = await tx.purchaseBill.findFirst({ where: { supplierId: dto.supplierId, invoiceSeries: series, invoiceNo: no, isCancelled: false }, select: { code: true } });
+        const dup = await tx.purchaseBill.findFirst({ where: { isImport: false, supplierId: dto.supplierId, invoiceSeries: series, invoiceNo: no, isCancelled: false }, select: { code: true } });
         if (dup) throw new ConflictException(`Hoá đơn ${series ?? ''} ${no} của ${supplier.name} đã ghi ở ${dup.code}.`.replace('  ', ' '));
         await assertNotOnAdvance(tx, { series, no }, dto.supplierId);
       }
@@ -172,11 +200,7 @@ export class PurchaseBillsService {
       if (await this.ledger.isLedgerActive(tx, day)) {
         const byAccount = new Map<string, number>();
         for (const l of dto.lines.filter((x) => x.accountCode !== GIA_NHAP)) byAccount.set(l.accountCode, (byAccount.get(l.accountCode) ?? 0) + Math.round(l.amount));
-        for (const a of allocations) {
-          const stock = a.type === 'THANH_PHAM' ? '155' : '156';
-          if (a.toStock) byAccount.set(stock, (byAccount.get(stock) ?? 0) + a.toStock);
-          if (a.toCogs) byAccount.set('632', (byAccount.get('632') ?? 0) + a.toCogs);
-        }
+        for (const [account, amount] of landedDebits(allocations)) byAccount.set(account, (byAccount.get(account) ?? 0) + amount);
         const lines: LedgerLineInput[] = [...byAccount].map(([accountCode, debit]) => ({ accountCode, debit }));
         if (vat) lines.push({ accountCode: '133', debit: vat });
         lines.push({ accountCode: '331', credit: total, partnerType: 'NHA_CUNG_CAP', supplierId: dto.supplierId });
@@ -189,6 +213,48 @@ export class PurchaseBillsService {
         action: 'purchase_bill.create', entityType: 'PurchaseBill', entityId: bill.id, entityCode: code,
         summary: `Hoá đơn mua hàng ${code} · ${supplier.code} ${supplier.name} · ${vnd(total)} (thuế ${vnd(vat)})${no ? ` · HĐ ${series ?? ''} ${no}`.replace('  ', ' ') : ''}`,
         related: [supplier.code],
+      });
+      return billToApi(bill);
+    });
+  }
+
+  /**
+   * Tờ khai hàng nhập khẩu (TNK…): thuế nhập khẩu vào giá nhập của hàng đã nhận, thuế GTGT hàng nhập khẩu được khấu trừ. Cả hai nợ ngân sách:
+   * Nợ 156/155/632 / Có 3333, Nợ 133 / Có 33312. Nộp thuế ở ImportTaxPaymentsService.
+   */
+  async declareImport(dto: ImportDeclarationDto, user: AuthUser) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.purchaseOrder.findUnique({ where: { id: dto.purchaseOrderId }, select: { code: true, status: true, supplierId: true, supplier: { select: { code: true, name: true } } } });
+      if (!order) throw new BadRequestException('Chọn đơn mua hàng của tờ khai.');
+      if (order.status === 'HUY') throw new BadRequestException(`Đơn ${order.code} đã huỷ.`);
+      const day = await documentDay(tx, dto.date, 'Tờ khai nhập khẩu');
+      const duty = Math.round(dto.duty), vat = Math.round(dto.vat ?? ((Math.round(dto.customsValue) + duty) * dto.vatRate) / 100);
+      if (duty + vat <= 0) throw new BadRequestException('Tờ khai không có thuế nhập khẩu và thuế GTGT thì không cần ghi.');
+      if (vat && !dto.vatRate) throw new BadRequestException('Chọn thuế suất của thuế GTGT hàng nhập khẩu.');
+      const dup = await tx.purchaseBill.findFirst({ where: { isImport: true, isCancelled: false, invoiceNo: { equals: dto.declarationNo, mode: 'insensitive' } }, select: { code: true } });
+      if (dup) throw new ConflictException(`Tờ khai ${dto.declarationNo} đã ghi ở ${dup.code}.`);
+      const basis = dto.allocationBasis ?? 'GIA_TRI', allocations = duty ? await this.allocate(tx, dto.purchaseOrderId, duty, basis) : [];
+      const code = await this.sequences.nextCode('TNK', tx);
+      const bill = await tx.purchaseBill.create({
+        data: {
+          code, isImport: true, supplierId: order.supplierId, date: fromDay(day)!, description: dto.description ?? null, invoiceNo: dto.declarationNo, invoiceDate: fromDay(day),
+          customsValue: Math.round(dto.customsValue), importVatRate: dto.vatRate, taxable: duty, vat, total: duty + vat, createdById: user.id, purchaseOrderId: dto.purchaseOrderId, allocationBasis: duty ? basis : null,
+          lines: duty ? { create: [{ accountCode: GIA_NHAP, description: `Thuế nhập khẩu, tờ khai ${dto.declarationNo}`, amount: duty, vatRate: 0, sortOrder: 0 }] } : undefined,
+          allocations: { create: allocations.map((a) => ({ productId: a.productId, amount: a.amount, toStock: a.toStock, toCogs: a.toCogs, stockedQuantity: a.stocked })) },
+        },
+        include: INCLUDE,
+      });
+      for (const a of allocations) await tx.product.update({ where: { id: a.productId }, data: { avgCost: a.avgAfter } });
+      if (await this.ledger.isLedgerActive(tx, day)) {
+        const lines: LedgerLineInput[] = [...landedDebits(allocations)].map(([accountCode, debit]) => ({ accountCode, debit }));
+        lines.push({ accountCode: '133', debit: vat }, { accountCode: '3333', credit: duty }, { accountCode: '33312', credit: vat });
+        await this.ledger.postEntry(tx, {
+          date: day, source: 'PURCHASE_BILL', refType: 'PurchaseBill', refId: bill.id, createdById: user.id, description: `Thuế hàng nhập khẩu ${code}, tờ khai ${dto.declarationNo} · đơn ${order.code}`, lines,
+        });
+      }
+      await this.audit.log(tx, {
+        action: 'purchase_bill.import', entityType: 'PurchaseBill', entityId: bill.id, entityCode: code, related: [order.code, order.supplier.code],
+        summary: `Tờ khai nhập khẩu ${code} · số ${dto.declarationNo} · đơn ${order.code} ${order.supplier.name}: thuế nhập khẩu ${vnd(duty)}, thuế GTGT ${vnd(vat)}`,
       });
       return billToApi(bill);
     });
@@ -276,10 +342,12 @@ export class PurchaseBillsService {
       if (!b) throw new NotFoundException('Không tìm thấy hoá đơn mua hàng.');
       if (b.isCancelled) throw new BadRequestException(`${b.code} đã huỷ rồi.`);
       await assertOpenPeriod(tx, b.date, `Huỷ ${b.code}:`);
+      const paid = [b.dutyVoucher?.code, b.vatVoucher?.code].filter(Boolean);
+      if (paid.length) throw new BadRequestException(`${b.code} đã nộp thuế bằng phiếu ${paid.join(', ')} — huỷ lần nộp đó trước.`);
       // Phiếu chi đã chọn tay đối trừ hoá đơn này thì phải huỷ phiếu chi trước, nếu không công nợ lệch.
       const used = await tx.cashAllocation.findFirst({ where: { ref: b.code, voucher: { isCancelled: false } }, select: { voucher: { select: { code: true } } } });
       if (used) throw new BadRequestException(`${b.code} đã được đối trừ bằng phiếu ${used.voucher.code} — huỷ phiếu đó trước.`);
-      const reversed = await this.ledger.reverseEntriesFor(tx, 'PurchaseBill', b.id, { date: toDay(b.date)!, createdById: user.id, description: `Huỷ hoá đơn mua hàng ${b.code}` });
+      const reversed = await this.ledger.reverseEntriesFor(tx, 'PurchaseBill', b.id, { date: toDay(b.date)!, createdById: user.id, description: `Huỷ ${b.isImport ? 'tờ khai nhập khẩu' : 'hoá đơn mua hàng'} ${b.code}` });
       // Tháng của hoá đơn đã tính giá xuất kho cuối kỳ thì kết quả đó không còn đúng: bỏ đi, tháng hiện "cần tính lại".
       await tx.purchaseCostAllocation.updateMany({ where: { billId: b.id }, data: { costedValue: null } });
       // Chi phí mua hàng đã cộng vào giá bình quân thì trả lại phần của hàng còn tồn; phần của hàng đã bán thì giảm giá vốn.
@@ -296,7 +364,7 @@ export class PurchaseBillsService {
       const out = await tx.purchaseBill.update({ where: { id }, data: { isCancelled: true, cancelReason: reason ?? null, cancelledAt: new Date() }, include: INCLUDE });
       await this.audit.log(tx, {
         action: 'purchase_bill.cancel', entityType: 'PurchaseBill', entityId: b.id, entityCode: b.code,
-        summary: `Huỷ hoá đơn mua hàng ${b.code} (${vnd(b.total.toNumber())} bỏ khỏi công nợ phải trả)${reason ? `: ${reason}` : ''}`,
+        summary: `${b.isImport ? `Huỷ tờ khai nhập khẩu ${b.code} (thuế ${vnd(b.total.toNumber())})` : `Huỷ hoá đơn mua hàng ${b.code} (${vnd(b.total.toNumber())} bỏ khỏi công nợ phải trả)`}${reason ? `: ${reason}` : ''}`,
         related: [b.supplier.code],
       });
       return billToApi(out);
@@ -327,6 +395,12 @@ export class PurchaseBillsController {
   @Post()
   create(@Body() dto: PurchaseBillDto, @CurrentUser() user: AuthUser) {
     return this.bills.create(dto, user);
+  }
+
+  @RequirePermissions('purchase.create')
+  @Post('import')
+  declareImport(@Body() dto: ImportDeclarationDto, @CurrentUser() user: AuthUser) {
+    return this.bills.declareImport(dto, user);
   }
 
   @RequirePermissions('purchase.cancel')

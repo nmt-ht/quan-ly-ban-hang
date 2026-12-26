@@ -16,8 +16,8 @@ const KINDS: AccountKind[] = ['TAI_SAN', 'NO_PHAI_TRA', 'VON_CSH', 'DOANH_THU', 
 const SIDES: NormalSide[] = ['NO', 'CO'];
 /** TK chuẩn mà phần mềm tự ghi sổ (bán hàng, mua hàng, kho, lương, thuế, kết chuyển): không cho ngừng dùng. */
 const AUTO_POSTED = new Set([
-  '111', '112', '113', '131', '133', '1381', '141', '154', '155', '156', '211', '214', '242', '331', '3331', '3334', '3335', '334',
-  '3381', '3382', '3383', '3384', '3385', '413', '421', '511', '5211', '5213', '632', '635', '642', '711', '811', '821', '911',
+  '111', '112', '113', '131', '133', '1381', '141', '154', '155', '156', '211', '214', '242', '331', '3331', '33312', '3333', '3334', '3335', '334', '341',
+  '3381', '3382', '3383', '3384', '3385', '3387', '413', '421', '511', '5211', '5213', '632', '635', '642', '711', '811', '821', '911',
 ]);
 const ACCOUNT_FIELDS = { name: 'Tên', kind: 'Loại', normalSide: 'Dư thường', parentCode: 'TK cha', isDetail: 'Chi tiết' };
 
@@ -60,20 +60,24 @@ export class AccountsService {
       db.prepaidItem.count({ where: { OR: [{ expenseAccount: code }, { fundingAccount: code }] } }),
       db.productionCost.count({ where: { creditAccount: code } }),
       db.advanceSettlementLine.count({ where: { accountCode: code } }),
+      db.deferredRevenue.count({ where: { revenueAccount: code } }),
+      db.budgetLine.count({ where: { accountCode: code } }),
     ]);
     return counts.reduce((s, n) => s + n, 0);
   }
 
   /** Nơi còn dùng số hiệu TK cho các lần ghi sổ SẮP TỚI (khác defaultRefs: chứng từ đã ghi xong không tính). */
   private async upcomingUses(code: string): Promise<string[]> {
-    const [categories, assets, prepaid] = await Promise.all([
+    const [categories, assets, prepaid, deferred] = await Promise.all([
       this.prisma.cashCategory.findMany({ where: { defaultAccountCode: code, isActive: true }, select: { name: true } }),
       this.prisma.fixedAsset.findMany({ where: { expenseAccount: code, status: 'DANG_DUNG' }, select: { code: true } }),
       this.prisma.prepaidItem.findMany({ where: { expenseAccount: code, status: 'DANG_PHAN_BO' }, select: { code: true } }),
+      this.prisma.deferredRevenue.findMany({ where: { revenueAccount: code, status: 'DANG_PHAN_BO', isCancelled: false }, select: { code: true } }),
     ]);
     const list = (label: string, xs: string[]) => (xs.length ? [`${label} ${xs.slice(0, 3).join(', ')}${xs.length > 3 ? ` và ${xs.length - 3} mục khác` : ''}`] : []);
     return [
       ...list('khoản mục thu chi', categories.map((c) => c.name)), ...list('tài sản cố định', assets.map((a) => a.code)), ...list('công cụ dụng cụ', prepaid.map((p) => p.code)),
+      ...list('doanh thu nhận trước', deferred.map((d) => d.code)),
     ];
   }
 

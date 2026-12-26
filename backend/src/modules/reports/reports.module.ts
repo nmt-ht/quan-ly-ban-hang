@@ -13,6 +13,9 @@ import { CashVouchersModule } from '../cash/cash-vouchers.module.js';
 import { PurchasingModule } from '../purchasing/purchasing.module.js';
 import { SalesModule } from '../sales/sales.module.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
+import { AccountingModule } from '../accounting/accounting.module.js';
+import { BudgetService } from '../accounting/budget.js';
+import { loanShape, principalAt, principalMoves } from '../accounting/loan.rules.js';
 import { DeliveryModule } from '../delivery/delivery.module.js';
 import { ReceivablesService } from '../sales/receivables.service.js';
 import { PayablesService } from '../purchasing/payables.service.js';
@@ -98,12 +101,13 @@ export class AlertsService {
     private readonly receivables: ReceivablesService,
     private readonly payables: PayablesService,
     private readonly cashAccounts: CashAccountsService,
+    private readonly budget: BudgetService,
   ) {}
 
   async list(user: AuthUser) {
     const can = (p: string) => user.permissions.includes(p);
     const today = isoDay();
-    const [lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts] = await Promise.all([
+    const [lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget] = await Promise.all([
       can('order.view') ? this.sales.lateOrderCount(user, today) : null,
       can('debt.view') ? Promise.all([this.receivables.rows(today), this.payables.rows(today)]).then(([receivables, payables]) => ({ receivables, payables })) : null,
       can('voucher.view') ? this.cashAccounts.findAll() : null,
@@ -112,8 +116,16 @@ export class AlertsService {
       can('quote.view') ? this.openQuotes(user) : null,
       can('einvoice.view') ? this.uninvoiced(user, today) : null,
       can('contract.view') ? this.openContracts(user) : null,
+      can('accounting.view') ? this.loans(today) : null,
+      can('accounting.view') ? this.budget.alert() : null,
     ]);
-    return alerts({ today, lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts });
+    return alerts({ today, lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget });
+  }
+
+  /** Dư gốc hôm nay của các khế ước vay còn hiệu lực. */
+  private async loans(today: string) {
+    const rows = await this.prisma.loan.findMany({ where: { isCancelled: false }, include: { entries: true } });
+    return rows.map((l) => { const shape = loanShape(l); return { dueDate: shape.dueDate, balance: principalAt(principalMoves(shape), today) }; }).filter((l) => l.balance > 0);
   }
 
   /**
@@ -216,7 +228,7 @@ export class ReportsController {
 @Module({
   imports: [
     ProductsModule, LookupsModule, CustomersModule, SuppliersModule, VehiclesModule, CashCatalogModule, CashVouchersModule,
-    PurchasingModule, SalesModule, InventoryModule, DeliveryModule,
+    PurchasingModule, SalesModule, InventoryModule, DeliveryModule, AccountingModule,
   ],
   controllers: [ReportsController],
   providers: [ReportDataService, ReportsService, AlertsService],
