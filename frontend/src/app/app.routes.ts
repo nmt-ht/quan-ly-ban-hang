@@ -15,6 +15,12 @@ export const routes: Routes = [
     loadComponent: () => import('./features/platform/platform.component').then((m) => m.PlatformComponent),
   },
   {
+    // Khách mở link theo dõi đơn: không đăng nhập, ngoài khung phần mềm.
+    path: 'theo-doi/:token',
+    title: 'Theo dõi đơn hàng',
+    loadComponent: () => import('./features/tracking/order-tracking.component').then((m) => m.OrderTrackingComponent),
+  },
+  {
     path: 'doi-mat-khau',
     canActivate: [signedInGuard],
     loadComponent: () => import('./features/auth/change-password/change-password.component').then((m) => m.ChangePasswordComponent),

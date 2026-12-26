@@ -60,14 +60,16 @@ export class ToolCountsService {
     if (!DAY.test(date) || date > vnDay()) throw new BadRequestException('Chọn ngày kiểm kê không sau hôm nay.');
     const on = fromDay(date)!;
     const items = await db.prepaidItem.findMany({
-      where: { startDate: { lte: on }, NOT: { writeOffs: { some: { isCancelled: false, date: { lte: on } } } } }, orderBy: { code: 'asc' },
-      include: { transfers: { where: { isCancelled: false }, orderBy: TRANSFER_ORDER }, allocations: { where: { period: { gte: date.slice(0, 7) } }, select: { period: true, amount: true } } },
+      where: { startDate: { lte: on }, NOT: { writeOffs: { some: { isCancelled: false, quantity: null, date: { lte: on } } } } }, orderBy: { code: 'asc' },
+      include: { transfers: { where: { isCancelled: false }, orderBy: TRANSFER_ORDER }, allocations: { where: { period: { gte: date.slice(0, 7) } }, select: { period: true, amount: true } }, writeOffs: { where: { isCancelled: false, quantity: { not: null }, date: { gt: on } } } },
     });
     return items.map((i) => {
       // Phân bổ hạch toán vào ngày cuối tháng: tháng nào kết thúc sau ngày kiểm kê thì chưa có trên sổ ngày đó.
       const later = i.allocations.filter((a) => lastDay(a.period) > date).reduce((s, a) => s + a.amount.toNumber(), 0);
-      const cost = i.cost.toNumber(), accumulated = i.allocated.toNumber() - later;
-      return { assetId: i.id, code: i.code, name: i.name, department: placeAt(i, i.transfers, date).department, quantity: i.quantity, cost, accumulated, remaining: cost - accumulated };
+      // Ghi giảm một phần sau ngày kiểm kê thì ngày đó vẫn còn đủ: cộng lại.
+      const back = (f: (w: (typeof i.writeOffs)[number]) => number) => i.writeOffs.reduce((s, w) => s + f(w), 0);
+      const cost = i.cost.toNumber() + back((w) => w.costOff.toNumber()), accumulated = i.allocated.toNumber() + back((w) => w.allocatedOff.toNumber()) - later;
+      return { assetId: i.id, code: i.code, name: i.name, department: placeAt(i, i.transfers, date).department, quantity: i.quantity + back((w) => w.quantity!), cost, accumulated, remaining: cost - accumulated };
     });
   }
 

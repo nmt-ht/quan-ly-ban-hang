@@ -285,6 +285,7 @@
         <button type="button" role="tab" [attr.aria-selected]="tab() === 'pxk'" (click)="tab.set('pxk')">
           Phiếu xuất kho @if (exportVouchers().length) { <span class="tab-count num">{{ exportVouchers().length }}</span> }
         </button>
+        <button type="button" role="tab" [attr.aria-selected]="tab() === 'giao'" (click)="tab.set('giao')">Giao hàng</button>
         @if (returns().length || allowances().length) {
           <button type="button" role="tab" [attr.aria-selected]="tab() === 'tra-hang'" (click)="tab.set('tra-hang')">
             Trả hàng, giảm giá <span class="tab-count num">{{ activeReturns() + activeAllowances() }}</span>
@@ -846,6 +847,9 @@
             }
           </div>
         </section>
+      }
+      @case ('giao') {
+        @if (order(); as o) { <app-order-delivery [orderId]="o.id" [cancelled]="o.status === 'HUY'" /> }
       }
       @case ('nhat-ky') {
         @if (order(); as o) {

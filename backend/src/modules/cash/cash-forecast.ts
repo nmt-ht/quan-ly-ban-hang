@@ -15,7 +15,7 @@ import { ReceivablesService } from '../sales/receivables.service.js';
 import { PayablesService } from '../purchasing/payables.service.js';
 import { cashBalances } from './cash-catalog.module.js';
 import { loanShape, principalAt, principalMoves } from '../accounting/loan.rules.js';
-import { ForecastItem, ForecastStep, buildForecast, occurrences, payableItems, receivableItems } from './cash-forecast.rules.js';
+import { ForecastItem, ForecastStep, buildForecast, interestPlan, occurrences, payableItems, receivableItems } from './cash-forecast.rules.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const STEPS: ForecastStep[] = ['day', 'week', 'month'];
@@ -75,10 +75,12 @@ export class CashForecastService {
         items.push({ date, group: 'KHAC', amount, basis: 'TU_NHAP', ref: '', name: o.description });
       }
     }
-    // Gốc vay còn nợ phải trả vào ngày đáo hạn; đã quá hạn thì coi như phải trả hôm nay. Lãi định kỳ thì người dùng tự nhập (lịch trả tuỳ hợp đồng).
+    // Gốc vay còn nợ phải trả vào ngày đáo hạn; đã quá hạn thì coi như phải trả hôm nay. Lãi theo ngày trả lãi của khế ước.
     for (const l of loans) {
       const shape = loanShape(l), balance = principalAt(principalMoves(shape), today);
       if (balance > 0) items.push({ date: shape.dueDate < today ? today : shape.dueDate, group: 'KHAC', amount: -balance, basis: shape.dueDate < today ? 'QUA_HAN' : 'HAN', ref: l.code, name: `Trả gốc vay ${l.lender}` });
+      const terms = { rate: l.annualRate.toNumber(), basis: l.dayBasis, interestDay: l.interestDay };
+      for (const i of interestPlan(shape, terms, today, to)) items.push({ date: i.date, group: 'KHAC', amount: -i.amount, basis: shape.dueDate < today ? 'QUA_HAN' : 'HAN', ref: l.code, name: `Trả lãi vay ${l.lender}` });
     }
     const opening = balances.reduce((s, a) => s + a.balance, 0);
     return {

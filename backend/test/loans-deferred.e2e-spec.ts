@@ -1,7 +1,7 @@
 // Khế ước vay (TK 341) và doanh thu nhận trước (TK 3387). Database riêng nt_qa_loans, năm 2019.
 import { QaApp, openQaApp } from './qa-app.js';
 
-interface LoanView { id: string; code: string; state: string; balance: number; repaid: number; interestPaid: number; entries: { id: string; isCancelled: boolean; voucherCode?: string; interestVoucherCode?: string; balance?: number }[] }
+interface LoanView { id: string; code: string; state: string; balance: number; repaid: number; interestPaid: number; accruedUnpaid?: number; accruals?: object[]; entries: { id: string; isCancelled: boolean; voucherCode?: string; interestVoucherCode?: string; balance?: number }[] }
 interface DeferredView { id: string; code: string; recognized: number; remaining: number; status: string; voucherCode: string; entries: { period: string; amount: number }[]; ended: { amount: number; vat: number | null; voucherCode: string | null } | null }
 
 describe('Khế ước vay và doanh thu nhận trước (e2e)', () => {
@@ -102,6 +102,39 @@ describe('Khế ước vay và doanh thu nhận trước (e2e)', () => {
       expect(forecast.items.find((i) => i.ref === old.code)).toMatchObject({ amount: -36_500_000, basis: 'QUA_HAN' });
       await post(`accounting/loans/${old.id}/cancel`, { reason: 'khai nhầm' }).expect(200);
       expect((await refresh()).state).toBe('QUA_HAN');
+    });
+
+    it('trích lãi cuối tháng: Nợ 635 / Có 335, theo thứ tự tháng, lần trả lãi sau xoá số đã trích', async () => {
+      const accrue = (period: string) => post('accounting/loans/accrue', { period });
+      const undo = (period: string) => post('accounting/loans/accrue/undo', { period });
+      const pay = (date: string, interest: number) => post(`accounting/loans/${loan.id}/payments`, { date, accountId: bank, interest });
+      await qa.sale.post('/api/accounting/loans/accrue', { period: '2019-02' }).expect(403);
+      expect((await accrue('2019-02').expect(200)).body).toEqual({ period: '2019-02', total: 1_534_247, count: 1 }); // 28 ngày × 200 triệu × 10%
+      await accrue('2019-02').expect(400);
+      expect((await accrue('2019-03').expect(200)).body.total).toBe(1_698_630);
+      await accrue('2019-01').expect(400);
+      expect([await net('335'), await net('635')]).toEqual([-3_232_877, 6_232_877]);
+      expect(await refresh()).toMatchObject({ accruedUnpaid: 3_232_877, accruals: [{ period: '2019-02', from: '2019-01-31', to: '2019-02-28' }, { period: '2019-03' }] });
+      await pay('2019-03-15', 1_000_000).expect(400); // chen vào khoảng đã trích
+
+      await pay('2019-04-10', 3_780_822).expect(201); // 69 ngày
+      expect([await net('335'), await net('635')]).toEqual([0, 6_780_822]);
+      expect(await qa.net('635', '2019-04-01', '2019-04-30')).toBe(547_945); // tháng 4 chỉ chịu 10 ngày
+      expect((await refresh()).accruedUnpaid).toBe(0);
+      const b02 = await get<{ lines: { code: string; amount: number | null; prior: number | null }[] }>('accounting/statements/income-statement?from=2019-01-01&to=2019-12-31');
+      expect([line(b02.lines, '22').amount, line(b02.lines, '23').amount]).toEqual([6_780_822, 6_780_822]);
+      await undo('2019-03').expect(400); // đã trả phần này
+      await post(`accounting/loans/entries/${loan.entries.at(-1)!.id}/cancel`, { reason: 'nhầm' }).expect(200);
+      expect([await net('335'), await net('635')]).toEqual([-3_232_877, 6_232_877]);
+      expect(await get('accounting/statements/financial-position?date=2019-03-31')).toMatchObject({ balanced: true, unmapped: [] });
+
+      const entry = await qa.prisma.journalEntry.findFirstOrThrow({ where: { refType: 'LoanAccrual' } });
+      await post(`accounting/journal/${entry.id}/reverse`, {}).expect(400);
+      await undo('2019-02').expect(400);
+      await undo('2019-03').expect(200);
+      await undo('2019-02').expect(200);
+      await undo('2019-02').expect(400);
+      expect([await net('335'), await net('635')]).toEqual([0, 3_000_000]);
     });
   });
 

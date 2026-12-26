@@ -72,15 +72,18 @@ export class StatementsService {
     return (await this.prisma.loan.findMany({ where: { isCancelled: false }, include: { entries: true } })).map(loanShape);
   }
 
-  /** Lãi vay trả trong khoảng ngày và đã ghi sổ (TK 635); null khi công ty không dùng khế ước vay. */
+  /** Chi phí lãi vay trong khoảng ngày (TK 635): lãi trả, trừ phần đã trích trước, cộng lãi trích; null khi công ty không dùng khế ước vay. */
   private async loanInterest(from: string, to: string): Promise<number | null> {
     const [used, info] = await Promise.all([
       this.prisma.loan.count({ where: { isCancelled: false } }), this.prisma.companyInfo.findUnique({ where: { id: 1 }, select: { ledgerStartDate: true } }),
     ]);
     if (!used || !info?.ledgerStartDate) return null;
     const start = fromDay(from)!, booked = info.ledgerStartDate > start ? info.ledgerStartDate : start;
-    const s = await this.prisma.loanEntry.aggregate({ where: { isCancelled: false, date: { gte: booked, lt: nextDay(to) } }, _sum: { interest: true } });
-    return num(s._sum.interest);
+    const date = { gte: booked, lt: nextDay(to) };
+    const [paid, accrued] = await Promise.all([
+      this.prisma.loanEntry.aggregate({ where: { isCancelled: false, date }, _sum: { interest: true, accrued: true } }), this.prisma.loanAccrual.aggregate({ where: { date }, _sum: { amount: true } }),
+    ]);
+    return num(paid._sum.interest) - num(paid._sum.accrued) + num(accrued._sum.amount);
   }
 
   /** B01b-DNN tại ngày `date`. */

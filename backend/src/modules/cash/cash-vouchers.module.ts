@@ -143,7 +143,7 @@ export class CashVouchersService {
     if (own === 'deferredIn' || own === 'deferredBack') {
       throw new BadRequestException('Doanh thu nhận trước lập ở Kế toán › Doanh thu nhận trước, không lập bằng phiếu thu chi thường.');
     }
-    if (own === 'importDuty' || own === 'importVat') {
+    if (own === 'importDuty' || own === 'importVat' || own === 'importExcise' || own === 'importEnv') {
       throw new BadRequestException('Nộp thuế hàng nhập khẩu lập ở Mua hàng › Hoá đơn mua dịch vụ (tờ khai nhập khẩu), không lập bằng phiếu thu chi thường.');
     }
     // "Chi lương nhân viên" vẫn lập tay được, cho khoản lương nợ từ trước khi dùng phần mềm.
@@ -247,7 +247,7 @@ export class CashVouchersService {
     const linked = await this.prisma.cashVoucher.findUnique({
       where: { id }, select: { advance: { select: { code: true } }, advanceSettlement: { select: { advance: { select: { code: true } } } }, assetDisposal: { select: { asset: { select: { code: true } } } }, payrollPayment: { select: { id: true } }, revaluationId: true,
         loanEntry: { select: { loan: { select: { code: true } } } }, loanInterest: { select: { loan: { select: { code: true } } } }, deferredRevenue: { select: { code: true } }, deferredRefund: { select: { code: true } },
-        importDuty: { select: { code: true } }, importVat: { select: { code: true } } },
+        importDuty: { select: { code: true } }, importVat: { select: { code: true } }, importExcise: { select: { code: true } }, importEnv: { select: { code: true } } },
     });
     const advance = linked?.advance?.code ?? linked?.advanceSettlement?.advance.code;
     if (advance) throw new BadRequestException(`Phiếu này thuộc tạm ứng ${advance} — huỷ ở màn hình Tạm ứng nhân viên.`);
@@ -258,7 +258,7 @@ export class CashVouchersService {
     if (loan) throw new BadRequestException(`Phiếu này thuộc khế ước vay ${loan} — huỷ ở Kế toán › Khế ước vay.`);
     const deferred = linked?.deferredRevenue?.code ?? linked?.deferredRefund?.code;
     if (deferred) throw new BadRequestException(`Phiếu này thuộc doanh thu nhận trước ${deferred} — huỷ ở Kế toán › Doanh thu nhận trước.`);
-    const declaration = linked?.importDuty?.code ?? linked?.importVat?.code;
+    const declaration = [linked?.importDuty, linked?.importVat, linked?.importExcise, linked?.importEnv].find((d) => d)?.code;
     if (declaration) throw new BadRequestException(`Phiếu này nộp thuế của tờ khai nhập khẩu ${declaration} — huỷ ở Mua hàng › Hoá đơn mua dịch vụ.`);
     return cashToApi(await this.prisma.$transaction((tx) => this.cancelIn(tx, id, reason, user)));
   }

@@ -1,5 +1,5 @@
 /**
- * Lists the files in this doanh nghiệp's R2 folder that no product and no logo points at any more (photo replaced, form closed before
+ * Lists the files in this doanh nghiệp's R2 folder that no product, no delivery photo and no logo points at any more (photo replaced, form closed before
  * saving), and deletes them when asked. Files younger than 7 days are always kept: a form still open may be about to save them.
  *
  *   npm run storage:clean-images            # counts only, deletes nothing
@@ -21,9 +21,9 @@ const storage = new StorageService();
 
 async function main() {
   if (!storage.enabled) throw new Error('Thiếu cấu hình R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_URL.');
-  const files = [...(await storage.list(`${tenant}/products/`)), ...(await storage.list(`${tenant}/logo/`))];
-  const [images, company] = await Promise.all([prisma.productImage.findMany({ select: { url: true } }), prisma.companyInfo.findUnique({ where: { id: 1 }, select: { logo: true } })]);
-  const urls = [...images.map((i) => i.url), company?.logo ?? ''].filter((u) => u.startsWith(`${storage.publicBase}/${tenant}/`));
+  const files = [...(await storage.list(`${tenant}/products/`)), ...(await storage.list(`${tenant}/logo/`)), ...(await storage.list(`${tenant}/proofs/`))];
+  const [images, proofs, company] = await Promise.all([prisma.productImage.findMany({ select: { url: true } }), prisma.deliveryProof.findMany({ where: { NOT: { url: { startsWith: 'data:' } } }, select: { url: true } }), prisma.companyInfo.findUnique({ where: { id: 1 }, select: { logo: true } })]);
+  const urls = [...images.map((i) => i.url), ...proofs.map((p) => p.url), company?.logo ?? ''].filter((u) => u.startsWith(`${storage.publicBase}/${tenant}/`));
   const unused = unusedKeys(files, urls, storage.publicBase, new Date());
   const mb = files.filter((f) => unused.includes(f.key)).reduce((s, f) => s + f.size, 0) / 1_048_576;
   console.log(`Thư mục ${tenant}: ${files.length} file, đang dùng ${urls.length}, không còn dùng ${unused.length} (~${mb.toFixed(1)} MB).`);

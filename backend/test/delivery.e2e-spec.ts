@@ -10,6 +10,7 @@ import { vnDay } from '../src/common/text.js';
 
 const DEMO_PASSWORD = process.env.DEMO_USER_PASSWORD ?? 'demo1234';
 const today = vnDay();
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 describe('Chuyến giao hàng (e2e)', () => {
   let app: INestApplication;
@@ -73,6 +74,7 @@ describe('Chuyến giao hàng (e2e)', () => {
     const codes = (await prisma.salesOrder.findMany({ where: { id: { in: orders } } })).map((o) => o.code);
     await prisma.cashVoucher.deleteMany({ where: { description: { in: codes.map((c) => `Thu tiền ngay đơn ${c}`) } } });
     await prisma.warehouseVoucher.deleteMany({ where: { lines: { some: { productId: { in: products } } } } });
+    await prisma.deliveryProof.deleteMany({ where: { tripId: { in: trips } } });
     await prisma.deliveryTrip.deleteMany({ where: { id: { in: trips } } });
     await prisma.salesOrder.deleteMany({ where: { id: { in: orders } } });
     await prisma.stockLevel.deleteMany({ where: { productId: { in: products } } });
@@ -101,6 +103,12 @@ describe('Chuyến giao hàng (e2e)', () => {
     await manager.put(`/api/delivery-trips/${t.id}/costs`, { fuel: 100000, toll: 20000, other: 0, note: 'E2E' }).expect(200);
 
     await driver.post(`/api/delivery-trips/${t.id}/orders/${o1.id}/confirm`, { lines: [] }).expect(400); // not shipped yet
+    const proof = (orderId: string, body: object = {}) => driver.post(`/api/delivery-trips/${t.id}/orders/${orderId}/proofs`, { dataUrl: PNG, ...body });
+    await proof(o1.id).expect(400); // chưa xuất kho
+    const link = (await manager.post(`/api/sales-orders/${o1.id}/tracking-link`).expect(200)).body.token as string;
+    expect((await manager.post(`/api/sales-orders/${o1.id}/tracking-link`).expect(200)).body.token).toBe(link); // link đã gửi khách vẫn dùng được
+    const track = async () => (await api().get(`/api/tracking/${link}`).expect(200)).body;
+    expect(await track()).toMatchObject({ code: o1.code, onTheWay: [], delivered: [] });
     res = (await storekeeper.post(`/api/delivery-trips/${t.id}/ship`).expect(200)).body;
     expect(res.trip).toMatchObject({ status: 'DA_XUAT_KHO', costs: { fuel: 100000, toll: 20000, other: 0, note: 'E2E' } });
     expect(res.trip.loads).toEqual(expect.arrayContaining([
@@ -111,6 +119,16 @@ describe('Chuyến giao hàng (e2e)', () => {
     expect(res.orders.map((o: any) => o.status)).toEqual(['DANG_GIAO', 'DANG_GIAO']);
     expect(await stock(item, 'wh-ninhtrang')).toBe(3);
     await manager.post(`/api/delivery-trips/${t.id}/cancel`).expect(400);
+    expect(await track()).toMatchObject({ onTheWay: [today], delivered: [] });
+    await proof('khong-co').expect(404);
+    await proof(o1.id, { dataUrl: 'data:image/png;base64,aGVsbG8=' }).expect(400);
+    await sale.post(`/api/delivery-trips/${t.id}/orders/${o1.id}/proofs`, { dataUrl: PNG }).expect(403);
+    const shot = (await proof(o1.id, { note: 'Khách ký nhận' }).expect(201)).body;
+    for (let i = 0; i < 5; i++) await proof(o1.id).expect(201);
+    await proof(o1.id).expect(400); // tối đa 6 ảnh
+    await driver.delete(`/api/delivery-trips/${t.id}/proofs/${shot.id}`).expect(200);
+    expect((await driver.get(`/api/delivery-trips/${t.id}/proofs`).expect(200)).body).toHaveLength(5);
+    expect((await sale.get(`/api/sales-orders/${o1.id}/proofs`).expect(200)).body[0]).toMatchObject({ tripCode: t.code, orderId: o1.id });
     await storekeeper.post(`/api/delivery-trips/${t.id}/return`).expect(400); // orders not confirmed yet
 
     res = (await driver.post(`/api/delivery-trips/${t.id}/orders/${o1.id}/confirm`, { lines: [{ lineIndex: 0, received: 3 }, { lineIndex: 1, received: 1 }] }).expect(200)).body;
@@ -141,6 +159,17 @@ describe('Chuyến giao hàng (e2e)', () => {
     const back = (await manager.get('/api/warehouse-vouchers').expect(200)).body.find((v: any) => v.deliveryTripId === t.id && v.type === 'NHAP');
     expect(back.reason).toContain(`chuyến ${t.code}`);
     expect((await manager.post(`/api/delivery-trips/${t.id}/complete`).expect(200)).body.trip.status).toBe('HOAN_TAT');
+    const kept = (await driver.get(`/api/delivery-trips/${t.id}/proofs`).expect(200)).body[0];
+    await driver.delete(`/api/delivery-trips/${t.id}/proofs/${kept.id}`).expect(400); // chuyến xong rồi thì ảnh là bằng chứng
+
+    const seen = await track();
+    expect(seen).toMatchObject({ onTheWay: [], delivered: [today] });
+    expect(seen.lines[0]).toMatchObject({ quantity: 5, received: 3 });
+    expect(Object.keys(seen).sort()).toEqual(['code', 'company', 'delivered', 'lines', 'neededByDate', 'onTheWay', 'orderDate', 'status']);
+    expect(Object.keys(seen.lines[0]).sort()).toEqual(['name', 'quantity', 'received', 'unit']); // không có giá
+    await api().get('/api/tracking/sai').expect(404);
+    await manager.delete(`/api/sales-orders/${o1.id}/tracking-link`).expect(200);
+    await api().get(`/api/tracking/${link}`).expect(404);
 
     // Báo cáo Giao hàng / Hiệu quả theo tài xế read the same chốt giao: o1 nhận một phần, o2 khách không nhận.
     const byTrip = (await manager.get(`/api/reports/giao-hang?from=${today}&to=${today}&group=trip`).expect(200)).body;

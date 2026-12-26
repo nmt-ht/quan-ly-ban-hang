@@ -12,6 +12,9 @@ export interface CashTransferView {
   /** Mua, bán ngoại tệ: số ngoại tệ, mã tiền, lãi (+) lỗ (−) tỷ giá khi bán. */
   fxAmount?: number;
   currency?: string;
+  /** Đổi thẳng hai loại ngoại tệ: số nhận về. */
+  toFxAmount?: number;
+  toCurrency?: string;
   difference?: number;
   description?: string;
   outVoucherCode: string;
@@ -26,6 +29,8 @@ export interface CashTransferInput {
   date: string;
   amount: number;
   fxAmount?: number;
+  /** Đổi thẳng hai loại ngoại tệ: số nhận về; `amount` là giá trị VND của số đó. */
+  toFxAmount?: number;
   description?: string;
 }
 

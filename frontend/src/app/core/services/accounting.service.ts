@@ -344,7 +344,7 @@ export class AccountingService {
     return this.api.get<PrepaidItemView[]>('/accounting/prepaid');
   }
 
-  writeOffPrepaid(id: string, dto: { date: string; reason: string; accountCode?: string }) {
+  writeOffPrepaid(id: string, dto: { date: string; reason: string; accountCode?: string; quantity?: number }) {
     return this.api.post<{ amount: number }>(`/accounting/prepaid/${id}/write-off`, dto);
   }
 

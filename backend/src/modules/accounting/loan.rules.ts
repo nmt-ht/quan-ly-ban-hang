@@ -61,6 +61,12 @@ export function interestDue(moves: PrincipalMove[], from: string, to: string, ra
   return Math.round((weighted * rate) / 100 / basis);
 }
 
+/** Ngày bắt đầu của lần trích lãi tới: sau lần trả lãi và lần trích gần nhất. Null khi chưa vay đồng nào. */
+export function accrualFrom(l: LoanShape, accruedTo: string | null | undefined): string | null {
+  const from = interestFrom(l);
+  return from && accruedTo && accruedTo > from ? accruedTo : from;
+}
+
 export type LoanState = 'CHUA_GIAI_NGAN' | 'DANG_VAY' | 'QUA_HAN' | 'DA_TAT_TOAN';
 
 export function loanState(l: LoanShape, today: string): LoanState {

@@ -65,7 +65,7 @@ export class RevaluationDto {
 interface OpenDoc extends FxDoc { side: Side; partnerId: string; partnerName: string; currency: string; date: string }
 
 /**
- * Kế toán ngoại tệ (TT133). Sổ ghi bằng VND: quỹ ngoại tệ giữ thêm số nguyên tệ, đơn bán / đơn nhập ngoại tệ giữ tỷ giá của đơn. Thu vào theo
+ * Kế toán ngoại tệ (TT133). Sổ ghi bằng VND: quỹ ngoại tệ giữ thêm số nguyên tệ, đơn bán / đơn nhập / hoá đơn mua ngoại tệ giữ tỷ giá của chứng từ. Thu vào theo
  * tỷ giá thực tế, chi ra theo tỷ giá ghi sổ bình quân; chênh lệch với tỷ giá của khoản nợ vào 515 / 635. Cuối kỳ đánh giá lại tiền và công nợ
  * theo tỷ giá cuối kỳ, qua 413 rồi kết chuyển sang 515 / 635; từ đó khoản nợ mang tỷ giá mới.
  */
@@ -104,11 +104,12 @@ export class FxService {
   private async openDocs(db: Db, until: string, side?: Side, partnerId?: string): Promise<OpenDoc[]> {
     const end = { lte: fromDay(until)! };
     const foreign = { currency: { not: null }, exchangeRate: { gt: 0 }, status: { not: 'HUY' as const } };
-    const [sales, purchases] = await Promise.all([
+    const [sales, purchases, bills] = await Promise.all([
       side === 'NHA_CUNG_CAP' ? [] : db.salesOrder.findMany({ where: { ...foreign, ...(partnerId ? { customerId: partnerId } : {}) }, include: { ...SALE_CHARGE_INCLUDE, customer: { select: { name: true, creditDays: true } } }, orderBy: { code: 'asc' } }),
       side === 'KHACH_HANG' ? [] : db.purchaseOrder.findMany({ where: { ...foreign, ...(partnerId ? { supplierId: partnerId } : {}) }, include: { ...PURCHASE_CHARGE_INCLUDE, supplier: { select: { name: true, creditDays: true } } }, orderBy: { code: 'asc' } }),
+      side === 'KHACH_HANG' ? [] : db.purchaseBill.findMany({ where: { currency: { not: null }, exchangeRate: { gt: 0 }, isCancelled: false, date: end, ...(partnerId ? { supplierId: partnerId } : {}) }, include: { supplier: { select: { name: true } } }, orderBy: { code: 'asc' } }),
     ]);
-    const codes = [...sales, ...purchases].map((o) => o.code);
+    const codes = [...sales, ...purchases, ...bills].map((o) => o.code);
     if (!codes.length) return [];
     const [allocations, differences, revalued] = await Promise.all([
       db.cashAllocation.findMany({ where: { OR: [{ ref: { in: codes } }, { ref: { contains: '·' } }], voucher: { isCancelled: false, date: end } }, select: { ref: true, amount: true, voucher: { select: { kind: true, partnerType: true } } } }),
@@ -116,7 +117,7 @@ export class FxService {
       db.fxDifference.findMany({ where: { ref: { in: codes }, isCancelled: false, voucherId: null, date: end }, orderBy: { date: 'asc' }, select: { ref: true, rate: true } }),
     ]);
     const base = (ref: string) => ref.split('·')[0];
-    const doc = (o: { code: string; currency: string | null; exchangeRate: Prisma.Decimal | null }, s: Side, id: string, name: string, charges: DebtCharge[], less: { date: Date; amount: Prisma.Decimal }[]): OpenDoc[] => {
+    const doc = (o: { code: string; currency: string | null; exchangeRate: Prisma.Decimal | null }, s: Side, id: string, name: string, charges: Pick<DebtCharge, 'date' | 'amount'>[], less: { date: Date; amount: Prisma.Decimal }[]): OpenDoc[] => {
       const got = charges.filter((c) => c.date <= until);
       const paid = allocations.filter((a) => base(a.ref) === o.code && a.voucher.kind === (s === 'KHACH_HANG' ? 'THU' : 'CHI')).reduce((x, a) => x + n(a.amount), 0);
       const vndOpen = Math.round(got.reduce((x, c) => x + c.amount, 0) - less.filter((l) => toDay(l.date)! <= until).reduce((x, l) => x + n(l.amount), 0) - paid + differences.filter((d) => d.ref === o.code).reduce((x, d) => x + n(d.amount), 0));
@@ -127,6 +128,7 @@ export class FxService {
     return [
       ...sales.flatMap((o) => doc(o, 'KHACH_HANG', o.customerId, o.customer.name, saleCharges(o, o.customer.creditDays), [...o.returns, ...o.allowances, ...o.paymentDiscounts])),
       ...purchases.flatMap((o) => doc(o, 'NHA_CUNG_CAP', o.supplierId, o.supplier.name, purchaseCharges(o, o.supplier.creditDays), o.returns)),
+      ...bills.flatMap((b) => doc(b, 'NHA_CUNG_CAP', b.supplierId, b.supplier.name, [{ date: toDay(b.date)!, amount: n(b.total) }], [])),
     ];
   }
 

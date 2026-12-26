@@ -142,4 +142,42 @@ describe('Ngoại tệ (e2e)', () => {
     expect([await debt('receivables', customerId), await qa.net('515', '2019-04-01', '2019-04-30')]).toEqual([0, -300_000]);
     await matched();
   });
+
+  it('hoá đơn dịch vụ bằng USD: ghi nợ theo tỷ giá hoá đơn, trả bằng quỹ USD thì tính chênh lệch', async () => {
+    const debtBefore = await debt('payables', supplierId);
+    const bill = (body: object = {}) => post('purchase-bills', { supplierId, date: '2019-04-10', invoiceNo: 'INV-1', currency: 'USD', exchangeRate: 23_400, lines: [{ accountCode: '642', description: 'Phí tư vấn', amount: 100, vatRate: 10 }], ...body });
+    await bill({ exchangeRate: undefined }).expect(400);
+    await bill({ currency: 'VND' }).expect(400);
+    const b = (await bill().expect(201)).body;
+    expect(b).toMatchObject({ currency: 'USD', exchangeRate: 23_400, taxable: 2_340_000, vat: 234_000, total: 2_574_000 });
+    expect(b.lines[0]).toMatchObject({ amount: 2_340_000, amountFx: 100 });
+    expect(await debt('payables', supplierId)).toBe(debtBefore + 2_574_000);
+    expect((await overview()).documents.find((d) => d.ref === b.code)).toMatchObject({ fxOpen: 110, vndOpen: 2_574_000, bookRate: 23_400 });
+    await matched();
+    const paid = (await fxVoucher({ kind: 'CHI', date: '2019-04-11', category: chi, partnerId: supplierId, fxAmount: 110, lines: [{ ref: b.code, fxAmount: 110 }] }).expect(201)).body;
+    expect(paid.amount + paid.difference).toBe(2_574_000);
+    expect(await debt('payables', supplierId)).toBe(debtBefore);
+    await matched();
+    await post(`purchase-bills/${b.id}/cancel`).expect(400);
+    await post(`cash-vouchers/${paid.id}/cancel`, {}).expect(200);
+    await post(`purchase-bills/${b.id}/cancel`).expect(200);
+    expect(await debt('payables', supplierId)).toBe(debtBefore);
+    await matched();
+  });
+
+  it('đổi thẳng USD sang EUR: xuất theo giá ghi sổ, nhận theo giá thực tế, chênh lệch vào 515', async () => {
+    const eur = (await post('cash-accounts', { name: 'EUR ngân hàng', type: 'NGAN_HANG', accountNumber: '3', openingBalance: 0, currency: 'EUR' }).expect(201)).body.id;
+    const of = async (id: string) => { const a = (await overview()).accounts.find((x) => x.id === id)!; return { fx: a.fx, vnd: a.vnd }; };
+    const before = await of(usd), income = await net('515'), bankTotal = await net('112');
+    const out = Math.round((before.vnd / before.fx) * 100);
+    const swap = (body: object) => post('cash-transfers', { fromAccountId: usd, toAccountId: eur, date: '2019-04-20', amount: out + 50_000, fxAmount: 100, ...body });
+    await swap({}).expect(400); // thiếu số EUR
+    const t = (await swap({ toFxAmount: 90 }).expect(201)).body;
+    expect(t).toMatchObject({ fxAmount: 100, toFxAmount: 90, toCurrency: 'EUR', difference: 50_000 });
+    expect([await of(usd), await of(eur)]).toEqual([{ fx: before.fx - 100, vnd: before.vnd - out }, { fx: 90, vnd: out + 50_000 }]);
+    expect([await net('515') - income, await net('112') - bankTotal, await net('113')]).toEqual([-50_000, 50_000, 0]);
+    await post(`cash-transfers/${t.id}/cancel`, {}).expect(200);
+    expect([await of(usd), await of(eur), await net('515')]).toEqual([before, { fx: 0, vnd: 0 }, income]);
+    await matched();
+  });
 });

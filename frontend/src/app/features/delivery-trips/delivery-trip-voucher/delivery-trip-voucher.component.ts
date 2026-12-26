@@ -22,6 +22,7 @@ import {
   isConfirmed, remainingValue, tripSteps, unitValues,
 } from '../delivery-trip.rules';
 import { DeliveryTripService } from '../delivery-trip.service';
+import { DeliveryProofsComponent } from '../delivery-proofs/delivery-proofs.component';
 import { TripHeaderDialogComponent } from '../trip-header-dialog/trip-header-dialog.component';
 import { PrintDocumentComponent } from '../../../shared/print/print-document.component';
 import { PrintMenuComponent } from '../../../shared/print/print-menu.component';
@@ -34,7 +35,7 @@ import { WarehouseVoucherService } from '../../warehouse-vouchers/warehouse-vouc
 import { DateInputDirective } from '../../../shared/date-input/date-input.directive';
 import { ToastService } from '../../../core/services/toast.service';
 
-type Tab = 'don' | 'hang' | 'phieu' | 'chi-phi' | 'nhat-ky';
+type Tab = 'don' | 'hang' | 'anh' | 'phieu' | 'chi-phi' | 'nhat-ky';
 type PrintMode = 'soan' | 'giao' | null;
 
 interface OrderRow {
@@ -64,7 +65,7 @@ interface ConfirmRow {
 @Component({
   selector: 'app-delivery-trip-voucher',
   standalone: true,
-  imports: [DateInputDirective, FrozenColsDirective, StatusStepsComponent, NgClass, FormsModule, RouterLink, AllowedLinkDirective, NavIconComponent, CopyButtonComponent, MoneyInputDirective, TripHeaderDialogComponent, PrintDocumentComponent, PrintMenuComponent, AuditHistoryComponent],
+  imports: [DateInputDirective, FrozenColsDirective, StatusStepsComponent, NgClass, FormsModule, RouterLink, AllowedLinkDirective, NavIconComponent, CopyButtonComponent, MoneyInputDirective, TripHeaderDialogComponent, PrintDocumentComponent, PrintMenuComponent, AuditHistoryComponent, DeliveryProofsComponent],
   templateUrl: './delivery-trip-voucher.component.html',
   styleUrls: [
     '../../../shared/voucher/voucher.scss',
@@ -105,6 +106,7 @@ export class DeliveryTripVoucherComponent {
   readonly soClass = salesOrderStatusClass;
 
   readonly tab = signal<Tab>('don');
+  readonly proofOrders = computed(() => this.rows().map((r) => ({ id: r.order.id, code: r.order.code, customer: r.customerName })));
   /** A step the server refused (or that could not reach it). */
   readonly printMode = signal<PrintMode>(null);
 

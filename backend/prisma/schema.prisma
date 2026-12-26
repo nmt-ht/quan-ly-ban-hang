@@ -879,6 +879,16 @@ model PurchaseBill {
   dutyVoucher     CashVoucher?             @relation("ImportDutyVoucher", fields: [dutyVoucherId], references: [id])
   vatVoucherId    String?                  @unique
   vatVoucher      CashVoucher?             @relation("ImportVatVoucher", fields: [vatVoucherId], references: [id])
+  // Thuế tiêu thụ đặc biệt (3332) và bảo vệ môi trường (33381) của hàng nhập khẩu: nằm trong taxable cùng thuế nhập khẩu, đều vào giá nhập.
+  exciseTax       Decimal                  @default(0)
+  envTax          Decimal                  @default(0)
+  exciseVoucherId String?                  @unique
+  exciseVoucher   CashVoucher?             @relation("ImportExciseVoucher", fields: [exciseVoucherId], references: [id])
+  envVoucherId    String?                  @unique
+  envVoucher      CashVoucher?             @relation("ImportEnvVoucher", fields: [envVoucherId], references: [id])
+  // Hoá đơn bằng ngoại tệ: số tiền trên hoá đơn vẫn là VND quy đổi theo tỷ giá này.
+  currency        String?
+  exchangeRate    Decimal?
 
   @@index([supplierId])
   @@index([purchaseOrderId])
@@ -892,6 +902,7 @@ model PurchaseBillLine {
   accountCode String // TK chi phí (642, 641, 811, 635), 242, hoặc GIA_NHAP = chi phí mua hàng phân bổ vào giá nhập
   description String
   amount      Decimal // chưa thuế
+  amountFx    Decimal? // nguyên tệ, khi hoá đơn bằng ngoại tệ
   vatRate     Decimal      @default(0)
   sortOrder   Int          @default(0)
 }
@@ -1064,6 +1075,8 @@ model SalesOrder {
   deliveries         SalesOrderDelivery[]
   payNowReceipts     CashVoucher[]
   einvoices          EInvoice[]
+  proofs             DeliveryProof[]
+  trackingLink       OrderTrackingLink?
 }
 
 /**
@@ -1216,6 +1229,33 @@ model DeliveryTrip {
   orders            DeliveryTripOrder[]
   loads             DeliveryTripLoad[]
   warehouseVouchers WarehouseVoucher[]
+  proofs            DeliveryProof[]
+}
+
+// Ảnh xác nhận giao hàng của một đơn trên một chuyến. Địa chỉ R2, hoặc data: URL khi chưa cấu hình R2.
+model DeliveryProof {
+  id            String       @id @default(uuid())
+  tripId        String
+  trip          DeliveryTrip @relation(fields: [tripId], references: [id])
+  orderId       String
+  order         SalesOrder   @relation(fields: [orderId], references: [id])
+  url           String
+  note          String?
+  createdById   String
+  createdByName String
+  createdAt     DateTime     @default(now())
+
+  @@index([tripId, orderId])
+  @@index([orderId])
+}
+
+// Link theo dõi đơn gửi khách: ai có mã là xem được tiến độ giao (không có giá). Xoá dòng này thì link hết tác dụng.
+model OrderTrackingLink {
+  orderId       String     @id
+  order         SalesOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  token         String     @unique
+  createdByName String
+  createdAt     DateTime   @default(now())
 }
 
 model DeliveryTripOrder {
@@ -1354,6 +1394,8 @@ model CashVoucher {
   deferredRefund    DeferredRevenue?   @relation("DeferredRefundVoucher")
   importDuty        PurchaseBill?      @relation("ImportDutyVoucher")
   importVat         PurchaseBill?      @relation("ImportVatVoucher")
+  importExcise      PurchaseBill?      @relation("ImportExciseVoucher")
+  importEnv         PurchaseBill?      @relation("ImportEnvVoucher")
   // Quỹ ngoại tệ: số nguyên tệ và tỷ giá ghi sổ (amount là VND). Phiếu đánh giá lại có fxAmount = 0.
   fxAmount          Decimal?
   fxRate            Decimal?
@@ -1435,6 +1477,7 @@ model CashTransfer {
   description   String?
   // Mua bán ngoại tệ: số nguyên tệ đổi chủ, và lãi (+) / lỗ (−) tỷ giá khi bán (đã ghi 515 / 635).
   fxAmount      Decimal?
+  toFxAmount    Decimal? // đổi thẳng hai ngoại tệ: số nguyên tệ nhận về; fxAmount là số đổi đi
   difference    Decimal     @default(0)
   outVoucherId  String      @unique
   outVoucher    CashVoucher @relation("TransferOut", fields: [outVoucherId], references: [id])
@@ -1545,6 +1588,7 @@ enum JournalSource {
   CIT
   FX
   DEFERRED
+  LOAN
   MANUAL
   REVERSAL
 }
@@ -1776,7 +1820,8 @@ model PrepaidItem {
   countLines  ToolCountLine[]
 }
 
-// Ghi giảm công cụ dụng cụ trước khi phân bổ hết: phần còn lại vào chi phí một lần (Nợ TK chi phí / Có 242). Bút toán refType PrepaidWriteOff.
+// Ghi giảm công cụ dụng cụ: phần chưa phân bổ của số lượng ghi giảm vào chi phí một lần (Nợ TK chi phí / Có 242). Bút toán refType PrepaidWriteOff.
+// Ghi giảm một phần thì giá trị và số đã phân bổ của phần đó (costOff, allocatedOff) rời khỏi công cụ; huỷ thì cộng lại.
 model PrepaidWriteOff {
   id            String      @id @default(uuid())
   itemId        String
@@ -1785,6 +1830,10 @@ model PrepaidWriteOff {
   reason        String
   amount        Decimal
   accountCode   String
+  quantity      Int? // null = ghi giảm hết
+  costOff       Decimal     @default(0)
+  allocatedOff  Decimal     @default(0)
+  afterPeriod   String? // tháng phân bổ gần nhất lúc ghi giảm: huỷ phân bổ tháng đó trở về trước thì phải huỷ ghi giảm trước
   isCancelled   Boolean     @default(false)
   cancelledAt   DateTime?
   createdById   String
@@ -2596,6 +2645,7 @@ model Loan {
   openingDate      DateTime? @db.Date // dư gốc trước khi dùng phần mềm, lãi đã trả đến ngày này
   annualRate       Decimal // %/năm
   dayBasis         Int       @default(365)
+  interestDay      Int? // ngày trả lãi hằng tháng; null = trả lãi cùng gốc khi đáo hạn. Dùng cho dự báo dòng tiền
   note             String?
   isCancelled      Boolean   @default(false)
   cancelReason     String?
@@ -2604,7 +2654,21 @@ model Loan {
   createdByName    String
   createdAt        DateTime  @default(now())
 
-  entries LoanEntry[]
+  entries  LoanEntry[]
+  accruals LoanAccrual[]
+}
+
+// Trích lãi vay cuối tháng (Nợ 635 / Có 335) cho khoảng [fromDate, date). Lần trả lãi sau đó xoá hết số đã trích (LoanEntry.accrued).
+model LoanAccrual {
+  id       String   @id @default(uuid())
+  loanId   String
+  loan     Loan     @relation(fields: [loanId], references: [id])
+  period   String // YYYY-MM
+  fromDate DateTime @db.Date
+  date     DateTime @db.Date // ngày cuối tháng
+  amount   Decimal
+
+  @@unique([loanId, period])
 }
 
 enum LoanEntryKind {
@@ -2621,6 +2685,7 @@ model LoanEntry {
   principal         Decimal       @default(0)
   interest          Decimal       @default(0)
   interestTo        DateTime?     @db.Date // lãi đã trả đến hết ngày này
+  accrued           Decimal       @default(0) // số lãi đã trích trước (335) mà lần trả này xoá
   note              String?
   voucherId         String?       @unique // giải ngân hoặc trả gốc
   voucher           CashVoucher?  @relation("LoanVoucher", fields: [voucherId], references: [id])

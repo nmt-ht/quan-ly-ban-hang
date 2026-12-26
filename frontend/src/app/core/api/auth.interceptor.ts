@@ -10,10 +10,11 @@ import { API_BASE } from './api.config';
  * Adds the bearer token and the mã doanh nghiệp (X-Tenant, multi-tenant mode) to every API call. A 401 on
  * anything but the login call means the session expired or the account was locked: sign out and send the
  * user to /login, back to this page after. A 403 that names the doanh nghiệp means it was suspended.
- * Quản trị nền tảng (/api/platform) carries its own token and no doanh nghiệp: left alone.
+ * Quản trị nền tảng (/api/platform) carries its own token and no doanh nghiệp: left alone. Trang theo dõi đơn (/api/tracking) là của
+ * khách, không đăng nhập, tự gửi mã doanh nghiệp trong link: cũng để nguyên.
  */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
-  if (!req.url.startsWith(API_BASE) || req.url.startsWith(`${API_BASE}/platform`)) return next(req);
+  if (!req.url.startsWith(API_BASE) || req.url.startsWith(`${API_BASE}/platform`) || req.url.startsWith(`${API_BASE}/tracking/`)) return next(req);
   const auth = inject(AuthService);
   const router = inject(Router);
   const token = auth.token();

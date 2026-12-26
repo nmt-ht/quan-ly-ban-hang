@@ -13,6 +13,7 @@ import { DataTableColumn, DataTableComponent } from '../../shared/data-table/dat
 import { DateInputDirective } from '../../shared/date-input/date-input.directive';
 import { formatVnd } from '../../shared/format.util';
 import { MoneyInputDirective } from '../../shared/money-input.directive';
+import { MonthPickerComponent } from '../../shared/month-picker/month-picker.component';
 import { formatDay, isoDay } from '../../shared/period';
 import { CashOpsService } from '../cash-ops/cash-ops.service';
 
@@ -21,7 +22,7 @@ const STATE: Record<LoanState, { label: string; badge: string }> = {
   DA_TAT_TOAN: { label: 'Đã tất toán', badge: 'badge-muted' }, DA_HUY: { label: 'Đã huỷ', badge: 'badge-muted' },
 };
 interface TermsForm {
-  lender: string; contractNo: string; startDate: string; dueDate: string; limitAmount: number | null; annualRate: number | null; dayBasis: 365 | 360;
+  lender: string; contractNo: string; startDate: string; dueDate: string; limitAmount: number | null; annualRate: number | null; dayBasis: 365 | 360; interestDay: number | null;
   openingPrincipal: number | null; openingDate: string; note: string;
 }
 interface MoveForm { kind: 'draw' | 'pay'; date: string; accountId: string; principal: number | null; interest: number | null; note: string }
@@ -30,12 +31,12 @@ interface MoveForm { kind: 'draw' | 'pay'; date: string; accountId: string; prin
 @Component({
   selector: 'app-accounting-loans',
   standalone: true,
-  imports: [DataTableComponent, DateInputDirective, FormsModule, MoneyInputDirective, NavIconComponent],
+  imports: [DataTableComponent, DateInputDirective, FormsModule, MoneyInputDirective, MonthPickerComponent, NavIconComponent],
   template: `
     <div class="page-header">
       <div>
         <h1>{{ current() && !terms() ? 'Khế ước vay ' + current()!.code : 'Khế ước vay' }}</h1>
-        <p class="subtitle">{{ current() && !terms() ? current()!.lender + (current()!.contractNo ? ' · số ' + current()!.contractNo : '') : 'Theo dõi từng khoản vay: giải ngân lập phiếu thu, trả gốc và trả lãi lập phiếu chi. Lãi tính theo dư nợ từng ngày.' }}</p>
+        <p class="subtitle">{{ current() && !terms() ? current()!.lender + (current()!.contractNo ? ' · số ' + current()!.contractNo : '') : 'Theo dõi từng khoản vay: giải ngân lập phiếu thu, trả gốc và trả lãi lập phiếu chi. Lãi tính theo dư nợ từng ngày, cuối tháng trích vào chi phí được.' }}</p>
       </div>
       @if (!terms() && !move()) {
         <div class="toolbar">
@@ -70,6 +71,7 @@ interface MoveForm { kind: 'draw' | 'pay'; date: string; accountId: string; prin
               <button type="button" [attr.aria-pressed]="f.dayBasis === 360" (click)="patchTerms({ dayBasis: 360 })">360 ngày</button>
             </div>
           </div>
+          <div class="field"><label for="kuv-iday">Ngày trả lãi hằng tháng</label><input id="kuv-iday" type="number" class="num" min="1" max="31" step="1" placeholder="VD: 25" [ngModel]="f.interestDay" (ngModelChange)="patchTerms({ interestDay: $event })" /><span class="hint">Dùng cho dự báo dòng tiền. Bỏ trống nếu trả lãi cùng gốc khi đáo hạn.</span></div>
           <div class="field"><label for="kuv-note">Ghi chú</label><input id="kuv-note" type="text" maxlength="500" placeholder="VD: Tài sản thế chấp" [ngModel]="f.note" (ngModelChange)="patchTerms({ note: $event })" /></div>
         </div>
         <h3 class="form-section-title">Khoản vay có từ trước khi dùng phần mềm</h3>
@@ -77,7 +79,7 @@ interface MoveForm { kind: 'draw' | 'pay'; date: string; accountId: string; prin
           <div class="field"><label for="kuv-open">Gốc còn nợ mang sang</label><input id="kuv-open" type="text" appMoney [disabled]="locked()" class="num amount-input" placeholder="0" [ngModel]="f.openingPrincipal" (ngModelChange)="patchTerms({ openingPrincipal: $event })" /></div>
           <div class="field"><label for="kuv-open-date">Đã trả lãi đến ngày</label><input id="kuv-open-date" appDate [disabled]="locked()" [max]="today" [ngModel]="f.openingDate" (ngModelChange)="patchTerms({ openingDate: $event })" /></div>
         </div>
-        <p class="form-note">{{ locked() ? 'Đã có giải ngân hoặc trả nợ nên ngày vay và phần này không đổi được. ' : '' }}Số gốc mang sang chỉ để tính dư nợ và lãi, không lập phiếu và không ghi sổ. Số dư TK 341 nhập ở Số dư đầu kỳ.</p>
+        <p class="form-note">{{ locked() ? 'Đã có giải ngân, trả nợ hoặc trích lãi nên ngày vay và phần này không đổi được. ' : '' }}Số gốc mang sang chỉ để tính dư nợ và lãi, không lập phiếu và không ghi sổ. Số dư TK 341 nhập ở Số dư đầu kỳ.</p>
       </section>
       <div class="form-actions-bar">
         <span class="hint" [class.text-danger]="attempted() && termsIssue()" role="status">{{ attempted() && termsIssue() ? termsIssue() : 'Điền thông tin rồi bấm Lưu' }}</span>
@@ -90,10 +92,12 @@ interface MoveForm { kind: 'draw' | 'pay'; date: string; accountId: string; prin
       <dl class="list-totals">
         <div><dt>Còn nợ gốc</dt><dd class="num" [class.text-danger]="l.state === 'QUA_HAN'">{{ money(l.balance) }}</dd></div>
         <div><dt>Lãi tạm tính đến hôm nay</dt><dd class="num">{{ money(l.accrued) }}</dd></div>
+        @if (l.accruedUnpaid) { <div><dt>Lãi đã trích, chưa trả</dt><dd class="num">{{ money(l.accruedUnpaid) }}</dd></div> }
         <div><dt>Lãi đã trả</dt><dd class="num">{{ money(l.interestPaid) }}</dd></div>
         <div><dt>Đáo hạn</dt><dd class="num">{{ day(l.dueDate) }}</dd></div>
         <div><dt>Lãi suất</dt><dd class="num">{{ rate(l.annualRate) }}%/năm</dd></div>
         <div><dt>Hạn mức</dt><dd class="num">{{ money(l.limitAmount) }}</dd></div>
+        <div><dt>Trả lãi</dt><dd class="num">{{ l.interestDay ? 'Ngày ' + l.interestDay + ' hằng tháng' : 'Khi đáo hạn' }}</dd></div>
       </dl>
       @if (l.note) { <p class="form-note">{{ l.note }}</p> }
 
@@ -121,16 +125,24 @@ interface MoveForm { kind: 'draw' | 'pay'; date: string; accountId: string; prin
           </div>
         </div>
       } @else {
+        @if (l.accruals.length) { <p class="form-note">Đã trích lãi vào chi phí đến hết ngày {{ day(l.accruals.at(-1)!.to) }}. Giải ngân, trả nợ từ ngày đó trở đi; muốn ghi ngày sớm hơn thì huỷ trích lãi trước.</p> }
         <app-data-table [columns]="entryColumns" [rows]="l.entries" [actions]="canCancel ? entryActions() : undefined" emptyTitle="Chưa có lần giải ngân, trả nợ nào" emptyHint="Bấm Giải ngân khi tiền vay về tài khoản." />
       }
     } @else {
       <div class="filters-bar">
         <button type="button" class="filter-toggle" [attr.aria-pressed]="showClosed()" (click)="showClosed.set(!showClosed())">Hiện khoản đã tất toán, đã huỷ</button>
+        @if (canManage && open().length) {
+          <label class="filter-label" for="kuv-period">Trích lãi tháng</label>
+          <app-month-picker inputId="kuv-period" ariaLabel="Tháng trích lãi" [(value)]="period" />
+          <button type="button" class="btn" [disabled]="busy()" (click)="accrue()">Trích lãi</button>
+          @if (lastAccrued()) { <button type="button" class="btn btn-danger-ghost" (click)="undoAccrual()">Huỷ trích tháng {{ monthText(lastAccrued()) }}</button> }
+        }
       </div>
       @if (open().length) {
         <dl class="list-totals">
           <div><dt>Còn nợ gốc</dt><dd class="num">{{ money(total('balance')) }}</dd></div>
           <div><dt>Lãi tạm tính đến hôm nay</dt><dd class="num">{{ money(total('accrued')) }}</dd></div>
+          @if (total('accruedUnpaid')) { <div><dt>Lãi đã trích, chưa trả</dt><dd class="num">{{ money(total('accruedUnpaid')) }}</dd></div> }
           @if (overdue()) { <div><dt>Quá hạn</dt><dd class="num text-danger">{{ money(overdue()) }}</dd></div> }
         </dl>
       }
@@ -147,7 +159,7 @@ interface MoveForm { kind: 'draw' | 'pay'; date: string; accountId: string; prin
       @if (!e.isCancelled) { <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="cancelEntry(e)">Huỷ</button> }
     </ng-template>
   `,
-  styles: [`.amount-input { text-align: right; }`],
+  styles: [`.amount-input { text-align: right; } .filter-label { font-size: var(--text-sm); color: var(--color-muted); }`],
 })
 export class AccountingLoansComponent {
   private readonly svc = inject(FinanceService);
@@ -169,13 +181,17 @@ export class AccountingLoansComponent {
   readonly showClosed = signal(false);
   readonly open = computed(() => this.loans().filter((l) => l.state !== 'DA_TAT_TOAN' && l.state !== 'DA_HUY'));
   readonly visible = computed(() => (this.showClosed() ? this.loans() : this.open()));
-  readonly total = (key: 'balance' | 'accrued') => this.open().reduce((s, l) => s + l[key], 0);
+  readonly total = (key: 'balance' | 'accrued' | 'accruedUnpaid') => this.open().reduce((s, l) => s + l[key], 0);
   readonly overdue = computed(() => this.open().filter((l) => l.state === 'QUA_HAN').reduce((s, l) => s + l.balance, 0));
   readonly openId = signal('');
+  /** Tháng trích lãi: mặc định tháng trước, vì tháng này chưa hết. */
+  period = isoDay(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1)).slice(0, 7);
+  readonly monthText = (p: string) => p.split('-').reverse().join('/');
+  readonly lastAccrued = computed(() => this.loans().reduce((m, l) => { const p = l.accruals.at(-1)?.period ?? ''; return p > m ? p : m; }, ''));
   readonly current = computed(() => this.loans().find((l) => l.id === this.openId()));
   readonly accounts = computed(() => this.store.cashAccounts().filter((a) => a.isActive !== false && !a.currency));
 
-  readonly started = (l: LoanView) => l.entries.some((e) => !e.isCancelled);
+  readonly started = (l: LoanView) => l.entries.some((e) => !e.isCancelled) || l.accruals.length > 0;
   readonly locked = computed(() => { const l = this.current(); return !!l && this.started(l); });
   readonly terms = signal<TermsForm | null>(null);
   readonly move = signal<MoveForm | null>(null);
@@ -216,6 +232,7 @@ export class AccountingLoansComponent {
     if (f.dueDate < f.startDate) return 'Ngày đáo hạn không được trước ngày vay.';
     if (!((f.limitAmount ?? 0) > 0)) return 'Nhập hạn mức lớn hơn 0.';
     if (f.annualRate === null || f.annualRate < 0 || f.annualRate > 100) return 'Nhập lãi suất từ 0 đến 100.';
+    if (f.interestDay !== null && !(Number.isInteger(f.interestDay) && f.interestDay >= 1 && f.interestDay <= 31)) return 'Ngày trả lãi hằng tháng từ 1 đến 31.';
     if ((f.openingPrincipal ?? 0) > 0 && !f.openingDate) return 'Nhập ngày đã trả lãi đến cho khoản gốc mang sang.';
     return '';
   });
@@ -231,7 +248,7 @@ export class AccountingLoansComponent {
     this.openId.set(l?.id ?? '');
     this.terms.set({
       lender: l?.lender ?? '', contractNo: l?.contractNo ?? '', startDate: l?.startDate ?? this.today, dueDate: l?.dueDate ?? '', limitAmount: l?.limitAmount ?? null,
-      annualRate: l?.annualRate ?? null, dayBasis: l?.dayBasis === 360 ? 360 : 365, openingPrincipal: l?.openingPrincipal || null, openingDate: l?.openingDate ?? '', note: l?.note ?? '',
+      annualRate: l?.annualRate ?? null, dayBasis: l?.dayBasis === 360 ? 360 : 365, interestDay: l?.interestDay ?? null, openingPrincipal: l?.openingPrincipal || null, openingDate: l?.openingDate ?? '', note: l?.note ?? '',
     });
   }
 
@@ -245,7 +262,7 @@ export class AccountingLoansComponent {
     this.busy.set(true);
     const opening = f.openingPrincipal ?? 0;
     const dto = {
-      lender: f.lender.trim(), contractNo: f.contractNo.trim() || undefined, startDate: f.startDate, dueDate: f.dueDate, limitAmount: f.limitAmount!, annualRate: Number(f.annualRate), dayBasis: f.dayBasis,
+      lender: f.lender.trim(), contractNo: f.contractNo.trim() || undefined, startDate: f.startDate, dueDate: f.dueDate, limitAmount: f.limitAmount!, annualRate: Number(f.annualRate), dayBasis: f.dayBasis, interestDay: f.interestDay ?? undefined,
       openingPrincipal: opening, openingDate: opening ? f.openingDate : undefined, note: f.note.trim() || undefined,
     };
     const old = this.current();
@@ -290,6 +307,26 @@ export class AccountingLoansComponent {
       this.toast.success(`${m.kind === 'draw' ? 'Đã giải ngân' : 'Đã trả nợ'}, còn nợ gốc ${formatVnd(r.balance)}.`);
       await Promise.all([this.load(), this.cash.refreshCount(made?.voucherCode, made?.interestVoucherCode)]);
     } catch (e) { this.toast.error(errorText(e)); } finally { this.busy.set(false); }
+  }
+
+  async accrue() {
+    if (this.busy()) return;
+    this.busy.set(true);
+    try {
+      const r = await this.svc.accrueInterest(this.period);
+      this.toast.success(`Đã trích lãi tháng ${this.monthText(this.period)} của ${r.count} khế ước: ${formatVnd(r.total)} vào chi phí.`);
+      await this.load();
+    } catch (e) { this.toast.error(errorText(e)); } finally { this.busy.set(false); }
+  }
+
+  async undoAccrual() {
+    const period = this.lastAccrued(), month = this.monthText(period);
+    const done = await this.dialogs.form({
+      title: `Huỷ trích lãi tháng ${month}?`, message: 'Bút toán trích lãi được đảo. Sau đó trích lại được.', confirmLabel: 'Huỷ trích lãi', cancelLabel: 'Không huỷ', tone: 'danger', fields: [], run: () => this.svc.undoAccrual(period),
+    });
+    if (!done) return;
+    this.toast.success(`Đã huỷ trích lãi tháng ${month}.`);
+    await this.load();
   }
 
   async cancelEntry(e: LoanEntryView) {

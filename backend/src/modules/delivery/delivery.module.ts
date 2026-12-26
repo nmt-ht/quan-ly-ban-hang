@@ -8,7 +8,10 @@ import type { AuthUser } from '../../auth/auth.service.js';
 import { OptionalDay, OptionalText } from '../../common/dto.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
 import { SalesModule } from '../sales/sales.module.js';
+import { StorageModule } from '../../storage/storage.module.js';
 import { TripsService } from './trips.service.js';
+import { DeliveryProofsController, DeliveryProofsService } from './proofs.js';
+import { OrderTrackingController, OrderTrackingLinkController, OrderTrackingService } from './tracking.js';
 import { DeliveryTripPageQuery } from './trip-page.js';
 import { listParam, parsePageQuery } from '../../common/paging.js';
 
@@ -152,9 +155,9 @@ export class TripsController {
 }
 
 @Module({
-  imports: [InventoryModule, SalesModule],
-  controllers: [TripsController],
-  providers: [TripsService],
+  imports: [InventoryModule, SalesModule, StorageModule],
+  controllers: [TripsController, DeliveryProofsController, OrderTrackingLinkController, OrderTrackingController],
+  providers: [TripsService, DeliveryProofsService, OrderTrackingService],
   exports: [TripsService],
 })
 export class DeliveryModule {}

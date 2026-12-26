@@ -2,26 +2,13 @@ import { ChangeDetectionStrategy, Component, ElementRef, inject, model, signal, 
 import { errorText } from '../../../core/api/api.service';
 import { ProductImage } from '../../../core/models/domain.models';
 import { ImageUploadService } from '../../../core/services/image-upload.service';
+import { MAX_PHOTO_BYTES, PHOTO_TYPES, shrinkImage } from '../../../shared/shrink-image';
 import { NavIconComponent } from '../../../layout/nav-icon/nav-icon.component';
 
-const ACCEPTED = ['image/jpeg', 'image/png', 'image/webp'];
-const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_PER_BATCH = 10;
-const MAX_EDGE = 1600; // stored images are downscaled before they are kept
 
 async function downscale(file: File): Promise<ProductImage> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
-  const width = Math.round(bitmap.width * scale);
-  const height = Math.round(bitmap.height * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-  let url = canvas.toDataURL('image/webp', 0.85);
-  if (!url.startsWith('data:image/webp')) url = canvas.toDataURL('image/jpeg', 0.85);
-  return { id: crypto.randomUUID(), url, name: file.name, width, height };
+  return { id: crypto.randomUUID(), name: file.name, ...(await shrinkImage(file)) };
 }
 
 // Product photo uploader: drop zone + gallery. The first image is Ảnh chính.
@@ -76,11 +63,11 @@ export class ProductImagesComponent {
       files = files.slice(0, MAX_PER_BATCH);
     }
     const ok = files.filter((f) => {
-      if (!ACCEPTED.includes(f.type)) {
+      if (!PHOTO_TYPES.includes(f.type)) {
         errors.push(`${f.name}: chỉ nhận JPEG, PNG hoặc WebP.`);
         return false;
       }
-      if (f.size > MAX_BYTES) {
+      if (f.size > MAX_PHOTO_BYTES) {
         errors.push(`${f.name}: lớn hơn 10MB.`);
         return false;
       }

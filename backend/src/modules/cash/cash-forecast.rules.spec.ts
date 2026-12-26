@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildForecast, occurrences, payableItems, periods, receivableItems } from './cash-forecast.rules.js';
+import { buildForecast, interestPlan, occurrences, payableItems, periods, receivableItems } from './cash-forecast.rules.js';
 
 const T = '2026-01-14'; // thứ Tư
 
@@ -38,5 +38,14 @@ describe('Dự báo dòng tiền', () => {
     expect(f.lowest).toEqual({ date: '2026-01-19', balance: -70 }); // giữa tuần âm dù cuối tuần dương
     expect(f.firstNegative).toBe('2026-01-19');
     expect(f.closing).toBe(30);
+  });
+
+  it('lãi vay: trả hằng tháng thì chia theo ngày trả lãi, không thì dồn vào ngày đáo hạn; quá hạn thì hôm nay', () => {
+    const loan = { startDate: '2026-01-01', dueDate: '2026-04-15', openingPrincipal: 0, openingDate: null, entries: [{ kind: 'GIAI_NGAN' as const, date: '2026-01-01', principal: 365_000_000, interestTo: null }] };
+    const plan = (x: { interestDay?: number; dueDate?: string; to?: string } = {}) => interestPlan({ ...loan, dueDate: x.dueDate ?? loan.dueDate }, { rate: 10, basis: 365, interestDay: x.interestDay ?? null }, T, x.to ?? '2026-06-30').map((i) => [i.date, i.amount]);
+    expect(plan({ interestDay: 31 })).toEqual([['2026-01-31', 3_000_000], ['2026-02-28', 2_800_000], ['2026-03-31', 3_100_000], ['2026-04-15', 1_500_000]]);
+    expect(plan()).toEqual([['2026-04-15', 10_400_000]]);
+    expect(plan({ to: '2026-03-01' })).toEqual([]);
+    expect(plan({ dueDate: '2026-01-10' })).toEqual([[T, 1_300_000]]);
   });
 });

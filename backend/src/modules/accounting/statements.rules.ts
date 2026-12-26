@@ -32,7 +32,7 @@ export interface PositionInput {
 /** Các TK bảng cân đối mà báo cáo đã có chỉ tiêu; TK khác còn số dư thì báo là chưa phân loại. */
 export const MAPPED_ACCOUNTS = [
   '111', '112', '113', '131', '133', '1381', '141', '152', '153', '154', '155', '156', '211', '214', '242',
-  '331', '3331', '3333', '3334', '3335', '3381', '3382', '3383', '3384', '3385', '3387', '334', '341', '411', '413', '421',
+  '331', '3331', '3332', '3333', '3334', '3335', '3338', '335', '3381', '3382', '3383', '3384', '3385', '3387', '334', '341', '411', '413', '421',
 ];
 
 /** TK `code` đã nằm trong một chỉ tiêu: chính TK đó, hoặc TK chi tiết tự thêm của nó. Công nợ 131, 331 chỉ lấy đúng TK đó (theo đối tượng). */
@@ -102,9 +102,9 @@ const POSITION: Def[] = [
   T('410', 'I. Nợ ngắn hạn', 1, ['411', '412', '413', '414', '415', '416', '417', '418']),
   L('411', '1. Phải trả người bán ngắn hạn', 2, (i) => i.payable.credit),
   L('412', '2. Người mua trả tiền trước ngắn hạn', 2, (i) => i.receivable.credit),
-  L('413', '3. Thuế và các khoản phải nộp Nhà nước', 2, (i) => -sum(i, ['3331', '3333', '3334', '3335'])),
+  L('413', '3. Thuế và các khoản phải nộp Nhà nước', 2, (i) => -sum(i, ['3331', '3332', '3333', '3334', '3335', '3338'])),
   L('414', '4. Phải trả người lao động', 2, (i) => -n(i, '334')),
-  L('415', '5. Phải trả ngắn hạn khác', 2, (i) => -sum(i, ['3381', '3382', '3383', '3384', '3385', '3387'])),
+  L('415', '5. Phải trả ngắn hạn khác', 2, (i) => -sum(i, ['335', '3381', '3382', '3383', '3384', '3385', '3387'])),
   L('416', '6. Vay và nợ thuê tài chính ngắn hạn', 2, (i) => -n(i, '341') - longLoans(i)),
   L('417', '7. Dự phòng phải trả ngắn hạn', 2),
   L('418', '8. Quỹ khen thưởng, phúc lợi', 2),

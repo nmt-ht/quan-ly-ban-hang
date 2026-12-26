@@ -246,7 +246,8 @@ export class AccountingService {
     ];
     const resources = [
       { label: 'Phải trả người bán (331)', amount: closing('331') },
-      { label: 'Thuế và các khoản phải nộp NN (3331, 3333, 3334, 3335)', amount: closing('3331') + closing('3333') + closing('3334') + closing('3335') },
+      { label: 'Thuế và các khoản phải nộp NN (3331, 3332, 3333, 3334, 3335, 3338)', amount: ['3331', '3332', '3333', '3334', '3335', '3338'].reduce((s, c) => s + closing(c), 0) },
+      { label: 'Chi phí phải trả (335)', amount: closing('335') },
       { label: 'Phải trả người lao động (334)', amount: closing('334') },
       { label: 'Phải trả, phải nộp khác (3381, 3382, 3383, 3384, 3385)', amount: ['3381', '3382', '3383', '3384', '3385'].reduce((s, c) => s + closing(c), 0) },
       { label: 'Doanh thu chưa thực hiện (3387)', amount: closing('3387') },
@@ -339,6 +340,7 @@ export class AccountingService {
       if (entry.source === 'ASSET') throw new BadRequestException('Bút toán ghi giảm tài sản, công cụ dụng cụ không đảo riêng lẻ được: huỷ ở Kế toán › Tài sản cố định hoặc Công cụ dụng cụ.');
       if (entry.refType === 'CashTransfer') throw new BadRequestException('Bút toán này thuộc một lần bán ngoại tệ: huỷ ở Thu, chi tiền › Chuyển tiền nội bộ.');
       if (entry.refType === 'FxDifference' || entry.refType === 'FxRevaluation') throw new BadRequestException('Bút toán chênh lệch tỷ giá không đảo riêng lẻ được: huỷ phiếu thu chi hoặc lần đánh giá lại ở Kế toán › Ngoại tệ.');
+      if (entry.source === 'LOAN') throw new BadRequestException('Bút toán lãi vay không đảo riêng lẻ được: huỷ trích lãi hoặc huỷ lần trả nợ ở Kế toán › Khế ước vay.');
       if (entry.source === 'DEFERRED') throw new BadRequestException('Bút toán doanh thu nhận trước không đảo riêng lẻ được: huỷ ở Kế toán › Doanh thu nhận trước.');
       if (entry.refType === 'CostAllocation') throw new BadRequestException('Bút toán phân bổ chi phí sản xuất không đảo riêng lẻ được: huỷ phân bổ ở Kế toán › Giá thành sản xuất.');
       if (entry.refType === 'PayrollPayment') throw new BadRequestException('Bút toán nộp bảo hiểm không đảo riêng lẻ được: huỷ lần nộp ở Kế toán › Bảng lương.');

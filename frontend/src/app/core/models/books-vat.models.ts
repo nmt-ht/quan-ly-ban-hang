@@ -133,6 +133,7 @@ export interface PurchaseBillLineView {
   accountCode: string;
   description: string;
   amount: number; // chưa thuế
+  amountFx?: number; // nguyên tệ, khi hoá đơn bằng ngoại tệ
   vatRate: number;
 }
 
@@ -164,6 +165,15 @@ export interface PurchaseBillView {
   importVatRate?: number;
   dutyVoucherCode?: string;
   vatVoucherCode?: string;
+  /** Tờ khai nhập khẩu: `taxable` = thuế nhập khẩu + tiêu thụ đặc biệt + bảo vệ môi trường. */
+  duty: number;
+  exciseTax: number;
+  envTax: number;
+  exciseVoucherCode?: string;
+  envVoucherCode?: string;
+  /** Hoá đơn ngoại tệ: mọi số tiền vẫn là VND quy đổi theo tỷ giá này. */
+  currency?: string;
+  exchangeRate?: number;
   lines: PurchaseBillLineView[];
 }
 
@@ -173,13 +183,15 @@ export interface ImportDeclarationInput {
   declarationNo: string;
   customsValue: number;
   duty: number;
+  exciseTax?: number;
+  envTax?: number;
   vatRate: number;
   vat?: number;
   allocationBasis?: AllocationBasis;
   description?: string;
 }
 
-export type ImportTaxPart = 'NHAP_KHAU' | 'GTGT';
+export type ImportTaxPart = 'NHAP_KHAU' | 'TTDB' | 'BVMT' | 'GTGT';
 
 export type AllocationBasis = 'GIA_TRI' | 'SO_LUONG';
 
@@ -192,5 +204,8 @@ export interface PurchaseBillInput {
   invoiceDate?: string;
   purchaseOrderId?: string;
   allocationBasis?: AllocationBasis;
+  /** Có loại tiền thì `amount` của các dòng là nguyên tệ. */
+  currency?: string;
+  exchangeRate?: number;
   lines: { accountCode: string; description: string; amount: number; vatRate: number }[];
 }

@@ -29,7 +29,7 @@ function blankForm(): PrepaidItemInput {
     <div class="page-header">
       <div>
         <h1>Công cụ dụng cụ</h1>
-        <p class="subtitle">Ghi nhận vào TK 242 rồi phân bổ đều theo tháng: Nợ chi phí / Có 242. Hỏng, mất thì ghi giảm: phần còn lại vào chi phí một lần.</p>
+        <p class="subtitle">Ghi nhận vào TK 242 rồi phân bổ đều theo tháng: Nợ chi phí / Có 242. Hỏng, mất thì ghi giảm một phần hoặc tất cả: phần chưa phân bổ vào chi phí một lần.</p>
       </div>
       @if (canManage && !showForm()) {
         <div class="toolbar">
@@ -112,14 +112,12 @@ function blankForm(): PrepaidItemInput {
     }
 
     <ng-template #rowActionsTpl let-i>
-      @if (canAllocate && i.status === 'DANG_PHAN_BO') {
+      @if (canAllocate) {
         <span class="row-actions">
-          <button type="button" class="btn row-act-btn" (click)="transfer(i)">Điều chuyển</button>
-          <button type="button" class="btn row-act-btn" (click)="writeOff(i)">Ghi giảm</button>
+          @if (i.status === 'DANG_PHAN_BO') { <button type="button" class="btn row-act-btn" (click)="transfer(i)">Điều chuyển</button> }
+          @if (i.status !== 'DA_GIAM') { <button type="button" class="btn row-act-btn" (click)="writeOff(i)">Ghi giảm</button> }
+          @if (i.writeOffs.length) { <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="undo(i)">Huỷ ghi giảm</button> }
         </span>
-      }
-      @if (canAllocate && i.status === 'DA_GIAM') {
-        <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="undo(i)">Huỷ ghi giảm</button>
       }
     </ng-template>
   `,
@@ -146,14 +144,14 @@ export class AccountingPrepaidItemsComponent {
     { key: 'code', label: 'Mã', copy: true },
     { key: 'name', label: 'Tên' },
     { key: 'department', label: 'Bộ phận', format: (i) => i.department ?? '' },
-    { key: 'quantity', label: 'SL', align: 'right', format: (i) => String(i.quantity) },
+    { key: 'quantity', label: 'SL', align: 'right', format: (i) => (i.status === 'DA_GIAM' ? '0' : String(i.quantity)) },
     { key: 'cost', label: 'Giá trị', align: 'right', format: (i) => formatVnd(i.cost) },
     { key: 'startDate', label: 'Bắt đầu', format: (i) => formatDay(i.startDate), mono: true },
     { key: 'allocationMonths', label: 'Số tháng', align: 'right', format: (i) => String(i.allocationMonths) },
     { key: 'monthly', label: 'PB / tháng', align: 'right', format: (i) => formatVnd(i.monthly) },
     { key: 'allocated', label: 'Đã phân bổ', align: 'right', format: (i) => formatVnd(i.allocated) },
     { key: 'remaining', label: 'Còn lại', align: 'right', format: (i) => formatVnd(i.remaining) },
-    { key: 'status', label: 'Trạng thái', format: (i) => (i.writeOff ? `Ghi giảm ${formatDay(i.writeOff.date)}` : i.status === 'HET_PHAN_BO' ? 'Đã phân bổ hết' : 'Đang phân bổ'), badge: (i) => (i.status === 'DANG_PHAN_BO' ? 'badge-success' : 'badge-muted') },
+    { key: 'status', label: 'Trạng thái', format: (i) => (i.status === 'DA_GIAM' ? `Ghi giảm ${formatDay(i.writeOffs[0].date)}` : `${i.status === 'HET_PHAN_BO' ? 'Đã phân bổ hết' : 'Đang phân bổ'}${i.writeOffs.length ? `, đã giảm ${i.writeOffs.reduce((s, w) => s + (w.quantity ?? 0), 0)}` : ''}`), badge: (i) => (i.status === 'DANG_PHAN_BO' ? 'badge-success' : 'badge-muted') },
   ];
 
   constructor() { this.load(); }
@@ -196,25 +194,29 @@ export class AccountingPrepaidItemsComponent {
 
   async writeOff(i: PrepaidItemView) {
     const accounts = [...new Set([i.expenseAccount, '811'])];
+    const left = i.remaining > 0 ? `${formatVnd(i.remaining)} chưa phân bổ${i.quantity > 1 ? `, chia đều cho ${i.quantity}` : ''}. Phần của số ghi giảm vào chi phí một lần và thôi phân bổ` : 'đã phân bổ hết nên chỉ giảm số lượng, không có bút toán';
     const done = await this.dialogs.form({
       title: `Ghi giảm ${i.code}?`,
-      message: `${i.name}: ${formatVnd(i.remaining)} chưa phân bổ vào chi phí một lần, sau đó không phân bổ nữa. Huỷ ghi giảm được.`,
+      message: `${i.name}: ${left}. Huỷ ghi giảm được.`,
       confirmLabel: 'Ghi giảm', tone: 'primary',
       fields: [
         { key: 'date', label: 'Ngày ghi giảm', type: 'date', required: true, value: isoDay(new Date()), max: isoDay(new Date()) },
+        ...(i.quantity > 1 ? [{ key: 'quantity', label: 'Số lượng ghi giảm', type: 'number' as const, required: true, value: String(i.quantity), hint: `Đang có ${i.quantity}.` }] : []),
         { key: 'reason', label: 'Lý do', required: true, maxLength: 300, placeholder: 'VD: Hỏng, mất' },
         { key: 'accountCode', label: 'Tài khoản nhận chi phí', type: 'select', value: i.expenseAccount, options: accounts.map((a) => ({ value: a, label: a === '811' ? '811 — Chi phí khác' : `${a} — theo tài khoản phân bổ` })) },
       ],
-      run: (v) => this.svc.writeOffPrepaid(i.id, { date: v['date'], reason: v['reason'], accountCode: v['accountCode'] || undefined }),
+      run: (v) => this.svc.writeOffPrepaid(i.id, { date: v['date'], reason: v['reason'], accountCode: v['accountCode'] || undefined, quantity: v['quantity'] ? Number(v['quantity']) : undefined }),
     });
     if (!done) return;
-    this.toast.success(`Đã ghi giảm ${i.code}: ${formatVnd(i.remaining)} vào chi phí.`);
     await this.load();
+    const w = this.items().find((x) => x.id === i.id)?.writeOffs[0];
+    this.toast.success(`Đã ghi giảm ${i.code}${w?.amount ? `: ${formatVnd(w.amount)} vào chi phí` : ''}.`);
   }
 
   async undo(i: PrepaidItemView) {
+    const w = i.writeOffs[0];
     const ok = await this.dialogs.form({
-      title: `Huỷ ghi giảm ${i.code}?`, message: 'Bút toán ghi giảm được đảo, công cụ dụng cụ phân bổ tiếp như trước.',
+      title: `Huỷ ghi giảm ${i.code}?`, message: `Lần ghi giảm ${w.quantity ? `${w.quantity} cái ` : ''}ngày ${formatDay(w.date)}: bút toán được đảo, số lượng và giá trị trở lại như trước.`,
       confirmLabel: 'Huỷ ghi giảm', cancelLabel: 'Không huỷ', tone: 'danger', fields: [], run: () => this.svc.undoWriteOff(i.id),
     });
     if (!ok) return;

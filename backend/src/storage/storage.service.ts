@@ -4,6 +4,8 @@ import { DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObject
 import { currentTenantCode } from '../platform/tenant.context.js';
 import type { ParsedImage, StoredFile } from './image-data.js';
 
+export type ImageFolder = 'products' | 'logo' | 'proofs';
+
 /**
  * Cloudflare R2 (S3-compatible) for product photos and the logo, so they stay out of the database.
  *   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET — the bucket and an API token with Object Read & Write
@@ -34,12 +36,12 @@ export class StorageService {
   }
 
   /** Object key: one folder per doanh nghiệp, a random name (the address is the only secret a photo has). */
-  keyFor(ext: string, tenant = currentTenantCode(), folder: 'products' | 'logo' = 'products'): string {
+  keyFor(ext: string, tenant = currentTenantCode(), folder: ImageFolder = 'products'): string {
     return `${tenant ?? 'main'}/${folder}/${randomUUID()}.${ext}`;
   }
 
   /** Stores one checked image and returns the URL the browser reads it from. */
-  async putImage(img: ParsedImage, tenant?: string, folder?: 'products' | 'logo'): Promise<string> {
+  async putImage(img: ParsedImage, tenant?: string, folder?: ImageFolder): Promise<string> {
     if (!this.enabled) throw new NotImplementedException('Chưa cấu hình kho lưu ảnh (Cloudflare R2)');
     const key = this.keyFor(img.ext, tenant ?? currentTenantCode(), folder);
     await this.s3().send(new PutObjectCommand({

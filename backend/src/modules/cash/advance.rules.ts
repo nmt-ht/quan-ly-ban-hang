@@ -15,6 +15,8 @@ export const SYSTEM_CATEGORY = {
   deferredIn: { code: 'THU_NHAN_TRUOC', name: 'Thu doanh thu nhận trước', kind: 'THU', account: '3387', sortOrder: 28 },
   deferredBack: { code: 'CHI_NHAN_TRUOC', name: 'Hoàn doanh thu nhận trước', kind: 'CHI', account: '3387', sortOrder: 29 },
   importDuty: { code: 'CHI_THUE_NK', name: 'Nộp thuế nhập khẩu', kind: 'CHI', account: '3333', sortOrder: 30 },
+  importExcise: { code: 'CHI_TTDB_NK', name: 'Nộp thuế tiêu thụ đặc biệt hàng nhập khẩu', kind: 'CHI', account: '3332', sortOrder: 32 },
+  importEnv: { code: 'CHI_BVMT_NK', name: 'Nộp thuế bảo vệ môi trường hàng nhập khẩu', kind: 'CHI', account: '33381', sortOrder: 33 },
   importVat: { code: 'CHI_GTGT_NK', name: 'Nộp thuế GTGT hàng nhập khẩu', kind: 'CHI', account: '33312', sortOrder: 31 },
   disposal: { code: 'THU_THANH_LY', name: 'Thu thanh lý tài sản cố định', kind: 'THU', account: '711', sortOrder: 14 },
 } as const;

@@ -14,6 +14,8 @@ export class FinanceService {
   loanInterest(id: string, to: string) { return this.api.get<LoanInterest>(`/accounting/loans/${id}/interest?to=${to}`); }
   drawLoan(id: string, dto: { date: string; accountId: string; amount: number; note?: string }) { return this.api.post<LoanView>(`/accounting/loans/${id}/draws`, dto); }
   payLoan(id: string, dto: { date: string; accountId: string; principal?: number; interest?: number; note?: string }) { return this.api.post<LoanView>(`/accounting/loans/${id}/payments`, dto); }
+  accrueInterest(period: string) { return this.api.post<{ total: number; count: number }>('/accounting/loans/accrue', { period }); }
+  undoAccrual(period: string) { return this.api.post<{ total: number; count: number }>('/accounting/loans/accrue/undo', { period }); }
   cancelLoanEntry(entryId: string, reason?: string) { return this.api.post<LoanView>(`/accounting/loans/entries/${entryId}/cancel`, { reason }); }
 
   deferredRevenues() { return this.api.get<DeferredRevenueView[]>('/accounting/deferred-revenues'); }

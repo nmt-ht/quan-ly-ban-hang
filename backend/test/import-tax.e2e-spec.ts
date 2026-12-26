@@ -78,6 +78,29 @@ describe('Thuế hàng nhập khẩu (e2e)', () => {
     expect([await avg(0), await avg(1)]).toEqual([100_000, 200_000]);
     expect([await net('3333'), await net('33312'), await net('133'), await net('156')]).toEqual([0, 0, 0, 2_000_000]);
     await post(`import-declarations/${billId}/pay`, { part: 'GTGT', date: '2019-03-05', accountId: bank }).expect(400);
-    await declare().expect(201); // số tờ khai dùng lại được sau khi huỷ
+    const again = (await declare().expect(201)).body; // số tờ khai dùng lại được sau khi huỷ
+    await post(`purchase-bills/${again.id}/cancel`, { reason: 'thử' }).expect(200);
+  });
+
+  it('thuế tiêu thụ đặc biệt và bảo vệ môi trường: vào giá nhập, vào giá tính thuế GTGT, nộp bằng phiếu riêng', async () => {
+    await declare({ exciseTax: -1 }).expect(400);
+    const b = (await declare({ declarationNo: '10350002', exciseTax: 300_000, envTax: 100_000 }).expect(201)).body;
+    expect(b).toMatchObject({ duty: 200_000, exciseTax: 300_000, envTax: 100_000, taxable: 600_000, vat: 260_000, total: 860_000 });
+    expect(b.lines.map((l: { amount: number }) => l.amount)).toEqual([200_000, 300_000, 100_000]);
+    expect([await avg(0), await avg(1)]).toEqual([130_000, 260_000]);
+    const taxes = () => Promise.all(['3333', '3332', '33381', '33312'].map(net));
+    expect(await taxes()).toEqual([-200_000, -300_000, -100_000, -260_000]);
+    const pay = (part: string) => post(`import-declarations/${b.id}/pay`, { part, date: '2019-03-05', accountId: bank });
+    await pay('KHAC').expect(400);
+    for (const part of ['NHAP_KHAU', 'TTDB', 'BVMT', 'GTGT']) await pay(part).expect(201);
+    await pay('TTDB').expect(400);
+    expect([await taxes(), await net('112')]).toEqual([[0, 0, 0, 0], -860_000]);
+    const paid = await qa.prisma.purchaseBill.findUniqueOrThrow({ where: { id: b.id } });
+    await post(`cash-vouchers/${paid.envVoucherId}/cancel`).expect(400);
+    await post('cash-vouchers', { kind: 'CHI', date: '2019-03-05', category: 'Nộp thuế tiêu thụ đặc biệt hàng nhập khẩu', partnerType: 'KHAC', accountId: bank, amount: 1000 }).expect(400);
+    expect(await get('accounting/statements/financial-position?date=2019-02-28')).toMatchObject({ balanced: true, unmapped: [] });
+    await post(`import-declarations/${b.id}/pay/cancel`, { part: 'TTDB' }).expect(200);
+    await post(`purchase-bills/${b.id}/cancel`).expect(400); // còn ba khoản đã nộp
+    expect(await taxes()).toEqual([0, -300_000, 0, 0]);
   });
 });

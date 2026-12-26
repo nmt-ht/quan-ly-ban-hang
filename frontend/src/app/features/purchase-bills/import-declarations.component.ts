@@ -17,11 +17,14 @@ import { SearchOption, SearchSelectComponent } from '../../shared/search-select/
 import { CashOpsService } from '../cash-ops/cash-ops.service';
 
 const VAT_RATES = [0, 5, 8, 10];
-const PART: Record<ImportTaxPart, string> = { NHAP_KHAU: 'thuế nhập khẩu', GTGT: 'thuế GTGT hàng nhập khẩu' };
-const paidText = (amount: number, voucher?: string) => (!amount ? 'Không có' : voucher ? `Đã nộp · ${voucher}` : 'Chưa nộp');
-const paidBadge = (amount: number, voucher?: string) => (!amount ? 'badge-muted' : voucher ? 'badge-success' : 'badge-warning');
+const PART: Record<ImportTaxPart, string> = { NHAP_KHAU: 'thuế nhập khẩu', TTDB: 'thuế tiêu thụ đặc biệt', BVMT: 'thuế bảo vệ môi trường', GTGT: 'thuế GTGT hàng nhập khẩu' };
+const PARTS = Object.keys(PART) as ImportTaxPart[];
+const dueOf = (b: PurchaseBillView, p: ImportTaxPart): { amount: number; voucher?: string } =>
+  p === 'GTGT' ? { amount: b.vat, voucher: b.vatVoucherCode } : p === 'TTDB' ? { amount: b.exciseTax, voucher: b.exciseVoucherCode } : p === 'BVMT' ? { amount: b.envTax, voucher: b.envVoucherCode } : { amount: b.duty, voucher: b.dutyVoucherCode };
+const paidText = ({ amount, voucher }: { amount: number; voucher?: string }) => (!amount ? 'Không có' : voucher ? `Đã nộp · ${voucher}` : 'Chưa nộp');
+const paidBadge = ({ amount, voucher }: { amount: number; voucher?: string }) => (!amount ? 'badge-muted' : voucher ? 'badge-success' : 'badge-warning');
 
-/** Phần "Tờ khai nhập khẩu" của trang Hoá đơn mua: thuế nhập khẩu vào giá nhập, thuế GTGT hàng nhập khẩu được khấu trừ khi đã nộp. */
+/** Phần "Tờ khai nhập khẩu" của trang Hoá đơn mua: thuế nhập khẩu, tiêu thụ đặc biệt, bảo vệ môi trường vào giá nhập, thuế GTGT hàng nhập khẩu được khấu trừ khi đã nộp. */
 @Component({
   selector: 'app-import-declarations',
   standalone: true,
@@ -39,10 +42,12 @@ const paidBadge = (amount: number, voucher?: string) => (!amount ? 'badge-muted'
           <div class="field"><label for="tk-no">Số tờ khai <span class="required-mark">*</span></label><input id="tk-no" type="text" class="num" maxlength="30" [ngModel]="no()" (ngModelChange)="no.set($event)" /></div>
           <div class="field"><label for="tk-value">Trị giá tính thuế (VND) <span class="required-mark">*</span></label><input id="tk-value" type="text" appMoney class="num amount-input" placeholder="0" [ngModel]="customsValue()" (ngModelChange)="customsValue.set($event)" /></div>
           <div class="field"><label for="tk-duty">Thuế nhập khẩu</label><input id="tk-duty" type="text" appMoney class="num amount-input" placeholder="0" [ngModel]="duty()" (ngModelChange)="duty.set($event)" /><span class="hint">Cộng vào giá nhập của hàng.</span></div>
+          <div class="field"><label for="tk-excise">Thuế tiêu thụ đặc biệt</label><input id="tk-excise" type="text" appMoney class="num amount-input" placeholder="0" [ngModel]="excise()" (ngModelChange)="excise.set($event)" /><span class="hint">Rượu, bia, thuốc lá, ô tô… Bỏ trống nếu không có.</span></div>
+          <div class="field"><label for="tk-env">Thuế bảo vệ môi trường</label><input id="tk-env" type="text" appMoney class="num amount-input" placeholder="0" [ngModel]="env()" (ngModelChange)="env.set($event)" /><span class="hint">Xăng dầu, túi ni lông, thuốc diệt cỏ… Bỏ trống nếu không có.</span></div>
           <div class="field"><label for="tk-rate">Thuế suất GTGT</label><select id="tk-rate" [ngModel]="vatRate()" (ngModelChange)="vatRate.set(+$event); vat.set(null)">@for (v of vatRates; track v) { <option [ngValue]="v">{{ v }}%</option> }</select></div>
           <div class="field"><label for="tk-vat">Thuế GTGT hàng nhập khẩu</label><input id="tk-vat" type="text" appMoney class="num amount-input" [placeholder]="money(vatDue())" [disabled]="!vatRate()" [ngModel]="vat()" (ngModelChange)="vat.set($event)" /><span class="hint">Tính sẵn {{ money(vatDue()) }}. Nhập số trên tờ khai nếu khác.</span></div>
           <div class="field">
-            <span class="field-label" id="tk-basis">Chia thuế nhập khẩu theo</span>
+            <span class="field-label" id="tk-basis">Chia thuế vào giá nhập theo</span>
             <div class="segmented" role="group" aria-labelledby="tk-basis">
               <button type="button" [attr.aria-pressed]="basis() === 'GIA_TRI'" (click)="basis.set('GIA_TRI')">Giá trị hàng</button>
               <button type="button" [attr.aria-pressed]="basis() === 'SO_LUONG'" (click)="basis.set('SO_LUONG')">Số lượng hàng</button>
@@ -50,10 +55,10 @@ const paidBadge = (amount: number, voucher?: string) => (!amount ? 'badge-muted'
           </div>
           <div class="field span-3"><label for="tk-desc">Diễn giải</label><input id="tk-desc" type="text" maxlength="300" [ngModel]="description()" (ngModelChange)="description.set($event)" /></div>
         </div>
-        <p class="form-note">Tiền hàng vẫn theo đơn nhập và công nợ nhà cung cấp. Tờ khai chỉ ghi hai khoản thuế phải nộp cho hải quan; bấm Nộp thuế ở danh sách khi đã nộp.</p>
+        <p class="form-note">Tiền hàng vẫn theo đơn nhập và công nợ nhà cung cấp. Tờ khai chỉ ghi các khoản thuế phải nộp cho hải quan; bấm Nộp thuế ở danh sách khi đã nộp.</p>
       </section>
       <div class="form-actions-bar">
-        <span class="hint" [class.text-danger]="attempted() && issue()" role="status">{{ attempted() && issue() ? issue() : 'Phải nộp hải quan ' + money((duty() ?? 0) + (vat() ?? vatDue())) }}</span>
+        <span class="hint" [class.text-danger]="attempted() && issue()" role="status">{{ attempted() && issue() ? issue() : 'Phải nộp hải quan ' + money(intoPrice() + (vat() ?? vatDue())) }}</span>
         <div class="form-actions">
           <button type="button" class="btn" (click)="creating.set(false)">Huỷ</button>
           <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="save()"><app-nav-icon name="check" />Lưu tờ khai</button>
@@ -65,8 +70,7 @@ const paidBadge = (amount: number, voucher?: string) => (!amount ? 'badge-muted'
       </div>
       @if (live().length) {
         <dl class="list-totals">
-          <div><dt>Thuế nhập khẩu chưa nộp</dt><dd class="num" [class.text-danger]="unpaid('NHAP_KHAU') > 0">{{ money(unpaid('NHAP_KHAU')) }}</dd></div>
-          <div><dt>Thuế GTGT chưa nộp</dt><dd class="num" [class.text-danger]="unpaid('GTGT') > 0">{{ money(unpaid('GTGT')) }}</dd></div>
+          @for (t of totals(); track t.label) { <div><dt>{{ t.label }}</dt><dd class="num" [class.text-danger]="t.amount > 0">{{ money(t.amount) }}</dd></div> }
         </dl>
       }
       <app-data-table [columns]="columns" [rows]="visible()" [actions]="actions()" emptyTitle="Chưa có tờ khai nhập khẩu" emptyHint="Nhận hàng của đơn nhập trước, rồi lập tờ khai để ghi thuế nhập khẩu và thuế GTGT hàng nhập khẩu." />
@@ -105,9 +109,11 @@ export class ImportDeclarationsComponent {
   readonly showCancelled = signal(false);
   readonly live = computed(() => this.rows().filter((b) => !b.isCancelled));
   readonly visible = computed(() => (this.showCancelled() ? this.rows() : this.live()));
-  readonly due = (b: PurchaseBillView): ImportTaxPart[] => [...(b.taxable && !b.dutyVoucherCode ? ['NHAP_KHAU' as const] : []), ...(b.vat && !b.vatVoucherCode ? ['GTGT' as const] : [])];
-  readonly paid = (b: PurchaseBillView): ImportTaxPart[] => [...(b.dutyVoucherCode ? ['NHAP_KHAU' as const] : []), ...(b.vatVoucherCode ? ['GTGT' as const] : [])];
-  readonly unpaid = (part: ImportTaxPart) => this.live().filter((b) => this.due(b).includes(part)).reduce((s, b) => s + (part === 'GTGT' ? b.vat : b.taxable), 0);
+  readonly due = (b: PurchaseBillView): ImportTaxPart[] => PARTS.filter((p) => dueOf(b, p).amount && !dueOf(b, p).voucher);
+  readonly paid = (b: PurchaseBillView): ImportTaxPart[] => PARTS.filter((p) => dueOf(b, p).voucher);
+  /** Số còn phải nộp theo từng khoản; tiêu thụ đặc biệt và bảo vệ môi trường chỉ hiện khi có. */
+  readonly totals = computed(() => PARTS.map((p) => ({ part: p, label: `${PART[p][0].toUpperCase()}${PART[p].slice(1)} chưa nộp`, amount: this.live().filter((b) => this.due(b).includes(p)).reduce((s, b) => s + dueOf(b, p).amount, 0) }))
+    .filter((t) => t.amount || t.part === 'NHAP_KHAU' || t.part === 'GTGT'));
 
   private readonly actionsRef = viewChild<TemplateRef<{ $implicit: PurchaseBillView }>>('actionsTpl');
   readonly actions = computed(() => this.actionsRef());
@@ -118,10 +124,12 @@ export class ImportDeclarationsComponent {
     { key: 'purchaseOrderCode', label: 'Đơn nhập', mono: true },
     { key: 'supplier', label: 'Nhà cung cấp', format: (b) => b.supplierName },
     { key: 'customsValue', label: 'Trị giá tính thuế', align: 'right', format: (b) => formatVnd(b.customsValue ?? 0) },
-    { key: 'duty', label: 'Thuế nhập khẩu', align: 'right', format: (b) => formatVnd(b.taxable) },
+    { key: 'duty', label: 'Thuế nhập khẩu', align: 'right', format: (b) => formatVnd(b.duty) },
+    { key: 'other', label: 'TTĐB, BVMT', align: 'right', format: (b) => (b.exciseTax + b.envTax ? formatVnd(b.exciseTax + b.envTax) : '') },
     { key: 'vat', label: 'Thuế GTGT', align: 'right', format: (b) => formatVnd(b.vat) },
-    { key: 'dutyPaid', label: 'Nộp thuế NK', format: (b) => (b.isCancelled ? 'Đã huỷ' : paidText(b.taxable, b.dutyVoucherCode)), badge: (b) => (b.isCancelled ? 'badge-muted' : paidBadge(b.taxable, b.dutyVoucherCode)) },
-    { key: 'vatPaid', label: 'Nộp thuế GTGT', format: (b) => (b.isCancelled ? 'Đã huỷ' : paidText(b.vat, b.vatVoucherCode)), badge: (b) => (b.isCancelled ? 'badge-muted' : paidBadge(b.vat, b.vatVoucherCode)) },
+    { key: 'dutyPaid', label: 'Nộp thuế NK', format: (b) => (b.isCancelled ? 'Đã huỷ' : paidText(dueOf(b, 'NHAP_KHAU'))), badge: (b) => (b.isCancelled ? 'badge-muted' : paidBadge(dueOf(b, 'NHAP_KHAU'))) },
+    { key: 'otherPaid', label: 'Nộp TTĐB, BVMT', format: (b) => (b.isCancelled ? '' : (['TTDB', 'BVMT'] as const).filter((p) => dueOf(b, p).amount).map((p) => paidText(dueOf(b, p))).join(', ')) },
+    { key: 'vatPaid', label: 'Nộp thuế GTGT', format: (b) => (b.isCancelled ? 'Đã huỷ' : paidText(dueOf(b, 'GTGT'))), badge: (b) => (b.isCancelled ? 'badge-muted' : paidBadge(dueOf(b, 'GTGT'))) },
   ];
 
   readonly creating = signal(false);
@@ -132,22 +140,26 @@ export class ImportDeclarationsComponent {
   readonly no = signal('');
   readonly customsValue = signal<number | null>(null);
   readonly duty = signal<number | null>(null);
+  readonly excise = signal<number | null>(null);
+  readonly env = signal<number | null>(null);
+  /** Các khoản thuế cộng vào giá nhập. */
+  readonly intoPrice = computed(() => (this.duty() ?? 0) + (this.excise() ?? 0) + (this.env() ?? 0));
   readonly vatRate = signal(10);
   readonly vat = signal<number | null>(null);
   readonly basis = signal<AllocationBasis>('GIA_TRI');
   readonly description = signal('');
-  readonly vatDue = computed(() => Math.round((((this.customsValue() ?? 0) + (this.duty() ?? 0)) * this.vatRate()) / 100));
+  readonly vatDue = computed(() => Math.round((((this.customsValue() ?? 0) + this.intoPrice()) * this.vatRate()) / 100));
   readonly issue = computed(() => {
     if (!this.orderId()) return 'Chọn đơn nhập hàng đã nhận.';
     if (!this.date()) return 'Chọn ngày tờ khai.';
     if (!this.no().trim()) return 'Nhập số tờ khai.';
     if (!this.customsValue()) return 'Nhập trị giá tính thuế lớn hơn 0.';
-    if (!this.duty() && !this.vatRate()) return 'Tờ khai phải có thuế nhập khẩu hoặc thuế GTGT.';
+    if (!this.intoPrice() && !this.vatRate()) return 'Tờ khai phải có ít nhất một khoản thuế.';
     return '';
   });
 
   start() {
-    this.orderId.set(''); this.date.set(this.today); this.no.set(''); this.customsValue.set(null); this.duty.set(null); this.vatRate.set(10); this.vat.set(null); this.basis.set('GIA_TRI'); this.description.set('');
+    this.orderId.set(''); this.date.set(this.today); this.no.set(''); this.customsValue.set(null); this.duty.set(null); this.excise.set(null); this.env.set(null); this.vatRate.set(10); this.vat.set(null); this.basis.set('GIA_TRI'); this.description.set('');
     this.attempted.set(false);
     this.creating.set(true);
   }
@@ -157,13 +169,13 @@ export class ImportDeclarationsComponent {
     if (this.issue() || this.busy()) return;
     this.busy.set(true);
     const dto: ImportDeclarationInput = {
-      purchaseOrderId: this.orderId(), date: this.date(), declarationNo: this.no().trim(), customsValue: Math.round(this.customsValue()!), duty: Math.round(this.duty() ?? 0), vatRate: this.vatRate(),
+      purchaseOrderId: this.orderId(), date: this.date(), declarationNo: this.no().trim(), customsValue: Math.round(this.customsValue()!), duty: Math.round(this.duty() ?? 0), exciseTax: this.excise() ?? undefined, envTax: this.env() ?? undefined, vatRate: this.vatRate(),
       vat: this.vatRate() && this.vat() !== null ? Math.round(this.vat()!) : undefined, allocationBasis: this.basis(), description: this.description().trim() || undefined,
     };
     try {
       const b = await this.api.post<PurchaseBillView>('/purchase-bills/import', dto);
       this.creating.set(false);
-      this.toast.success(`Đã ghi tờ khai ${b.code}: thuế nhập khẩu ${formatVnd(b.taxable)}, thuế GTGT ${formatVnd(b.vat)}.`);
+      this.toast.success(`Đã ghi tờ khai ${b.code}: ${PARTS.filter((p) => dueOf(b, p).amount).map((p) => `${PART[p]} ${formatVnd(dueOf(b, p).amount)}`).join(', ')}.`);
       this.changed.emit();
     } catch (e) { this.toast.error(errorText(e)); } finally { this.busy.set(false); }
   }
@@ -177,7 +189,7 @@ export class ImportDeclarationsComponent {
     const done = await this.dialogs.form({
       title: `Nộp thuế tờ khai ${b.invoiceNo}`, message: 'Mỗi khoản thuế là một phiếu chi. Thuế GTGT được khấu trừ trong tháng nộp.', confirmLabel: 'Lập phiếu chi', tone: 'primary',
       fields: [
-        this.partField(this.due(b), (p) => formatVnd(p === 'GTGT' ? b.vat : b.taxable)),
+        this.partField(this.due(b), (p) => formatVnd(dueOf(b, p).amount)),
         { key: 'date', label: 'Ngày nộp', type: 'date', required: true, value: this.today, min: b.date, max: this.today },
         { key: 'accountId', label: 'Chi từ quỹ', type: 'select', required: true, options: [{ value: '', label: '— Chọn —' }, ...this.store.cashAccounts().filter((a) => a.isActive !== false && !a.currency).map((a) => ({ value: a.id, label: `${a.name} (còn ${formatVnd(a.balance)})` }))] },
       ],
@@ -190,7 +202,7 @@ export class ImportDeclarationsComponent {
   }
 
   async undoPay(b: PurchaseBillView) {
-    const code = (p: ImportTaxPart) => (p === 'GTGT' ? b.vatVoucherCode : b.dutyVoucherCode)!;
+    const code = (p: ImportTaxPart) => dueOf(b, p).voucher!;
     const done = await this.dialogs.form({
       title: `Huỷ nộp thuế tờ khai ${b.invoiceNo}?`, message: 'Phiếu chi huỷ theo, tiền trở lại quỹ và khoản thuế về chưa nộp.', confirmLabel: 'Huỷ nộp thuế', cancelLabel: 'Không huỷ', tone: 'danger',
       fields: [this.partField(this.paid(b), code), { key: 'reason', label: 'Lý do huỷ', type: 'textarea', placeholder: 'Không bắt buộc', maxLength: 300 }],

@@ -195,6 +195,7 @@ describe('Kỳ kế toán, công nợ theo đợt, trả lại hàng mua (e2e)',
     await manager.post(`/api/delivery-trips/${t.id}/ship`).expect(200);
     const res = await driver.post(`/api/delivery-trips/${t.id}/orders/${o.id}/confirm`, { lines: [{ lineIndex: 0, received: 1 }] }).expect(403);
     expect(res.body.message).toContain('Người Khác');
+    await driver.post(`/api/delivery-trips/${t.id}/orders/${o.id}/proofs`, { dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' }).expect(403);
     await manager.put(`/api/delivery-trips/${t.id}`, { date: today, driverName: 'Đặng Văn Tài' }).expect(200);
     await driver.post(`/api/delivery-trips/${t.id}/orders/${o.id}/confirm`, { lines: [{ lineIndex: 0, received: 1 }] }).expect(200);
   });

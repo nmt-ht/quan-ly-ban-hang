@@ -47,6 +47,7 @@ import { ReturnDialogComponent } from '../return-dialog/return-dialog.component'
 import { ALLOWANCE_LABEL, AllowanceDialogComponent } from '../allowance-dialog/allowance-dialog.component';
 import { ApiService, errorText } from '../../../core/api/api.service';
 import { AllowedLinkDirective } from '../../../shared/allowed-link.directive';
+import { OrderDeliveryComponent } from './order-delivery.component';
 import { AuditHistoryComponent } from '../../../shared/audit/audit-history.component';
 import { FrozenColsDirective } from '../../../shared/frozen-cols.directive';
 import { PickableWarehousesPipe } from '../../../shared/pickable-warehouses.pipe';
@@ -58,7 +59,7 @@ import { DateInputDirective } from '../../../shared/date-input/date-input.direct
 import { ToastService } from '../../../core/services/toast.service';
 
 type Mode = 'create' | 'edit' | 'view';
-type Tab = 'hang' | 'gia-von' | 'lsx' | 'pxk' | 'tra-hang' | 'cong-no' | 'nhat-ky';
+type Tab = 'hang' | 'gia-von' | 'lsx' | 'pxk' | 'giao' | 'tra-hang' | 'cong-no' | 'nhat-ky';
 
 interface DraftLine {
   key: string;
@@ -103,7 +104,7 @@ const emptyLine = (): DraftLine => ({
 @Component({
   selector: 'app-sales-order-voucher',
   standalone: true,
-  imports: [NextCodeComponent, DateInputDirective, EmailComposeComponent, SearchSelectComponent, StatusStepsComponent, QuickCustomerDialogComponent, PickableWarehousesPipe, FrozenColsDirective, 
+  imports: [OrderDeliveryComponent, NextCodeComponent, DateInputDirective, EmailComposeComponent, SearchSelectComponent, StatusStepsComponent, QuickCustomerDialogComponent, PickableWarehousesPipe, FrozenColsDirective, 
     NgClass, FormsModule, RouterLink, AllowedLinkDirective, NavIconComponent, CopyButtonComponent, MoneyInputDirective, ProductPickerComponent,
     PaginationComponent, FilterMultiSelectComponent, DeliverDialogComponent, ReturnDialogComponent, AllowanceDialogComponent, PrintDocumentComponent, PrintMenuComponent, AuditHistoryComponent,
     InvoicePreviewComponent,

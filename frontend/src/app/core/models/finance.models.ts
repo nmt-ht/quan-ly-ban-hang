@@ -3,6 +3,8 @@ export type LoanState = 'CHUA_GIAI_NGAN' | 'DANG_VAY' | 'QUA_HAN' | 'DA_TAT_TOAN
 
 export interface LoanInput {
   lender: string; contractNo?: string; startDate: string; dueDate: string; limitAmount: number; annualRate: number; dayBasis?: 365 | 360;
+  /** Ngày trả lãi hằng tháng; bỏ trống = trả lãi cùng gốc khi đáo hạn. */
+  interestDay?: number;
   /** Dư nợ gốc mang sang từ trước khi dùng phần mềm; đã nằm trong số dư đầu kỳ TK 341 nên không ghi sổ lần nữa. */
   openingPrincipal?: number; openingDate?: string; note?: string;
 }
@@ -14,9 +16,12 @@ export interface LoanEntryView {
 
 export interface LoanView {
   id: string; code: string; lender: string; contractNo?: string; startDate: string; dueDate: string; limitAmount: number; openingPrincipal: number; openingDate?: string;
-  annualRate: number; dayBasis: number; note?: string; state: LoanState; drawn: number; repaid: number; interestPaid: number; balance: number;
+  annualRate: number; dayBasis: number; interestDay?: number; note?: string; state: LoanState; drawn: number; repaid: number; interestPaid: number; balance: number;
   /** Lãi tính từ ngày này đến hôm nay, chưa trả. */
   interestFrom?: string; accrued: number;
+  /** Lãi đã trích vào chi phí (TK 335) mà chưa trả. */
+  accruedUnpaid: number;
+  accruals: { period: string; from: string; to: string; amount: number }[];
   entries: LoanEntryView[];
 }
 

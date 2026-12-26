@@ -27,6 +27,8 @@ export class CashTransferDto {
   @IsNumber() @IsPositive({ message: 'Số tiền phải lớn hơn 0' }) amount!: number; // VND trả (mua ngoại tệ) hoặc VND thu về (bán)
   /** Số nguyên tệ, khi quỹ đi hoặc quỹ nhận là quỹ ngoại tệ. */
   @IsOptional() @IsNumber() @IsPositive({ message: 'Số ngoại tệ phải lớn hơn 0' }) fxAmount?: number;
+  /** Đổi thẳng hai loại ngoại tệ: số nguyên tệ nhận về; `amount` khi đó là giá trị VND của số nhận về theo tỷ giá thực tế. */
+  @IsOptional() @IsNumber() @IsPositive({ message: 'Số ngoại tệ nhận về phải lớn hơn 0' }) toFxAmount?: number;
   @OptionalText(500) description?: string;
 }
 
@@ -46,7 +48,7 @@ type Row = Prisma.CashTransferGetPayload<{ include: typeof INCLUDE }>;
 export const transferToApi = (t: Row) => ({
   id: t.id, code: t.code, date: toDay(t.date)!, fromAccountId: t.fromAccountId, fromAccountName: t.fromAccount.name,
   toAccountId: t.toAccountId, toAccountName: t.toAccount.name, amount: t.amount.toNumber(), description: t.description,
-  fxAmount: t.fxAmount?.toNumber() ?? null, currency: t.fromAccount.currency ?? t.toAccount.currency, difference: t.difference.toNumber(),
+  fxAmount: t.fxAmount?.toNumber() ?? null, currency: t.fromAccount.currency ?? t.toAccount.currency, toFxAmount: t.toFxAmount?.toNumber() ?? null, toCurrency: t.toFxAmount ? t.toAccount.currency : null, difference: t.difference.toNumber(),
   outVoucherCode: t.outVoucher.code, inVoucherCode: t.inVoucher.code, isCancelled: t.isCancelled, cancelReason: t.cancelReason,
 });
 
@@ -97,8 +99,11 @@ export class CashTransfersService {
       if (!from || !from.isActive) throw new BadRequestException('Tài khoản chuyển đi không có hoặc đã ngừng dùng.');
       if (!to || !to.isActive) throw new BadRequestException('Tài khoản nhận không có hoặc đã ngừng dùng.');
       await this.ensureSystemData(tx);
-      const { out: outAmount, amount, fx, rate, difference } = await this.exchange(tx, dto, from, to, day);
-      const part = (a: { currency: string | null }): FxPart | undefined => (a.currency ? { amount: fx!, rate: rate(a === from ? outAmount : amount) } : undefined);
+      const { out: outAmount, amount, fx, toFx, difference } = await this.exchange(tx, dto, from, to, day);
+      const part = (a: Account): FxPart | undefined => {
+        const units = a === to ? (toFx ?? fx) : fx;
+        return a.currency && units ? { amount: units, rate: (a === from ? outAmount : amount) / units } : undefined;
+      };
 
       const code = await this.sequences.nextCode('CT', tx);
       const note = `Chuyển tiền nội bộ ${code}: ${from.name} → ${to.name}${dto.description ? ` · ${dto.description}` : ''}`;
@@ -107,39 +112,42 @@ export class CashTransfersService {
       const inn = await this.vouchers.createIn(tx, { kind: 'THU', date: day, category: TRANSFER_IN_CATEGORY, partnerType: 'KHAC', accountId: to.id, amount, description: note }, user, part(to));
       const t = await tx.cashTransfer.create({
         data: {
-          code, date: fromDay(day)!, fromAccountId: from.id, toAccountId: to.id, amount, fxAmount: fx, difference, description: dto.description ?? null,
+          code, date: fromDay(day)!, fromAccountId: from.id, toAccountId: to.id, amount, fxAmount: fx, toFxAmount: toFx, difference, description: dto.description ?? null,
           outVoucherId: out.id, inVoucherId: inn.id, createdById: user.id,
         },
         include: INCLUDE,
       });
-      // Bán ngoại tệ: tiền về khác giá trị ghi sổ thì phần chênh lệch nằm ở 113, chuyển sang 515 / 635.
+      // Bán hoặc đổi ngoại tệ: tiền về khác giá trị ghi sổ thì phần chênh lệch nằm ở 113, chuyển sang 515 / 635.
       if (difference && (await this.ledger.isLedgerActive(tx, day))) {
         await this.ledger.postEntry(tx, {
-          date: day, source: 'FX', refType: 'CashTransfer', refId: t.id, createdById: user.id, description: `Chênh lệch tỷ giá khi bán ngoại tệ ${code}`,
+          date: day, source: 'FX', refType: 'CashTransfer', refId: t.id, createdById: user.id, description: `Chênh lệch tỷ giá khi ${toFx ? 'đổi' : 'bán'} ngoại tệ ${code}`,
           lines: difference > 0 ? [{ accountCode: '113', debit: difference }, { accountCode: '515', credit: difference }] : [{ accountCode: '635', debit: -difference }, { accountCode: '113', credit: -difference }],
         });
       }
       await this.audit.log(tx, {
         action: 'cash_transfer.create', entityType: 'CashTransfer', entityId: t.id, entityCode: code,
-        summary: `Chuyển tiền nội bộ ${code}: ${vnd(amount)}${fx ? ` (${fx.toLocaleString('vi-VN')} ${from.currency ?? to.currency})` : ''} từ ${from.name} sang ${to.name}`, related: [out.code, inn.code],
+        summary: `Chuyển tiền nội bộ ${code}: ${vnd(amount)}${fx ? ` (${fx.toLocaleString('vi-VN')} ${from.currency ?? to.currency}${toFx ? ` đổi ${toFx.toLocaleString('vi-VN')} ${to.currency}` : ''})` : ''} từ ${from.name} sang ${to.name}`, related: [out.code, inn.code],
       });
       return transferToApi(t);
     });
   }
 
-  /** Giá trị hai phiếu khi có quỹ ngoại tệ: mua thì theo số VND trả; bán thì xuất theo tỷ giá ghi sổ; cùng loại tiền thì mang giá trị ghi sổ sang. */
+  /** Giá trị hai phiếu khi có quỹ ngoại tệ: mua thì theo số VND trả; bán hoặc đổi sang loại khác thì xuất theo tỷ giá ghi sổ, nhận theo giá trị thực tế; cùng loại tiền thì mang giá trị ghi sổ sang. */
   private async exchange(tx: Prisma.TransactionClient, dto: CashTransferDto, from: Account, to: Account, day: string) {
     const currency = from.currency ?? to.currency;
-    if (!currency) return { out: dto.amount, amount: dto.amount, fx: null, rate: () => 0, difference: 0 };
-    if (from.currency && to.currency && from.currency !== to.currency) throw new BadRequestException('Đổi thẳng hai loại ngoại tệ chưa làm được: bán ra VND rồi mua loại kia.');
+    if (!currency) return { out: dto.amount, amount: dto.amount, fx: null, toFx: null, difference: 0 };
+    const swap = !!from.currency && !!to.currency && from.currency !== to.currency;
+    const toFx = swap ? roundFx(dto.toFxAmount ?? 0, to.currency!) : null;
+    if (swap && !(toFx! > 0)) throw new BadRequestException(`Nhập số ${to.currency} nhận về.`);
     const fx = roundFx(dto.fxAmount ?? 0, currency);
     if (fx <= 0) throw new BadRequestException(`Nhập số ${currency}.`);
-    const rate = (value: number) => value / fx;
-    if (!from.currency) return { out: dto.amount, amount: dto.amount, fx, rate, difference: 0 };
+    if (!from.currency) return { out: dto.amount, amount: dto.amount, fx, toFx, difference: 0 };
     await tx.$queryRaw`SELECT "id" FROM "CashAccount" WHERE "id" = ${from.id} FOR UPDATE`;
     await assertFxCovers(tx, from, day, fx);
     const book = issueValue(fx, await fxBalance(tx, from, day));
-    return to.currency ? { out: book, amount: book, fx, rate, difference: 0 } : { out: book, amount: dto.amount, fx, rate, difference: dto.amount - book };
+    if (to.currency && !swap) return { out: book, amount: book, fx, toFx, difference: 0 };
+    const amount = Math.round(dto.amount);
+    return { out: book, amount, fx, toFx, difference: amount - book };
   }
 
   async cancel(id: string, reason: string | undefined, user: AuthUser) {

@@ -16,6 +16,7 @@ import { QuickSupplierDialogComponent } from '../../shared/quick-create/quick-su
 import { DateInputDirective } from '../../shared/date-input/date-input.directive';
 import { newestFirst } from '../../shared/column-sort';
 import { ToastService } from '../../core/services/toast.service';
+import { CURRENCIES } from '../sales-orders/sales-order.rules';
 import { ImportDeclarationsComponent } from './import-declarations.component';
 
 /** TK dùng được trên hoá đơn không qua kho (khớp BILL_ACCOUNTS ở server): hàng tồn kho đi qua phiếu nhập kho. */
@@ -46,7 +47,7 @@ const blankRow = (): Row => ({ accountCode: '642', description: '', amount: null
     <div class="page-header">
       <div>
         <h1>Hoá đơn mua hàng, dịch vụ</h1>
-        <p class="subtitle">{{ tab() === 'bill' ? 'Khoản mua không nhập kho (điện, nước, vận chuyển, thuê ngoài…): ghi chi phí, thuế GTGT đầu vào và công nợ phải trả nhà cung cấp.' : 'Thuế của hàng nhập khẩu: thuế nhập khẩu cộng vào giá nhập, thuế GTGT được khấu trừ khi đã nộp.' }}</p>
+        <p class="subtitle">{{ tab() === 'bill' ? 'Khoản mua không nhập kho (điện, nước, vận chuyển, thuê ngoài…): ghi chi phí, thuế GTGT đầu vào và công nợ phải trả nhà cung cấp.' : 'Thuế của hàng nhập khẩu: thuế nhập khẩu, tiêu thụ đặc biệt, bảo vệ môi trường cộng vào giá nhập; thuế GTGT được khấu trừ khi đã nộp.' }}</p>
       </div>
       @if (canCreate() && !creating() && !imports()?.creating()) {
         <div class="toolbar">
@@ -96,6 +97,17 @@ const blankRow = (): Row => ({ accountCode: '642', description: '', amount: null
             <label for="hm-idate">Ngày hoá đơn</label>
             <input id="hm-idate" appDate [max]="today" [ngModel]="invoiceDate()" (ngModelChange)="invoiceDate.set($event)" />
           </div>
+          <div class="field">
+            <label for="hm-currency">Loại tiền</label>
+            <select id="hm-currency" [ngModel]="currency()" (ngModelChange)="setCurrency($event)">@for (c of currencies; track c) { <option [value]="c">{{ c }}</option> }</select>
+          </div>
+          @if (foreign()) {
+            <div class="field span-2">
+              <label for="hm-fxrate">Tỷ giá {{ currency() }} <span class="required-mark">*</span></label>
+              <input id="hm-fxrate" type="number" min="0" step="any" class="num" [ngModel]="rate()" (ngModelChange)="rate.set($event)" />
+              <span class="hint">Công nợ và chi phí ghi bằng VND theo tỷ giá này. Trả bằng quỹ {{ currency() }} ở Kế toán › Ngoại tệ.</span>
+            </div>
+          }
           <div class="field span-3">
             <label for="hm-desc">Diễn giải</label>
             <input id="hm-desc" type="text" maxlength="300" placeholder="VD: Tiền điện tháng 11" [ngModel]="description()" (ngModelChange)="description.set($event)" />
@@ -106,7 +118,7 @@ const blankRow = (): Row => ({ accountCode: '642', description: '', amount: null
           <table class="line-table book-table">
             <thead><tr>
               <th scope="col">Tài khoản hạch toán</th><th scope="col">Nội dung</th>
-              <th scope="col" class="r">Thành tiền (chưa thuế)</th><th scope="col" class="r">Thuế suất</th><th scope="col" class="r">Tiền thuế</th>
+              <th scope="col" class="r">Thành tiền {{ foreign() ? currency() + ' ' : '' }}(chưa thuế)</th>@if (foreign()) { <th scope="col" class="r">Quy đổi VND</th> }<th scope="col" class="r">Thuế suất</th><th scope="col" class="r">Tiền thuế</th>
               <th scope="col"><span class="visually-hidden">Xoá dòng</span></th>
             </tr></thead>
             <tbody>
@@ -118,7 +130,11 @@ const blankRow = (): Row => ({ accountCode: '642', description: '', amount: null
                     </select>
                   </td>
                   <td><input type="text" maxlength="200" [ngModel]="r.description" (ngModelChange)="patch(i, { description: $event })" [attr.aria-label]="'Nội dung dòng ' + (i + 1)" /></td>
-                  <td class="r"><input type="text" appMoney class="num money-cell" placeholder="0" [ngModel]="r.amount" (ngModelChange)="patch(i, { amount: $event })" [attr.aria-label]="'Thành tiền dòng ' + (i + 1)" /></td>
+                  <td class="r">
+                    @if (foreign()) { <input type="number" min="0" step="0.01" class="num money-cell" placeholder="0" [ngModel]="r.amount" (ngModelChange)="patch(i, { amount: $event })" [attr.aria-label]="'Thành tiền dòng ' + (i + 1)" /> }
+                    @else { <input type="text" appMoney class="num money-cell" placeholder="0" [ngModel]="r.amount" (ngModelChange)="patch(i, { amount: $event })" [attr.aria-label]="'Thành tiền dòng ' + (i + 1)" /> }
+                  </td>
+                  @if (foreign()) { <td class="r num">{{ money(vnd(r)) }}</td> }
                   <td class="r">
                     <select [ngModel]="r.vatRate" (ngModelChange)="patch(i, { vatRate: +$event })" [attr.aria-label]="'Thuế suất dòng ' + (i + 1)">
                       @for (v of vatRates; track v) { <option [ngValue]="v">{{ v }}%</option> }
@@ -130,8 +146,8 @@ const blankRow = (): Row => ({ accountCode: '642', description: '', amount: null
               }
             </tbody>
             <tfoot>
-              <tr><td colspan="2">Cộng</td><td class="r num">{{ money(totals().taxable) }}</td><td></td><td class="r num">{{ money(totals().vat) }}</td><td></td></tr>
-              <tr><td colspan="2">Tổng thanh toán (công nợ phải trả)</td><td class="r num" colspan="3">{{ money(totals().total) }}</td><td></td></tr>
+              <tr><td [attr.colspan]="foreign() ? 3 : 2">Cộng</td><td class="r num">{{ money(totals().taxable) }}</td><td></td><td class="r num">{{ money(totals().vat) }}</td><td></td></tr>
+              <tr><td [attr.colspan]="foreign() ? 3 : 2">Tổng thanh toán (công nợ phải trả)</td><td class="r num" colspan="3">{{ money(totals().total) }}</td><td></td></tr>
             </tfoot>
           </table>
         </div>
@@ -214,6 +230,7 @@ export class PurchaseBillsComponent {
     { key: 'taxable', label: 'Chưa thuế', align: 'right', format: (b) => formatVnd(b.taxable) },
     { key: 'vat', label: 'Thuế GTGT', align: 'right', format: (b) => formatVnd(b.vat) },
     { key: 'total', label: 'Tổng cộng', align: 'right', format: (b) => formatVnd(b.total) },
+    { key: 'currency', label: 'Ngoại tệ', format: (b) => (b.currency ? `${b.currency}, tỷ giá ${b.exchangeRate!.toLocaleString('vi-VN')}` : ''), mono: true },
     { key: 'status', label: 'Trạng thái', format: (b) => (b.isCancelled ? 'Đã huỷ' : 'Đã ghi'), badge: (b) => (b.isCancelled ? 'badge-muted' : 'badge-success') },
   ];
 
@@ -265,9 +282,15 @@ export class PurchaseBillsComponent {
       .map((o) => ({ value: o.id, code: o.code, label: suppliers.get(o.supplierId) ?? '—' }));
   });
 
-  readonly lineVat = (r: Row) => Math.round((Math.round(r.amount ?? 0) * r.vatRate) / 100);
+  readonly currencies = CURRENCIES;
+  readonly currency = signal<string>('VND');
+  readonly rate = signal<number | null>(null);
+  readonly foreign = computed(() => this.currency() !== 'VND');
+  /** Thành tiền một dòng bằng VND. */
+  readonly vnd = (r: Row) => Math.round((r.amount ?? 0) * (this.foreign() ? (this.rate() ?? 0) : 1));
+  readonly lineVat = (r: Row) => Math.round((this.vnd(r) * r.vatRate) / 100);
   readonly totals = computed(() => {
-    const taxable = this.rows().reduce((s, r) => s + Math.round(r.amount ?? 0), 0);
+    const taxable = this.rows().reduce((s, r) => s + this.vnd(r), 0);
     const vat = this.rows().reduce((s, r) => s + this.lineVat(r), 0);
     return { taxable, vat, total: taxable + vat };
   });
@@ -277,6 +300,7 @@ export class PurchaseBillsComponent {
     if (this.date() > isoDay(new Date())) return 'Ngày hạch toán không được sau hôm nay.';
     if ((this.series().trim() || this.invoiceDate()) && !this.invoiceNo().trim()) return 'Nhập số hoá đơn NCC (hoặc xoá ký hiệu và ngày hoá đơn).';
     if (this.invoiceDate() && this.invoiceDate() > isoDay(new Date())) return 'Ngày hoá đơn không được sau hôm nay.';
+    if (this.foreign() && !((this.rate() ?? 0) > 0)) return `Nhập tỷ giá ${this.currency()}.`;
     if (this.hasLanded() && !this.purchaseOrderId()) return 'Chọn đơn nhập hàng nhận chi phí mua hàng.';
     const bad = this.rows().findIndex((r) => !r.description.trim() || !(r.amount && r.amount > 0));
     if (bad >= 0) return `Dòng ${bad + 1}: nhập nội dung và thành tiền lớn hơn 0.`;
@@ -298,8 +322,17 @@ export class PurchaseBillsComponent {
     this.rows.set([blankRow()]);
     this.purchaseOrderId.set('');
     this.basis.set('GIA_TRI');
+    this.currency.set('VND'); this.rate.set(null);
     this.attempted.set(false);
     this.creating.set(true);
+  }
+
+  /** Đổi loại tiền thì số đã gõ là của loại tiền cũ: bỏ đi để nhập lại. */
+  setCurrency(c: string) {
+    if (c === this.currency()) return;
+    this.currency.set(c);
+    this.rate.set(null);
+    this.rows.update((rs) => rs.map((r) => ({ ...r, amount: null })));
   }
 
   patch(i: number, change: Partial<Row>) {
@@ -315,7 +348,8 @@ export class PurchaseBillsComponent {
     const body: PurchaseBillInput = {
       supplierId: this.supplierId(), date: this.date(), description: this.description().trim() || undefined,
       invoiceSeries: this.series().trim() || undefined, invoiceNo: this.invoiceNo().trim() || undefined, invoiceDate: this.invoiceDate() || undefined,
-      lines: this.rows().map((r) => ({ accountCode: r.accountCode, description: r.description.trim(), amount: Math.round(r.amount ?? 0), vatRate: r.vatRate })),
+      lines: this.rows().map((r) => ({ accountCode: r.accountCode, description: r.description.trim(), amount: this.foreign() ? r.amount! : Math.round(r.amount ?? 0), vatRate: r.vatRate })),
+      ...(this.foreign() ? { currency: this.currency(), exchangeRate: this.rate()! } : {}),
       ...(this.hasLanded() ? { purchaseOrderId: this.purchaseOrderId(), allocationBasis: this.basis() } : {}),
     };
     this.busy.set(true);

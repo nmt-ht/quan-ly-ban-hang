@@ -89,6 +89,8 @@ const CASH_CATEGORIES = [
   { code: 'THU_NHAN_TRUOC', name: 'Thu doanh thu nhận trước', kind: 'THU', partnerType: 'KHAC', isDefault: false, sortOrder: 28, defaultAccountCode: '3387' },
   { code: 'CHI_NHAN_TRUOC', name: 'Hoàn doanh thu nhận trước', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 29, defaultAccountCode: '3387' },
   { code: 'CHI_THUE_NK', name: 'Nộp thuế nhập khẩu', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 30, defaultAccountCode: '3333' },
+  { code: 'CHI_TTDB_NK', name: 'Nộp thuế tiêu thụ đặc biệt hàng nhập khẩu', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 32, defaultAccountCode: '3332' },
+  { code: 'CHI_BVMT_NK', name: 'Nộp thuế bảo vệ môi trường hàng nhập khẩu', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 33, defaultAccountCode: '33381' },
   { code: 'CHI_GTGT_NK', name: 'Nộp thuế GTGT hàng nhập khẩu', kind: 'CHI', partnerType: 'KHAC', isDefault: false, sortOrder: 31, defaultAccountCode: '33312' },
 ] as const;
 
@@ -114,9 +116,12 @@ const CHART = [
   ['333', 'Thuế và các khoản phải nộp Nhà nước', null, 'NO_PHAI_TRA', 'CO', false],
   ['3331', 'Thuế GTGT phải nộp', '333', 'NO_PHAI_TRA', 'CO', true],
   ['33312', 'Thuế GTGT hàng nhập khẩu', '333', 'NO_PHAI_TRA', 'CO', true],
+  ['3332', 'Thuế tiêu thụ đặc biệt', '333', 'NO_PHAI_TRA', 'CO', true],
   ['3333', 'Thuế xuất, nhập khẩu', '333', 'NO_PHAI_TRA', 'CO', true],
   ['3334', 'Thuế thu nhập doanh nghiệp', '333', 'NO_PHAI_TRA', 'CO', true],
   ['3335', 'Thuế thu nhập cá nhân', '333', 'NO_PHAI_TRA', 'CO', true],
+  ['33381', 'Thuế bảo vệ môi trường', '333', 'NO_PHAI_TRA', 'CO', true],
+  ['335', 'Chi phí phải trả', null, 'NO_PHAI_TRA', 'CO', true],
   ['338', 'Phải trả, phải nộp khác', null, 'NO_PHAI_TRA', 'CO', false],
   ['3381', 'Tài sản thừa chờ giải quyết', '338', 'NO_PHAI_TRA', 'CO', true],
   ['3382', 'Kinh phí công đoàn', '338', 'NO_PHAI_TRA', 'CO', true],

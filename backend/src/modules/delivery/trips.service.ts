@@ -100,6 +100,15 @@ function tripToApi(t: TripRow, orders: Map<string, OrderWithLines>) {
   };
 }
 
+/** Chốt giao, thêm ảnh giao hàng: the tài xế named on the chuyến, or whoever điều phối chuyến (trip.update). */
+export function assertDriver(t: { code: string; driverName: string | null }, user: AuthUser, what = 'chốt giao'): void {
+  if (user.permissions.includes('trip.update')) return;
+  const same = (a: string, b: string) => a.trim().localeCompare(b.trim(), 'vi', { sensitivity: 'base' }) === 0;
+  if (!t.driverName || !same(t.driverName, user.name)) {
+    throw new ForbiddenException(`Chỉ tài xế của chuyến ${t.code}${t.driverName ? ` (${t.driverName})` : ''} hoặc người điều phối mới ${what} được.`);
+  }
+}
+
 @Injectable()
 export class TripsService {
   constructor(
@@ -266,7 +275,7 @@ export class TripsService {
     id: string, orderId: string, lines: { lineIndex: number; received: number }[], note: string | undefined, user: AuthUser, date?: string,
   ) {
     return this.step(id, ['DA_XUAT_KHO'], 'Chỉ chốt giao khi chuyến đã xuất kho.', async (tx, t) => {
-      this.assertDriver(t, user);
+      assertDriver(t, user);
       const link = t.orders.find((x) => x.orderId === orderId);
       if (!link) throw new BadRequestException('Đơn không nằm trên chuyến này.');
       if (link.confirmedAt) throw new BadRequestException('Đơn này đã chốt giao.');
@@ -310,7 +319,7 @@ export class TripsService {
   /** Bỏ chốt (before the truck is back): the received quantities are taken back, the order is Đang giao again. */
   unconfirm(id: string, orderId: string, user: AuthUser) {
     return this.step(id, ['DA_XUAT_KHO'], 'Chỉ bỏ chốt khi xe chưa về kho.', async (tx, t) => {
-      this.assertDriver(t, user);
+      assertDriver(t, user);
       const link = t.orders.find((x) => x.orderId === orderId);
       if (!link?.confirmedAt) throw new BadRequestException('Đơn này chưa chốt giao.');
       // Hàng khách đã trả lại phải còn nằm trong số đã nhận — bỏ chốt sau đó sẽ làm số trả lớn hơn số nhận.
@@ -425,15 +434,6 @@ export class TripsService {
   }
 
   // ---------- helpers ----------
-
-  /** Chốt giao: the tài xế named on the chuyến, or whoever điều phối chuyến (trip.update). */
-  private assertDriver(t: { code: string; driverName: string | null }, user: AuthUser): void {
-    if (user.permissions.includes('trip.update')) return;
-    const same = (a: string, b: string) => a.trim().localeCompare(b.trim(), 'vi', { sensitivity: 'base' }) === 0;
-    if (!t.driverName || !same(t.driverName, user.name)) {
-      throw new ForbiddenException(`Chỉ tài xế của chuyến ${t.code}${t.driverName ? ` (${t.driverName})` : ''} hoặc người điều phối mới chốt giao được.`);
-    }
-  }
 
   /** Lock the trip, check its status, run the change, answer the trip (plus what the change returns). */
   private step<R extends object | void>(id: string, allowed: DeliveryTripStatus[], refusal: string, change: (tx: Tx, t: TripRow) => Promise<R>) {

@@ -44,9 +44,11 @@ const total = (rows: NoteRow[], label = 'Cộng'): NoteRow => ({
 });
 const TAXES: [string, string][] = [
   ['3331', 'Thuế giá trị gia tăng'],
+  ['3332', 'Thuế tiêu thụ đặc biệt'],
   ['3333', 'Thuế xuất, nhập khẩu'],
   ['3334', 'Thuế thu nhập doanh nghiệp'],
   ['3335', 'Thuế thu nhập cá nhân'],
+  ['3338', 'Thuế bảo vệ môi trường và thuế khác'],
 ];
 
 /** Mục V và VI của B09-DNN. */
@@ -114,6 +116,7 @@ export function buildNotes(i: NotesInput): { balance: NoteTable[]; income: NoteT
     ['Bảo hiểm thất nghiệp', (p) => credit(p, '3385')],
     ['Tài sản thừa chờ giải quyết', (p) => credit(p, '3381')],
     ['Doanh thu chưa thực hiện', (p) => credit(p, '3387')],
+    ['Chi phí phải trả', (p) => credit(p, '335')],
   ]);
 
   // Vốn chủ sở hữu: số đầu năm, tăng, giảm, cuối năm (tăng/giảm là chênh lệch cuối − đầu).

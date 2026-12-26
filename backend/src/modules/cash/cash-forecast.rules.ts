@@ -1,5 +1,6 @@
 // Dự báo dòng tiền — phần tính không cần cơ sở dữ liệu. Ngày là chuỗi YYYY-MM-DD.
 import { addDays } from '../../common/settle.js';
+import { LoanShape, interestDue, interestFrom, principalMoves } from '../accounting/loan.rules.js';
 
 export type ForecastStep = 'day' | 'week' | 'month';
 export type ForecastGroup = 'PHAI_THU' | 'PHAI_TRA' | 'KHAC';
@@ -32,6 +33,25 @@ export function occurrences(item: { date: string; monthly: boolean; untilDate?: 
     if (day > to) return out;
     if (inside(day)) out.push(day);
   }
+}
+
+/**
+ * Lãi vay phải trả từ `today` đến `to`, tính như không trả gốc trước hạn: mỗi tháng vào ngày `interestDay`, phần cuối vào ngày đáo hạn. Không có ngày
+ * trả hằng tháng thì trả hết lãi khi đáo hạn; đã quá hạn thì coi như trả hôm nay. Lãi chưa trả từ trước dồn vào lần đầu.
+ */
+export function interestPlan(l: LoanShape, x: { rate: number; basis: number; interestDay: number | null }, today: string, to: string): { date: string; amount: number }[] {
+  let from = interestFrom(l);
+  if (!from) return [];
+  const moves = principalMoves(l), end = l.dueDate < today ? today : l.dueDate;
+  const days = x.interestDay ? occurrences({ date: `${l.startDate.slice(0, 7)}-${pad(x.interestDay)}`, monthly: true }, today, to).filter((d) => d < end) : [];
+  if (end <= to) days.push(end);
+  const out: { date: string; amount: number }[] = [];
+  for (const date of days) {
+    const amount = interestDue(moves, from, date, x.rate, x.basis);
+    if (date > from) from = date;
+    if (amount > 0) out.push({ date, amount });
+  }
+  return out;
 }
 
 /** Các kỳ liền nhau từ `from` đến `to`: theo ngày, theo tuần (thứ Hai đến Chủ nhật) hoặc theo tháng; kỳ đầu và cuối có thể thiếu ngày. */

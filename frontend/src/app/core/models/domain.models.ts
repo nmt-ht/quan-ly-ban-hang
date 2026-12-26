@@ -775,7 +775,8 @@ export interface PrepaidItemView {
   id: string; code: string; name: string; cost: number; allocated: number; remaining: number;
   startDate: string; allocationMonths: number; monthly: number; department?: string; quantity: number;
   expenseAccount: string; fundingAccount: string; status: 'DANG_PHAN_BO' | 'HET_PHAN_BO' | 'DA_GIAM'; note?: string;
-  writeOff?: { date: string; reason: string; amount: number; accountCode: string };
+  /** Các lần ghi giảm còn hiệu lực, mới nhất trước; không có `quantity` = ghi giảm hết. */
+  writeOffs: { date: string; reason: string; amount: number; accountCode: string; quantity?: number }[];
 }
 export interface FixedAssetView {
   id: string; code: string; name: string; cost: number; accumulated: number;

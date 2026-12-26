@@ -98,6 +98,34 @@ describe('Ngân sách, công cụ dụng cụ, chỉ số tài chính (e2e)', ()
       await post(`tool-counts/${c.id}/cancel`, { reason: 'đếm lại' }).expect(200);
       await post(`tool-counts/${c.id}/cancel`).expect(400);
     });
+
+    it('ghi giảm một phần: giá trị của phần đó vào chi phí, phần còn lại phân bổ tiếp, huỷ thì trở lại như cũ', async () => {
+      const view = async () => (await get<{ id: string; cost: number; allocated: number; quantity: number; status: string; writeOffs: object[] }[]>('prepaid')).find((i) => i.id === tool)!;
+      const off = (body: object) => post(`prepaid/${tool}/write-off`, { date: '2019-06-05', reason: 'Hỏng', ...body });
+      const before = await net('641');
+      await off({ quantity: 0 }).expect(400);
+      await off({ quantity: 4 }).expect(400);
+      await off({ quantity: 1 }).expect(200);
+      expect(await view()).toMatchObject({ cost: 8_000_000, allocated: 1_333_333, quantity: 2, status: 'DANG_PHAN_BO', writeOffs: [{ quantity: 1, amount: 3_333_333 }] });
+      expect(await net('641') - before).toBe(3_333_333);
+      const book = (date: string) => get<{ assetId: string }[]>(`tool-counts/book?date=${date}`).then((b) => b.find((x) => x.assetId === tool));
+      expect(await book('2019-06-04')).toMatchObject({ quantity: 3, cost: 12_000_000, accumulated: 2_000_000 });
+      expect(await book('2019-06-05')).toMatchObject({ quantity: 2, cost: 8_000_000, accumulated: 1_333_333 });
+      await post('prepaid/allocate/undo', { period: '2019-05' }).expect(400); // số ghi giảm tính theo tháng này
+      await post('prepaid/allocate', { period: '2019-06' }).expect(200);
+      expect(await net('641') - before).toBe(4_000_000);
+      await post('prepaid/allocate/undo', { period: '2019-06' }).expect(200);
+
+      await off({ date: '2019-06-06' }).expect(200); // ghi giảm nốt
+      expect(await view()).toMatchObject({ status: 'DA_GIAM', quantity: 2 });
+      expect(await net('641') - before).toBe(10_000_000);
+      await post(`prepaid/${tool}/write-off/undo`).expect(200); // lần gần nhất trước
+      expect(await view()).toMatchObject({ status: 'DANG_PHAN_BO', cost: 8_000_000, quantity: 2 });
+      await post(`prepaid/${tool}/write-off/undo`).expect(200);
+      expect(await view()).toMatchObject({ cost: 12_000_000, allocated: 2_000_000, quantity: 3, writeOffs: [] });
+      expect(await net('641')).toBe(before);
+      await post(`prepaid/${tool}/write-off/undo`).expect(400);
+    });
   });
 
   it('phân tích tài chính: số lấy từ báo cáo, kèm cùng kỳ năm trước', async () => {
