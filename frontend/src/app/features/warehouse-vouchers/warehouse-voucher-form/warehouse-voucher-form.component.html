@@ -192,6 +192,8 @@
       </div>
     </section>
 
+    @if (voucher(); as v) { @if (tracksLots()) { <app-voucher-lots [voucherId]="v.id" [cancelled]="v.isCancelled" /> } }
+
     @if (postedDifference(); as d) {
       <section class="card section-block" aria-labelledby="wv-diff">
         <h2 id="wv-diff" class="form-section-title">Chênh lệch trên sổ cái</h2>

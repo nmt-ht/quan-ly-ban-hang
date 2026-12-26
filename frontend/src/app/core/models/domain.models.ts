@@ -48,7 +48,15 @@ export interface Product {
   images?: ProductImage[]; // first image is the main one (Ảnh chính)
   createdAt?: string; // ISO; demo rows predate this field
   updatedAt?: string;
+  /** Tên gọi khác để tìm: tên khách quen gọi, tên cũ, tên viết tắt. */
+  aliases?: string[];
+  /** Tài khoản kho chọn riêng; trống = theo tính chất (thành phẩm 155, hàng khác 156). */
+  stockAccount?: string | null;
+  trackMode?: TrackMode;
 }
+
+/** Theo dõi tồn chi tiết: không, theo lô và hạn dùng, hay từng chiếc theo số serial. */
+export type TrackMode = 'KHONG' | 'LO' | 'SERIAL';
 
 export interface ProductImage {
   id: string;
@@ -746,12 +754,16 @@ export interface EmployeeView {
 /** upTo vắng = bậc cuối, không giới hạn (API bỏ giá trị null). */
 export interface TaxBracketView { upTo?: number | null; rate: number }
 export interface PayrollParamsView {
+  /** Kỳ (YYYY-MM) bắt đầu áp dụng bộ tham số này. */
+  effectiveFrom: string;
   bhxhEmployee: number; bhytEmployee: number; bhtnEmployee: number;
   bhxhEmployer: number; bhytEmployer: number; bhtnEmployer: number; kpcd: number;
   socialCap: number; unemploymentCap: number; personalDeduction: number; dependentDeduction: number;
   hoursPerDay: number; prorateAllowance: boolean; overtimeTax: 'MIEN_TOAN_BO' | 'MIEN_PHAN_VUOT' | 'TINH_THUE'; flatTaxRate: number; flatTaxThreshold: number;
   brackets: TaxBracketView[];
 }
+/** Một bộ tham số lương; `first` = bộ ban đầu, `runs` = số kỳ đã chốt theo bộ này. */
+export interface PayrollSettingsVersion { effectiveFrom: string; first: boolean; runs: number }
 export interface PayrollRowView {
   employeeId: string; code: string; name: string; center: PayrollCenterKey; adjustment: number;
   gross: number; bhxhEe: number; bhytEe: number; bhtnEe: number; taxable: number; pit: number; net: number;

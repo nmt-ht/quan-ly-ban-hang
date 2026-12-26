@@ -7,6 +7,8 @@ import { AuditService } from '../../audit/audit.service.js';
 import { assertOpenPeriod, documentDay } from '../../common/period-lock.js';
 import { AuthUser } from '../../auth/auth.service.js';
 import { StocktakeService } from './stocktake.js';
+import { StockLotsService } from './stock-lots.js';
+import type { LotPick } from './lot.rules.js';
 import { SnapshotCache } from '../../common/snapshot-cache.js';
 import { jsonRows } from '../../common/json-rows.js';
 import { inOrderOf } from '../../common/paging.js';
@@ -33,6 +35,8 @@ export interface VoucherLineInput {
    */
   unitCost?: number;
   note?: string;
+  /** Lô, serial của dòng này (mặt hàng có theo dõi); không ghi thì StockLotsService tự lấy. */
+  lots?: LotPick[];
 }
 
 /** A phiếu kho to post. Source ids are set when another document (đơn nhập, đơn bán, LSX, chuyến) creates it. */
@@ -106,6 +110,7 @@ export class InventoryService {
     private readonly sequences: SequenceService,
     private readonly audit: AuditService,
     private readonly stocktakes: StocktakeService,
+    private readonly stockLots: StockLotsService,
   ) {}
 
   /** Mã of vouchers just posted, for the source document's Nhật ký line. */
@@ -249,6 +254,7 @@ export class InventoryService {
     });
     await this.checkStock(tx, await this.applyStock(tx, type, warehouseId, target, rows, 1), actor);
     if (type === 'KIEM_KE') await this.stocktakes.post(tx, v.id, actor.id);
+    await this.stockLots.post(tx, v.id, new Map(lines.map((l) => [l.productId, l.lots ?? []])), actor.id);
     const where = warehouses.find((w) => w.id === warehouseId)?.name + (target ? ` → ${warehouses.find((w) => w.id === target)?.name}` : '');
     await this.audit.log(tx, {
       action: 'warehouse_voucher.create', entityType: 'WarehouseVoucher', entityId: v.id, entityCode: v.code,

@@ -1,7 +1,7 @@
 // Shapes of /api/accounting/costing (backend src/modules/accounting/costing.ts). Trường null có thể vắng trong câu trả lời.
 
-/** TUC_THOI: bình quân tức thời (mỗi phiếu lấy giá lúc lưu); CUOI_KY: bình quân cuối kỳ (mỗi tháng tính lại một lần). */
-export type CostingMethod = 'TUC_THOI' | 'CUOI_KY';
+/** TUC_THOI: bình quân tức thời (mỗi phiếu lấy giá lúc lưu); CUOI_KY: bình quân cuối kỳ (mỗi tháng tính lại một lần); NHAP_TRUOC: nhập trước xuất trước, cũng tính theo tháng. */
+export type CostingMethod = 'TUC_THOI' | 'CUOI_KY' | 'NHAP_TRUOC';
 export type CostingStatus = 'TRONG' | 'CHUA_TINH' | 'DA_TINH' | 'CAN_TINH_LAI';
 
 export interface CostingMonth {
@@ -18,6 +18,7 @@ export interface CostingRow {
   productId: string; code: string; name: string; unit: string; account: string;
   openingQuantity: number; openingValue: number;
   inQuantity: number; inValue: number;
+  /** Giá bình quân của tháng; với nhập trước xuất trước là giá xuất trung bình. */
   average?: number | null;
   reason?: string | null;
   outQuantity: number; outBefore: number; outValue: number;
@@ -26,6 +27,8 @@ export interface CostingRow {
 
 export interface CostingSheet {
   month: string;
+  /** Cách tính của bảng này; bảng đã tính giữ cách tính lúc đó. */
+  method: CostingMethod;
   rows: CostingRow[];
   cogsDelta: number;
   entry: { accountCode: string; debit: number; credit: number }[];

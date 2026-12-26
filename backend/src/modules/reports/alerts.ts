@@ -3,6 +3,7 @@
 import type { DebtRow } from '../../common/debt-rows.js';
 import { formatVnd as vnd } from './report.rules.js';
 import { EXPIRING_DAYS } from '../contracts/contracts.rules.js';
+import { EXPIRY_SOON_DAYS } from '../inventory/lot.rules.js';
 
 export type AlertLevel = 'bad' | 'warn';
 /** The dashboard area a problem belongs to (its area cards take their chip from these). */
@@ -40,6 +41,8 @@ export interface AlertInput {
   uninvoiced?: { count: number; oldest: string } | null;
   /** Khế ước vay còn nợ gốc: ngày đáo hạn và dư gốc (null = người dùng không xem kế toán). */
   loans?: { dueDate: string; balance: number }[] | null;
+  /** Lô còn hàng đã quá hạn dùng, và sắp hết hạn (null = người dùng không xem kho). */
+  lots?: { expired: number; soon: number } | null;
   /** Các khoản chi năm nay vượt dự toán luỹ kế (null = người dùng không xem kế toán). */
   budget?: { names: string[]; over: number } | null;
 }
@@ -127,6 +130,19 @@ export function alerts(i: AlertInput): Alert[] {
       key: 'min', level: 'warn', area: 'stock', title: `${i.belowMin} mặt hàng dưới tồn tối thiểu`,
       detail: 'Cần nhập hoặc sản xuất thêm để không đứt hàng.', to: '/kho/ton-kho', query: { belowMin: true }, cta: 'Xem tồn kho',
       sig: `min:${i.belowMin}`,
+    });
+  }
+
+  if (i.lots?.expired) {
+    out.push({
+      key: 'lot-expired', level: 'bad', area: 'stock', title: `${i.lots.expired} lô hàng đã quá hạn dùng còn trong kho`,
+      detail: 'Để riêng, trả nhà cung cấp hoặc xuất huỷ; phần mềm không tự lấy lô quá hạn khi xuất.', to: '/kho/lo-han-dung', cta: 'Xem lô hàng', sig: `lot-expired:${i.lots.expired}`,
+    });
+  }
+  if (i.lots?.soon) {
+    out.push({
+      key: 'lot-soon', level: 'warn', area: 'stock', title: `${i.lots.soon} lô hàng sắp hết hạn dùng`,
+      detail: `Hết hạn trong ${EXPIRY_SOON_DAYS} ngày tới: ưu tiên bán trước.`, to: '/kho/lo-han-dung', cta: 'Xem lô hàng', sig: `lot-soon:${i.lots.soon}`,
     });
   }
 

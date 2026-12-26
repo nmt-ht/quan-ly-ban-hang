@@ -30,7 +30,7 @@ import { ProductionAccountingService, ProductionCostsController, ProductionCosts
 import { EmployeesController, PayrollController, PayrollService } from './payroll.js';
 import { PieceworkController, TimesheetsController, TimesheetsService } from './timesheets.js';
 import { CostAllocationsController, CostAllocationsService } from './cost-allocations.js';
-import { BooksController, BooksService } from './books.js';
+import { BooksController, BooksService, yearOf } from './books.js';
 import { VatController, VatService } from './vat.js';
 import { CashFlowController, CashFlowService } from './cash-flow.js';
 import { PeriodClosingController, PeriodClosingService } from './period-closing.js';
@@ -345,6 +345,7 @@ export class AccountingService {
       if (entry.source === 'LOAN') throw new BadRequestException('Bút toán lãi vay không đảo riêng lẻ được: huỷ trích lãi hoặc huỷ lần trả nợ ở Kế toán › Khế ước vay.');
       if (entry.source === 'DEFERRED') throw new BadRequestException('Bút toán doanh thu nhận trước không đảo riêng lẻ được: huỷ ở Kế toán › Doanh thu nhận trước.');
       if (entry.source === 'ASSEMBLY') throw new BadRequestException('Bút toán lắp ráp, tháo dỡ không đảo riêng lẻ được: huỷ phiếu ở Kho › Lắp ráp, tháo dỡ.');
+      if (entry.source === 'STOCK_ACCOUNT') throw new BadRequestException('Bút toán đổi tài khoản kho không đảo riêng lẻ được: chọn lại tài khoản kho cũ trên mặt hàng.');
       if (entry.source === 'CASH_COUNT') throw new BadRequestException('Bút toán xử lý thừa, thiếu quỹ không đảo riêng lẻ được: huỷ lần xử lý ở Thu, chi tiền › Kiểm kê quỹ.');
       if (entry.refType === 'CostAllocation') throw new BadRequestException('Bút toán phân bổ chi phí sản xuất không đảo riêng lẻ được: huỷ phân bổ ở Kế toán › Giá thành sản xuất.');
       if (entry.refType === 'PayrollPayment') throw new BadRequestException('Bút toán nộp bảo hiểm không đảo riêng lẻ được: huỷ lần nộp ở Kế toán › Bảng lương.');
@@ -396,31 +397,31 @@ export class AccountingController {
   @RequirePermissions('accounting.view')
   @Get('ledger/:code')
   ledger(@Param('code') code: string, @Query('period') period?: string) {
-    return this.svc.ledgerOf(code, period?.trim() || String(new Date().getFullYear()));
+    return this.svc.ledgerOf(code, yearOf(period));
   }
 
   @RequirePermissions('accounting.view')
   @Get('trial-balance')
   trialBalance(@Query('period') period?: string) {
-    return this.svc.trialBalance(period?.trim() || String(new Date().getFullYear()));
+    return this.svc.trialBalance(yearOf(period));
   }
 
   @RequirePermissions('accounting.view')
   @Get('income-statement')
   incomeStatement(@Query('period') period?: string) {
-    return this.svc.incomeStatement(period?.trim() || String(new Date().getFullYear()));
+    return this.svc.incomeStatement(yearOf(period));
   }
 
   @RequirePermissions('accounting.view')
   @Get('balance-sheet')
   balanceSheet(@Query('period') period?: string) {
-    return this.svc.balanceSheet(period?.trim() || String(new Date().getFullYear()));
+    return this.svc.balanceSheet(yearOf(period));
   }
 
   @RequirePermissions('accounting.view')
   @Get('opening-balances')
   openingBalances(@Query('period') period?: string) {
-    return this.svc.openingBalances(period?.trim() || String(new Date().getFullYear()));
+    return this.svc.openingBalances(yearOf(period));
   }
 
   @RequirePermissions('accounting.view')
@@ -452,6 +453,6 @@ export class AccountingController {
 @Module({
   controllers: [ToolTransfersController, ToolCountsController, BudgetController, FinancialRatiosController, CostAllocationsController, AssetTransfersController, AssetAdjustmentsController, AssetCountsController, AccountingController, AccountsController, PeriodClosingController, CorporateTaxController, StatementsController, FixedAssetsController, PrepaidItemsController, ProductionCostsController, EmployeesController, PayrollController, TimesheetsController, PieceworkController, BooksController, VatController, CashFlowController, StockBookController, PartnerOpeningsController, CostingController],
   providers: [ToolTransfersService, ToolCountsService, BudgetService, FinancialRatiosService, CostAllocationsService, AssetTransfersService, AssetAdjustmentsService, AssetCountsService, AccountingService, AccountsService, PeriodClosingService, CorporateTaxService, StatementsService, LedgerService, FixedAssetsService, PrepaidItemsService, ProductionAccountingService, ProductionCostsService, PayrollService, TimesheetsService, BooksService, VatService, PayablesService, CashFlowService, StockBookService, PartnerOpeningsService, CostingService],
-  exports: [LedgerService, ProductionAccountingService, BudgetService],
+  exports: [LedgerService, ProductionAccountingService, BudgetService, StockBookService],
 })
 export class AccountingModule {}

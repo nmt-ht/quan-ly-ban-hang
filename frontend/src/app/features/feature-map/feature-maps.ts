@@ -102,11 +102,12 @@ export const FEATURE_MAPS: FeatureMap[] = [
       n('lr', 'Lắp ráp, tháo dỡ', 'Ghép bộ phận thành hàng, hoặc tách ra', '/kho/lap-rap', 'grid', 1, 3),
       n('ph', 'Nhập, xuất kho', 'Nhập, xuất, chuyển, kiểm kê, huỷ', '/kho/phieu', 'arrows-inout', 2, 1),
       n('tk', 'Tồn kho', 'Tồn theo kho, cảnh báo dưới tối thiểu', '/kho/ton-kho', 'stock', 3, 1),
+      n('lo', 'Lô, hạn dùng, serial', 'Tồn theo lô, tra serial đã bán', '/kho/lo-han-dung', 'hourglass', 3, 2),
     ],
     edges: [
       { from: 'vt', to: 'sx', label: 'Định mức' },
       { from: 'dm', to: 'ph', label: 'Nhập' }, { from: 'dh', to: 'ph', label: 'Xuất' }, { from: 'sx', to: 'ph', label: 'Xuất, nhập' }, { from: 'lr', to: 'ph' },
-      { from: 'ph', to: 'tk' },
+      { from: 'ph', to: 'tk' }, { from: 'ph', to: 'lo' },
     ],
   },
   {

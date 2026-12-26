@@ -44,6 +44,7 @@ export const routes: Routes = [
       { path: 'kho/phieu/lap/:kind', loadComponent: () => import('./features/warehouse-vouchers/warehouse-voucher-form/warehouse-voucher-form.component').then((m) => m.WarehouseVoucherFormComponent) },
       { path: 'kho/phieu/:id', loadComponent: () => import('./features/warehouse-vouchers/warehouse-voucher-form/warehouse-voucher-form.component').then((m) => m.WarehouseVoucherFormComponent) },
       { path: 'kho/lap-rap', loadComponent: () => import('./features/assemblies/assemblies.component').then((m) => m.AssembliesComponent) },
+      { path: 'kho/lo-han-dung', loadComponent: () => import('./features/stock-lots/stock-lots.component').then((m) => m.StockLotsComponent) },
       { path: 'san-xuat', loadComponent: () => import('./features/production-orders/production-orders.component').then((m) => m.ProductionOrdersComponent) },
       { path: 'san-xuat/:id', loadComponent: () => import('./features/production-orders/production-order-detail/production-order-detail.component').then((m) => m.ProductionOrderDetailComponent) },
 

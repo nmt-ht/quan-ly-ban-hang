@@ -2,7 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { ApiService } from '../api/api.service';
 import {
   Account, AccountKind, BalanceSheetView, EmployeeView, FixedAssetView, IncomeStatementView, JournalEntryView, LedgerView, OpeningBalancesView,
-  PayrollCenterKey, PayrollParamsView, PayrollRunSummary, PayrollSheetView, PrepaidItemView, ProductionCostRow, TrialBalanceView,
+  PayrollCenterKey, PayrollParamsView, PayrollSettingsVersion, PayrollRunSummary, PayrollSheetView, PrepaidItemView, ProductionCostRow, TrialBalanceView,
 } from '../models/domain.models';
 import {
   AccountBookView, PartnerSummaryView, VatInputsView, VatOutputsView, VatSummaryView,
@@ -260,8 +260,17 @@ export class AccountingService {
     return this.api.patch<EmployeeView>('/accounting/employees/' + id, dto);
   }
 
-  payrollSettings() {
-    return this.api.get<PayrollParamsView>('/accounting/payroll/settings');
+  /** Bộ tham số áp dụng cho một kỳ (YYYY-MM); trống = kỳ hiện tại. */
+  payrollSettings(period = '') {
+    return this.api.get<PayrollParamsView>('/accounting/payroll/settings' + (period ? '?period=' + period : ''));
+  }
+
+  payrollSettingsVersions() {
+    return this.api.get<PayrollSettingsVersion[]>('/accounting/payroll/settings/versions');
+  }
+
+  removePayrollSettings(effectiveFrom: string) {
+    return this.api.delete<{ ok: boolean }>('/accounting/payroll/settings/' + effectiveFrom);
   }
 
   savePayrollSettings(p: PayrollParamsView) {

@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Injectable, NotFoundException, Param, Patch, Post, Query, UseGuards,
+  BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, Injectable, NotFoundException, Param, Patch, Post, Query, UseGuards,
 } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsPositive, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
@@ -22,6 +22,9 @@ type Db = Prisma.TransactionClient | PrismaService;
 const num = (d: Prisma.Decimal | null | undefined) => (d ? d.toNumber() : 0);
 const CENTERS = ['QUAN_LY', 'BAN_HANG', 'SAN_XUAT'] as const;
 export const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** Kỳ bắt đầu của bộ tham số đầu tiên (mặc định ở schema.prisma): coi như áp dụng từ trước tới nay. */
+const FIRST_PERIOD = '2000-01';
+const my = (period: string) => period.split('-').reverse().join('/');
 
 function monthEnd(period: string): string {
   const [y, m] = period.split('-').map(Number);
@@ -67,6 +70,8 @@ export class BracketDto {
 }
 
 export class PayrollSettingsDto {
+  /** Kỳ bắt đầu áp dụng; trùng kỳ đã có thì sửa bộ đó, chưa có thì thêm bộ mới. Không gửi = sửa bộ đang áp dụng. */
+  @IsOptional() @Matches(PERIOD, { message: 'Kỳ áp dụng phải có dạng YYYY-MM' }) effectiveFrom?: string;
   @IsNumber() @Min(0) @Max(100) bhxhEmployee!: number;
   @IsNumber() @Min(0) @Max(100) bhytEmployee!: number;
   @IsNumber() @Min(0) @Max(100) bhtnEmployee!: number;
@@ -124,9 +129,17 @@ export class PayrollService {
   ) {}
 
   // ---------- Thiết lập ----------
-  private async loadParams(db: Db): Promise<PayrollParams> {
-    const s = await db.payrollSettings.upsert({ where: { id: 1 }, update: {}, create: { id: 1, brackets: DEFAULT_BRACKETS as unknown as Prisma.InputJsonValue } });
+  /** Bộ tham số áp dụng cho một kỳ lương: bộ có kỳ bắt đầu gần nhất không sau kỳ đó; kỳ trước mọi bộ thì lấy bộ đầu tiên. */
+  private async settingsRow(db: Db, period: string) {
+    const row = (await db.payrollSettings.findFirst({ where: { effectiveFrom: { lte: period } }, orderBy: { effectiveFrom: 'desc' } }))
+      ?? (await db.payrollSettings.findFirst({ orderBy: { effectiveFrom: 'asc' } }));
+    return row ?? db.payrollSettings.upsert({ where: { effectiveFrom: FIRST_PERIOD }, update: {}, create: { effectiveFrom: FIRST_PERIOD, brackets: DEFAULT_BRACKETS as unknown as Prisma.InputJsonValue } });
+  }
+
+  private async loadParams(db: Db, period: string): Promise<PayrollParams & { effectiveFrom: string }> {
+    const s = await this.settingsRow(db, period);
     return {
+      effectiveFrom: s.effectiveFrom,
       bhxhEmployee: num(s.bhxhEmployee), bhytEmployee: num(s.bhytEmployee), bhtnEmployee: num(s.bhtnEmployee),
       bhxhEmployer: num(s.bhxhEmployer), bhytEmployer: num(s.bhytEmployer), bhtnEmployer: num(s.bhtnEmployer),
       kpcd: num(s.kpcd), socialCap: num(s.socialCap), unemploymentCap: num(s.unemploymentCap),
@@ -136,22 +149,49 @@ export class PayrollService {
     };
   }
 
-  settings() {
-    return this.loadParams(this.prisma);
+  settings(period = vnDay().slice(0, 7)) {
+    if (!PERIOD.test(period)) throw new BadRequestException('Kỳ lương phải có dạng YYYY-MM.');
+    return this.loadParams(this.prisma, period);
+  }
+
+  /** Các bộ tham số, mới nhất trước; `runs` = số kỳ đã chốt lương trong thời gian áp dụng của bộ đó. */
+  async settingsVersions() {
+    await this.settingsRow(this.prisma, FIRST_PERIOD);
+    const [rows, runs] = await Promise.all([
+      this.prisma.payrollSettings.findMany({ orderBy: { effectiveFrom: 'asc' }, select: { effectiveFrom: true } }),
+      this.prisma.payrollRun.findMany({ select: { period: true } }),
+    ]);
+    return rows.map((r, i) => ({
+      effectiveFrom: r.effectiveFrom, first: i === 0,
+      runs: runs.filter((x) => (i === 0 || x.period >= r.effectiveFrom) && (i === rows.length - 1 || x.period < rows[i + 1].effectiveFrom)).length,
+    })).reverse();
+  }
+
+  async removeSettings(effectiveFrom: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.payrollSettings.findMany({ orderBy: { effectiveFrom: 'asc' }, select: { effectiveFrom: true } });
+      if (!rows.some((r) => r.effectiveFrom === effectiveFrom)) throw new NotFoundException('Không tìm thấy bộ tham số lương của kỳ này.');
+      if (rows[0].effectiveFrom === effectiveFrom) throw new BadRequestException('Không xoá được bộ tham số đầu tiên: các kỳ cũ nhất đang dùng bộ này.');
+      await tx.payrollSettings.delete({ where: { effectiveFrom } });
+      await this.audit.log(tx, { action: 'payroll.settings_remove', entityType: 'PayrollSettings', entityId: effectiveFrom, summary: `Xoá bộ tham số lương áp dụng từ kỳ ${my(effectiveFrom)}` });
+    });
+    return { ok: true };
   }
 
   async setSettings(dto: PayrollSettingsDto) {
     const brackets = checkBrackets(dto.brackets);
-    const { brackets: _b, ...rest } = dto;
+    const { brackets: _b, effectiveFrom: from, ...rest } = dto;
+    let saved = '';
     await this.prisma.$transaction(async (tx) => {
-      await tx.payrollSettings.upsert({
-        where: { id: 1},
-        update: { ...rest, brackets: brackets as unknown as Prisma.InputJsonValue },
-        create: { id: 1, ...rest, brackets: brackets as unknown as Prisma.InputJsonValue },
-      });
-      await this.audit.log(tx, { action: 'payroll.settings', entityType: 'PayrollSettings', entityId: '1', summary: 'Cập nhật thiết lập lương (tỷ lệ bảo hiểm, giảm trừ, biểu thuế TNCN)' });
+      // Mục không gửi (thêm sau): bộ mới lấy theo bộ đang áp dụng tại kỳ đó.
+      const { id: _i, effectiveFrom: inForce, ...base } = await this.settingsRow(tx, from ?? vnDay().slice(0, 7));
+      const effectiveFrom = from ?? inForce;
+      const next = { ...rest, brackets: brackets as unknown as Prisma.InputJsonValue };
+      await tx.payrollSettings.upsert({ where: { effectiveFrom }, update: next, create: { ...base, ...next, effectiveFrom } });
+      saved = effectiveFrom;
+      await this.audit.log(tx, { action: 'payroll.settings', entityType: 'PayrollSettings', entityId: saved, summary: `Cập nhật thiết lập lương${saved === FIRST_PERIOD ? '' : ` áp dụng từ kỳ ${my(saved)}`} (tỷ lệ bảo hiểm, giảm trừ, biểu thuế TNCN)` });
     });
-    return this.settings();
+    return this.settings(saved);
   }
 
   // ---------- Nhân viên ----------
@@ -195,7 +235,7 @@ export class PayrollService {
   // ---------- Tính lương ----------
   /** Tính bảng lương, chưa lưu gì: nhân viên đang làm việc, và người đã nghỉ còn ngày công hoặc lương khoán trong kỳ. */
   private async compute(db: Db, period: string, adjustments: AdjustmentDto[] = []) {
-    const params = await this.loadParams(db);
+    const params = await this.loadParams(db, period);
     const adj = new Map(adjustments.map((a) => [a.employeeId, a.amount]));
     const [sheet, pieces] = await Promise.all([
       db.timesheet.findUnique({ where: { period }, include: { lines: true } }),
@@ -413,8 +453,20 @@ export class PayrollController {
 
   @RequirePermissions('accounting.payroll')
   @Get('settings')
-  settings() {
-    return this.svc.settings();
+  settings(@Query('period') period?: string) {
+    return this.svc.settings(period || undefined);
+  }
+
+  @RequirePermissions('accounting.payroll')
+  @Get('settings/versions')
+  settingsVersions() {
+    return this.svc.settingsVersions();
+  }
+
+  @RequirePermissions('accounting.payroll')
+  @Delete('settings/:effectiveFrom')
+  removeSettings(@Param('effectiveFrom') effectiveFrom: string) {
+    return this.svc.removeSettings(effectiveFrom);
   }
 
   @RequirePermissions('accounting.payroll')

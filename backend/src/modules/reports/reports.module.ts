@@ -4,6 +4,8 @@ import { PermissionsGuard } from '../../auth/permissions.guard.js';
 import { CurrentUser, RequireAnyPermission, RequirePermissions } from '../../auth/permissions.decorator.js';
 import type { AuthUser } from '../../auth/auth.service.js';
 import { ProductsModule } from '../products/products.module.js';
+import { StockLotsService } from '../inventory/stock-lots.js';
+import { EXPIRY_SOON_DAYS } from '../inventory/lot.rules.js';
 import { LookupsModule } from '../lookups/lookups.module.js';
 import { CustomersModule } from '../customers/customers.module.js';
 import { SuppliersModule } from '../suppliers/suppliers.module.js';
@@ -111,12 +113,13 @@ export class AlertsService {
     private readonly payables: PayablesService,
     private readonly cashAccounts: CashAccountsService,
     private readonly budget: BudgetService,
+    private readonly stockLots: StockLotsService,
   ) {}
 
   async list(user: AuthUser) {
     const can = (p: string) => user.permissions.includes(p);
     const today = isoDay();
-    const [lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget] = await Promise.all([
+    const [lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget, lots] = await Promise.all([
       can('order.view') ? this.sales.lateOrderCount(user, today) : null,
       can('debt.view') ? Promise.all([this.receivables.rows(today), this.payables.rows(today)]).then(([receivables, payables]) => ({ receivables, payables })) : null,
       can('voucher.view') ? this.cashAccounts.findAll() : null,
@@ -127,8 +130,9 @@ export class AlertsService {
       can('contract.view') ? this.openContracts(user) : null,
       can('accounting.view') ? this.loans(today) : null,
       can('accounting.view') ? this.budget.alert() : null,
+      can('stock.view') ? this.stockLots.expiring(today, isoDay(new Date(Date.parse(`${today}T00:00:00Z`) + EXPIRY_SOON_DAYS * 86_400_000))) : null,
     ]);
-    return alerts({ today, lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget });
+    return alerts({ today, lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget, lots });
   }
 
   /** Dư gốc hôm nay của các khế ước vay còn hiệu lực. */

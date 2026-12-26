@@ -1,4 +1,6 @@
 // Shapes of /api/accounting/statements and /api/accounting/books/journal (backend statements.ts, books.ts).
+import { CostingMethod } from './costing.models';
+
 export interface StatementLineView {
   code: string;
   label: string;
@@ -42,6 +44,7 @@ export interface FinancialNotesView {
   date: string;
   yearStart: string;
   ledgerStartDate: string | null;
+  costingMethod: CostingMethod;
   balance: NoteTableView[];
   income: NoteTableView[];
 }

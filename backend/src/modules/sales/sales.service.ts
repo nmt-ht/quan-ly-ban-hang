@@ -26,6 +26,7 @@ import { ProductionOrderPageQuery, productionPageOf } from './production-order-p
 import { lockOrderFor, orderVisibleTo } from './order-access.js';
 import { inOrderOf } from '../../common/paging.js';
 import { assertOpenPeriod, documentDay } from '../../common/period-lock.js';
+import { byStockAccount } from '../../common/stock-account.js';
 import { activeWhere, forCustomer, giftsFor, lineDiscountFor, orderDiscountFor, toRule } from '../pricing/promotion.rules.js';
 import { sliceCalc } from './invoice.rules.js';
 import { LedgerService } from '../accounting/ledger.service.js';
@@ -616,22 +617,17 @@ export class SalesService {
       if (voucherIds.length) {
         const costLines = await tx.warehouseVoucherLine.findMany({
           where: { voucherId: { in: voucherIds } },
-          select: { quantity: true, unitCost: true, product: { select: { type: true } } },
+          select: { quantity: true, unitCost: true, product: { select: { type: true, stockAccount: true } } },
         });
-        let c155 = 0, c156 = 0;
-        for (const cl of costLines) {
-          const amt = cl.quantity.toNumber() * (cl.unitCost?.toNumber() ?? 0);
-          if (cl.product.type === 'THANH_PHAM') c155 += amt; else c156 += amt;
-        }
-        const r155 = Math.round(c155), r156 = Math.round(c156);
-        if (r155 + r156 > 0) {
+        const goods = byStockAccount(costLines.map((l) => ({ product: l.product, value: l.quantity.toNumber() * (l.unitCost?.toNumber() ?? 0) })));
+        const cost = goods.reduce((s, g) => s + g.amount, 0);
+        if (cost > 0) {
           await this.ledger.postEntry(tx, {
             date: input.date, source: 'SALES_DELIVERY', refType: 'SalesOrderDelivery', refId: delivery.id, createdById: user.id,
             description: `Giá vốn đơn ${o.code}`,
             lines: [
-              { accountCode: '632', debit: r155 + r156 },
-              { accountCode: '155', credit: r155 },
-              { accountCode: '156', credit: r156 },
+              { accountCode: '632', debit: cost },
+              ...goods.map((g) => ({ accountCode: g.accountCode, credit: g.amount })),
             ],
           });
         }

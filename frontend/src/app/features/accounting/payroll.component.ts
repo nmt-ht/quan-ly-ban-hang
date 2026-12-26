@@ -4,7 +4,7 @@ import { Component, TemplateRef, computed, inject, signal, viewChild } from '@an
 import { FormsModule } from '@angular/forms';
 import { AccountingService } from '../../core/services/accounting.service';
 import { errorText } from '../../core/api/api.service';
-import { PayrollParamsView, PayrollRunSummary, PayrollSheetView } from '../../core/models/domain.models';
+import { PayrollParamsView, PayrollRunSummary, PayrollSettingsVersion, PayrollSheetView } from '../../core/models/domain.models';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { DataTableColumn, DataTableComponent } from '../../shared/data-table/data-table.component';
 import { formatVnd } from '../../shared/format.util';
@@ -130,6 +130,31 @@ import { PayrollPitComponent } from './payroll-pit.component';
         <button type="button" class="btn" [attr.aria-expanded]="showSettings()" (click)="toggleSettings()">{{ showSettings() ? 'Thu gọn' : 'Xem / sửa' }}</button>
       </div>
       @if (showSettings() && settings(); as s) {
+        <div class="form-grid-3">
+          @if (adding()) {
+            <div class="field">
+              <label for="ps-from">Áp dụng từ kỳ</label>
+              <app-month-picker inputId="ps-from" ariaLabel="Áp dụng từ kỳ" [value]="s.effectiveFrom" (valueChange)="setFrom($event)" />
+              <span class="hint" [class.text-danger]="duplicate()">{{ duplicate() ? 'Kỳ này đã có bộ tham số riêng, chọn bộ đó để sửa.' : 'Kỳ trước tháng này vẫn tính theo bộ cũ.' }}</span>
+            </div>
+          } @else {
+            <div class="field">
+              <label for="ps-version">Bộ tham số</label>
+              <select id="ps-version" [ngModel]="s.effectiveFrom" (ngModelChange)="pickVersion($event)">
+                @for (v of versions(); track v.effectiveFrom) { <option [value]="v.effectiveFrom">{{ versionText(v) }}</option> }
+              </select>
+              <span class="hint">Mỗi kỳ lương tính theo bộ áp dụng tại kỳ đó. Bảng lương đã chốt giữ nguyên số.</span>
+            </div>
+          }
+        </div>
+        <div class="toolbar">
+          @if (adding()) {
+            <button type="button" class="btn" (click)="pickVersion('')">Bỏ thêm bộ mới</button>
+          } @else {
+            <button type="button" class="btn" (click)="addVersion()"><app-nav-icon name="plus" />Thêm bộ áp dụng từ kỳ khác</button>
+            @if (current(); as v) { @if (!v.first) { <button type="button" class="btn btn-danger-ghost" [disabled]="busy()" (click)="removeVersion(v)">Xoá bộ này</button> } }
+          }
+        </div>
         <p class="hint">Mặc định theo quy định áp dụng nửa cuối 2026. Các mức này đổi theo năm, hãy đối chiếu với kế toán trưởng hoặc văn bản mới nhất trước khi chốt lương.</p>
         <div class="form-grid-3">
           <div class="field"><label for="ps-bhxh-e">BHXH người lao động (%)</label><input id="ps-bhxh-e" type="number" step="0.1" class="num" [(ngModel)]="s.bhxhEmployee" /></div>
@@ -167,7 +192,7 @@ import { PayrollPitComponent } from './payroll-pit.component';
         </div>
         <div class="toolbar">
           <button type="button" class="btn" (click)="addBracket()"><app-nav-icon name="plus" />Thêm bậc</button>
-          <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="saveSettings()">Lưu thiết lập</button>
+          <button type="button" class="btn btn-primary" [disabled]="busy() || duplicate()" (click)="saveSettings()">{{ adding() ? 'Lưu bộ mới' : 'Lưu thiết lập' }}</button>
         </div>
       }
     </section>
@@ -211,6 +236,11 @@ export class AccountingPayrollComponent {
   readonly runs = signal<PayrollRunSummary[]>([]);
   readonly settings = signal<PayrollParamsView | null>(null);
   readonly showSettings = signal(false);
+  readonly versions = signal<PayrollSettingsVersion[]>([]);
+  /** Đang lập bộ tham số mới, chưa lưu. */
+  readonly adding = signal(false);
+  readonly current = computed(() => this.versions().find((v) => v.effectiveFrom === this.settings()?.effectiveFrom));
+  readonly duplicate = computed(() => this.adding() && !!this.current());
   readonly busy = signal(false);
   readonly money = formatVnd;
   readonly tab = signal<'sheet' | 'pay' | 'pit'>('sheet');
@@ -286,8 +316,51 @@ export class AccountingPayrollComponent {
 
   async toggleSettings() {
     if (this.showSettings()) { this.showSettings.set(false); return; }
-    try { this.settings.set(await this.svc.payrollSettings()); this.showSettings.set(true); }
-    catch (e) { this.toast.error(errorText(e)); }
+    if (await this.loadSettings()) this.showSettings.set(true);
+  }
+
+  private async loadSettings(period = ''): Promise<boolean> {
+    try {
+      const [versions, settings] = await Promise.all([this.svc.payrollSettingsVersions(), this.svc.payrollSettings(period)]);
+      this.versions.set(versions); this.settings.set(settings); this.adding.set(false);
+      return true;
+    } catch (e) { this.toast.error(errorText(e)); return false; }
+  }
+
+  versionText(v: PayrollSettingsVersion): string {
+    const next = this.versions().filter((x) => x.effectiveFrom > v.effectiveFrom).at(-1);
+    const from = v.first ? 'Ban đầu' : 'Từ kỳ ' + this.monthText(v.effectiveFrom);
+    return from + (next ? ', trước kỳ ' + this.monthText(next.effectiveFrom) : v.first ? ', mọi kỳ' : ' trở đi') + (v.runs ? ` (đã chốt ${v.runs} kỳ)` : '');
+  }
+
+  pickVersion(effectiveFrom: string) { void this.loadSettings(effectiveFrom); }
+
+  /** Chép bộ đang xem làm bộ mới, mặc định áp dụng từ kỳ đang mở. */
+  addVersion() {
+    const s = this.settings();
+    if (!s) return;
+    this.adding.set(true);
+    this.settings.set({ ...s, effectiveFrom: this.period });
+  }
+
+  setFrom(effectiveFrom: string) {
+    const s = this.settings();
+    if (s && effectiveFrom) this.settings.set({ ...s, effectiveFrom });
+  }
+
+  async removeVersion(v: PayrollSettingsVersion) {
+    const ok = await this.confirmer.ask({
+      title: `Xoá bộ tham số áp dụng từ kỳ ${this.monthText(v.effectiveFrom)}?`,
+      message: 'Các kỳ chưa chốt sẽ tính theo bộ tham số liền trước. Bảng lương đã chốt giữ nguyên số.', confirmLabel: 'Xoá bộ này', cancelLabel: 'Không xoá', tone: 'danger',
+    });
+    if (!ok) return;
+    this.busy.set(true);
+    try {
+      await this.svc.removePayrollSettings(v.effectiveFrom);
+      this.toast.success(`Đã xoá bộ tham số áp dụng từ kỳ ${this.monthText(v.effectiveFrom)}.`);
+      await this.loadSettings(); this.sheet.set(null); await this.load();
+    } catch (e) { this.toast.error(errorText(e)); }
+    finally { this.busy.set(false); }
   }
 
   addBracket() {
@@ -302,12 +375,13 @@ export class AccountingPayrollComponent {
 
   async saveSettings() {
     const s = this.settings();
-    if (!s) return;
+    if (!s || this.duplicate()) return;
     this.toast.clear(); this.busy.set(true);
     try {
       const brackets = s.brackets.map((b) => ({ upTo: b.upTo ? Number(b.upTo) : undefined, rate: Number(b.rate) || 0 }));
-      this.settings.set(await this.svc.savePayrollSettings({ ...s, brackets }));
-      this.toast.success('Đã lưu thiết lập lương. Áp dụng cho các bảng lương chốt từ bây giờ.');
+      const saved = await this.svc.savePayrollSettings({ ...s, brackets });
+      await this.loadSettings(saved.effectiveFrom);
+      this.toast.success('Đã lưu thiết lập lương. Áp dụng khi chốt các kỳ thuộc bộ tham số này.');
       this.sheet.set(null); await this.load();
     } catch (e) { this.toast.error(errorText(e)); }
     finally { this.busy.set(false); }

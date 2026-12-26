@@ -50,7 +50,12 @@
       <div class="field">
         <label for="pf-crossref">Mã đối chiếu</label>
         <input id="pf-crossref" type="text" formControlName="crossRefCode" placeholder="VD: 0625 vàng khung nhôm 20*30" />
-        <span class="hint">Mã cũ bên MISA hoặc cách gọi quen thuộc. Dùng để tra cứu và khớp bản ghi khi nhập lại Excel.</span>
+        <span class="hint">Mã cũ bên MISA. Dùng để tra cứu và khớp bản ghi khi nhập lại Excel.</span>
+      </div>
+      <div class="field">
+        <label for="pf-aliases">Tên gọi khác</label>
+        <input id="pf-aliases" type="text" formControlName="aliases" placeholder="VD: khuôn vàng; nẹp 2 phân" />
+        <span class="hint">Tên khách quen gọi, cách nhau bằng dấu chấm phẩy. Ô tìm hàng tìm được theo các tên này.</span>
       </div>
       <div class="field">
         <label for="pf-category">Nhóm VTHH</label>
@@ -115,6 +120,28 @@
             Dịch vụ không có gì để nhập xuất.
           }
         </p>
+      }
+
+      @if (type !== 'DICH_VU') {
+        <div class="field">
+          <label for="pf-track">Theo dõi lô, serial</label>
+          <select id="pf-track" formControlName="trackMode">
+            @for (t of trackModes; track t) { <option [value]="t">{{ trackLabel[t] }}</option> }
+          </select>
+          <span class="hint">Phiếu kho lập từ lúc bật mới phải ghi lô. Hàng đang tồn ghi ở Kho › Lô, hạn dùng.</span>
+        </div>
+        @if (canSetAccount || editing?.stockAccount) {
+          <div class="field">
+            <label for="pf-account">Tài khoản kho</label>
+            <select id="pf-account" formControlName="stockAccount">
+              <option value="">Theo tính chất ({{ type === 'THANH_PHAM' ? '155' : '156' }})</option>
+              @for (a of accounts; track a[0]) { <option [value]="a[0]">{{ a[1] }}</option> }
+            </select>
+            <span class="hint">
+              {{ !canSetAccount ? 'Chỉ người có quyền quản lý tài khoản kế toán đổi được.' : editing ? 'Đổi tài khoản thì giá trị đang tồn chuyển sang tài khoản mới, ghi sổ hôm nay.' : 'Vật liệu để sản xuất chọn 152, công cụ chọn 153.' }}
+            </span>
+          </div>
+        }
       }
 
       <div class="field">

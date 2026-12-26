@@ -107,6 +107,7 @@ model RolePermission {
 enum CostingMethod {
   TUC_THOI
   CUOI_KY
+  NHAP_TRUOC // nhập trước xuất trước, tính mỗi tháng một lần như CUOI_KY
 }
 
 model CompanyInfo {
@@ -128,7 +129,7 @@ model CompanyInfo {
   // Kế toán kép: ngày bắt đầu ghi sổ. Chứng từ từ ngày này trở đi mới sinh bút toán tự động
   // (không hồi tố dữ liệu cũ; số dư trước đó khai ở OpeningBalance). Null = chưa bật sổ cái.
   ledgerStartDate    DateTime?     @db.Date
-  // Cách tính giá xuất kho: bình quân tức thời (mỗi phiếu lấy giá lúc lưu) hoặc bình quân cuối kỳ (mỗi tháng tính lại một lần).
+  // Cách tính giá xuất kho: bình quân tức thời (mỗi phiếu lấy giá lúc lưu); bình quân cuối kỳ hoặc nhập trước xuất trước (mỗi tháng tính lại một lần).
   costingMethod      CostingMethod @default(TUC_THOI)
 }
 
@@ -184,6 +185,7 @@ model Warehouse {
   purchaseLines      PurchaseOrderLine[]
   salesLines         SalesOrderLine[]
   tripLoads          DeliveryTripLoad[]
+  lotMoves           StockLotMove[]
 }
 
 enum ProductType {
@@ -225,11 +227,19 @@ model Product {
   purchaseNote       String?
   saleNote           String?
   description        String?
+  /// Tên gọi khác, chỉ để tìm (ô chọn hàng, danh sách).
+  aliases            String[]         @default([])
+  /// Tài khoản kho chọn riêng (152, 153, 155, 156); null = theo tính chất: thành phẩm 155, còn lại 156 (common/stock-account.ts).
+  stockAccount       String?
+  trackMode          ProductTracking  @default(KHONG)
+  /// Lúc bắt đầu theo dõi lô, serial: phiếu kho lập từ đó mà chưa ghi lô thì được nhắc.
+  trackedFrom        DateTime?
   isSellable         Boolean          @default(true)
   isActive           Boolean          @default(true)
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @default(now()) @updatedAt
 
+  stockLots             StockLot[]
   unitConversions       UnitConversion[]
   images                ProductImage[]
   stockLevels           StockLevel[]
@@ -421,8 +431,49 @@ model WarehouseVoucherLine {
   note            String?
   sortOrder       Int              @default(0)
 
+  lotMoves StockLotMove[]
+
   @@index([voucherId])
   @@index([productId])
+}
+
+// Cách theo dõi một mặt hàng trong kho: theo lô (có thể có hạn dùng) hoặc theo số serial (mỗi serial một chiếc).
+enum ProductTracking {
+  KHONG
+  LO
+  SERIAL
+}
+
+model StockLot {
+  id         String    @id @default(uuid())
+  productId  String
+  product    Product   @relation(fields: [productId], references: [id])
+  lotNo      String // số lô, hoặc số serial
+  expiryDate DateTime? @db.Date
+  note       String?
+  createdAt  DateTime  @default(now())
+
+  moves StockLotMove[]
+
+  @@unique([productId, lotNo])
+  @@index([expiryDate])
+}
+
+// Số lượng của một lô vào (+), ra (−) một kho. Dòng của phiếu đã huỷ không tính. Không có phiếu = ghi lô cho hàng đang tồn sẵn.
+model StockLotMove {
+  id            String                @id @default(uuid())
+  lotId         String
+  lot           StockLot              @relation(fields: [lotId], references: [id])
+  voucherLineId String?
+  voucherLine   WarehouseVoucherLine? @relation(fields: [voucherLineId], references: [id], onDelete: Cascade)
+  warehouseId   String
+  warehouse     Warehouse             @relation(fields: [warehouseId], references: [id])
+  quantity      Decimal // ĐVT chính
+  createdByName String
+  createdAt     DateTime              @default(now())
+
+  @@index([lotId])
+  @@index([voucherLineId])
 }
 
 // ---------- Production ----------
@@ -671,9 +722,10 @@ model AdvanceSettlementLine {
   @@index([settlementId])
 }
 
-// Tham số tính lương — một dòng duy nhất, sửa ở Thiết lập lương (quy định đổi theo thời gian).
+// Tham số tính lương: mỗi dòng áp dụng từ kỳ `effectiveFrom` đến trước dòng kế tiếp (quy định đổi theo thời gian).
 model PayrollSettings {
-  id                 Int         @id @default(1)
+  id                 Int         @id @default(autoincrement())
+  effectiveFrom      String      @unique @default("2000-01") // YYYY-MM
   bhxhEmployee       Decimal     @default(8) // % người lao động
   bhytEmployee       Decimal     @default(1.5)
   bhtnEmployee       Decimal     @default(1)
@@ -1706,6 +1758,7 @@ enum JournalSource {
   LOAN
   ASSEMBLY
   CASH_COUNT
+  STOCK_ACCOUNT
   MANUAL
   REVERSAL
 }

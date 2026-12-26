@@ -119,11 +119,11 @@ export class StatementsService {
       }),
       this.incomeMoves(yearStart, date),
       this.incomeMoves(yearBefore(yearStart), yearBefore(date)),
-      this.prisma.companyInfo.findUnique({ where: { id: 1 }, select: { ledgerStartDate: true } }),
+      this.prisma.companyInfo.findUnique({ where: { id: 1 }, select: { ledgerStartDate: true, costingMethod: true } }),
     ]);
     const paid = Object.fromEntries(paidRows.map((r) => [r.accountCode, num(r._sum.debit)]));
     const { balance, income: incomeNotes } = buildNotes({ current, opening, moves, paid, income, incomePrior });
-    return { date, yearStart, ledgerStartDate: toDay(info?.ledgerStartDate ?? null), balance, income: incomeNotes };
+    return { date, yearStart, ledgerStartDate: toDay(info?.ledgerStartDate ?? null), costingMethod: info?.costingMethod ?? 'TUC_THOI', balance, income: incomeNotes };
   }
 
   /** Các chỉ tiêu gốc của B02, gộp theo đầu số hiệu TK để TK chi tiết tự thêm (6421…) cũng được tính. */

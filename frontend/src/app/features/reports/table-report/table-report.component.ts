@@ -104,7 +104,7 @@ export class TableReportComponent {
   readonly pickItems = computed<SearchOption[]>(() =>
     this.def().pick === 'product'
       ? this.data.products().filter((p) => p.type !== 'DICH_VU').sort((a, b) => a.code.localeCompare(b.code, 'vi', { numeric: true }))
-        .map((p) => ({ value: p.id, code: p.code, label: p.name, search: p.crossRefCode ?? undefined }))
+        .map((p) => ({ value: p.id, code: p.code, label: p.name, search: [p.crossRefCode, ...(p.aliases ?? [])].filter(Boolean).join(' ') || undefined }))
       : [],
   );
   readonly needsPick = computed(() => !!this.def().pick && !this.item());

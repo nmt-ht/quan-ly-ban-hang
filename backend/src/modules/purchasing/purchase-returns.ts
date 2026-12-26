@@ -9,6 +9,7 @@ import type { AuthUser } from '../../auth/auth.service.js';
 import { OptionalText, Text } from '../../common/dto.js';
 import { fromDay, toDay, vnDay } from '../../common/text.js';
 import { assertOpenPeriod } from '../../common/period-lock.js';
+import { StockProduct, byStockAccount } from '../../common/stock-account.js';
 import { seesPurchasePrices } from '../../common/purchase-prices.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceService } from '../../prisma/sequence.service.js';
@@ -81,7 +82,7 @@ export class PurchaseReturnsService {
       const o = await tx.purchaseOrder.findUnique({
         where: { id: orderId },
         include: {
-          lines: { orderBy: { sortOrder: 'asc' }, include: { product: { select: { code: true, type: true } } } },
+          lines: { orderBy: { sortOrder: 'asc' }, include: { product: { select: { code: true, type: true, stockAccount: true } } } },
           returns: { where: { isCancelled: false }, include: { lines: true } },
           supplier: { select: { code: true, name: true } },
         },
@@ -139,22 +140,22 @@ export class PurchaseReturnsService {
         related: [code, o.supplier.code, ...(r.voucher ? [r.voucher.code] : [])],
       });
 
-      // Kế toán: Nợ 331 (giảm phải trả) / Có 156/155/642 (hàng ra) + Có 133 (hoàn thuế đầu vào).
+      // Kế toán: Nợ 331 (giảm phải trả) / Có TK kho/642 (hàng ra) + Có 133 (hoàn thuế đầu vào).
       if (await this.ledger.isLedgerActive(tx, dto.date)) {
-        let g156 = 0, g155 = 0, g642 = 0;
+        let g642 = 0;
+        const stocked: { product: StockProduct; value: number }[] = [];
         for (const row of rows) {
           const l = o.lines.find((x) => x.id === row.orderLineId)!;
           const value = Math.round(row.quantity * l.unitPrice.toNumber());
-          if (l.product.type === 'THANH_PHAM') g155 += value;
-          else if (l.product.type === 'DICH_VU') g642 += value;
-          else g156 += value;
+          if (l.product.type === 'DICH_VU') g642 += value;
+          else stocked.push({ product: l.product, value });
         }
-        const vat = amount - (g156 + g155 + g642);
+        const goods = byStockAccount(stocked);
+        const vat = amount - g642 - goods.reduce((s, g) => s + g.amount, 0);
         const lines: { accountCode: string; debit?: number; credit?: number; partnerType?: 'NHA_CUNG_CAP'; supplierId?: string }[] = [
           { accountCode: '331', debit: amount, partnerType: 'NHA_CUNG_CAP', supplierId: o.supplierId },
+          ...goods.map((g) => ({ accountCode: g.accountCode, credit: g.amount })),
         ];
-        if (g156) lines.push({ accountCode: '156', credit: g156 });
-        if (g155) lines.push({ accountCode: '155', credit: g155 });
         if (g642) lines.push({ accountCode: '642', credit: g642 });
         if (vat) lines.push({ accountCode: '133', credit: vat });
         await this.ledger.postEntry(tx, {

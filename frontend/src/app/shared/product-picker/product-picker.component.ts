@@ -3,7 +3,7 @@ import {
 } from '@angular/core';
 import { Product } from '../../core/models/domain.models';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
-import { foldVi } from '../format.util';
+import { searchProducts } from '../product-search';
 
 const TYPE_TAG: Record<Product['type'], string> = { VAT_TU: 'VT', THANH_PHAM: 'SP', DICH_VU: 'DV' };
 
@@ -52,7 +52,7 @@ const SEARCH_H = 48;
           <input
             #search
             type="text"
-            placeholder="Tìm mã, mã đối chiếu hoặc tên hàng (không cần dấu)..."
+            placeholder="Tìm mã, tên, tên gọi khác (không cần dấu)..."
             aria-label="Tìm hàng hoá"
             [value]="query()"
             (input)="query.set($any($event.target).value); active.set(0)"
@@ -109,13 +109,7 @@ export class ProductPickerComponent {
   private readonly sorted = computed(() =>
     [...this.products()].sort((a, b) => a.code.localeCompare(b.code, 'vi', { numeric: true })),
   );
-  readonly visible = computed(() => {
-    const q = foldVi(this.query().trim());
-    const list = q
-      ? this.sorted().filter((p) => foldVi(`${p.code} ${p.crossRefCode ?? ''} ${p.name}`).includes(q))
-      : this.sorted();
-    return list.slice(0, 80);
-  });
+  readonly visible = computed(() => searchProducts(this.sorted(), this.query()).slice(0, 80));
 
   constructor(private readonly host: ElementRef<HTMLElement>) {}
 

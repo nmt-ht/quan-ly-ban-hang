@@ -3,7 +3,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { errorText } from '../../core/api/api.service';
-import { CostingMethod, CostingMonth, CostingOverview, CostingSheet, CostingStatus } from '../../core/models/costing.models';
+import { CostingMethod, CostingMonth, CostingOverview, CostingRow, CostingSheet, CostingStatus } from '../../core/models/costing.models';
 import { AccountingService } from '../../core/services/accounting.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ToastService } from '../../core/services/toast.service';
@@ -19,9 +19,14 @@ const STATUS: Record<CostingStatus, { label: string; badge: string }> = {
   DA_TINH: { label: 'Đã tính', badge: 'badge-success' },
   CAN_TINH_LAI: { label: 'Cần tính lại', badge: 'badge-danger' },
 };
-const METHOD: Record<CostingMethod, string> = { TUC_THOI: 'Bình quân tức thời', CUOI_KY: 'Bình quân cuối kỳ' };
+const METHOD: Record<CostingMethod, string> = { TUC_THOI: 'Bình quân tức thời', CUOI_KY: 'Bình quân cuối kỳ', NHAP_TRUOC: 'Nhập trước xuất trước' };
+const METHOD_NOTE: Record<CostingMethod, string> = {
+  TUC_THOI: 'Mỗi phiếu xuất lấy giá bình quân tại lúc lưu, không phải tính lại cuối tháng.',
+  CUOI_KY: 'Trong tháng, phiếu kho lấy giá tạm tính; tính giá cuối tháng rồi mới kết chuyển lãi lỗ.',
+  NHAP_TRUOC: 'Hàng nhập trước xuất trước, theo giá của từng lần nhập, tính chung các kho. Trong tháng, phiếu kho lấy giá tạm tính; tính giá cuối tháng rồi mới kết chuyển lãi lỗ.',
+};
 
-/** /ke-toan/tinh-gia-xuat-kho — chọn cách tính giá xuất kho; với bình quân cuối kỳ thì tính, tính lại, huỷ theo từng tháng. */
+/** /ke-toan/tinh-gia-xuat-kho — chọn cách tính giá xuất kho; với bình quân cuối kỳ và nhập trước xuất trước thì tính, tính lại, huỷ theo từng tháng. */
 @Component({
   selector: 'app-accounting-costing',
   standalone: true,
@@ -30,7 +35,7 @@ const METHOD: Record<CostingMethod, string> = { TUC_THOI: 'Bình quân tức th�
     <div class="page-header">
       <div>
         <h1>Tính giá xuất kho</h1>
-        <p class="subtitle">Với bình quân cuối kỳ, cuối mỗi tháng tính lại để mọi phiếu xuất của tháng cùng một giá; phần chênh lệch ghi một bút toán điều chỉnh.</p>
+        <p class="subtitle">Với bình quân cuối kỳ hoặc nhập trước xuất trước, cuối mỗi tháng tính lại giá các phiếu xuất của tháng; phần chênh lệch ghi một bút toán điều chỉnh.</p>
       </div>
       @if (sheet()?.rows?.length) {
         <div class="toolbar"><button type="button" class="btn" (click)="exportExcel()"><app-nav-icon name="download" />Xuất Excel</button></div>
@@ -41,7 +46,7 @@ const METHOD: Record<CostingMethod, string> = { TUC_THOI: 'Bình quân tức th�
       <section class="card section-block" aria-labelledby="tg-method">
         <h2 id="tg-method" class="form-section-title">Cách tính giá</h2>
         <p>Đang dùng <b>{{ methods[o.method].toLowerCase() }}</b>.
-          {{ o.method === 'CUOI_KY' ? 'Trong tháng, phiếu kho lấy giá tạm tính; tính giá cuối tháng rồi mới kết chuyển lãi lỗ.' : 'Mỗi phiếu xuất lấy giá bình quân tại lúc lưu, không phải tính lại cuối tháng.' }}
+          {{ notes[o.method] }}
         </p>
         @if (canManage) {
           <div class="form-grid">
@@ -53,13 +58,13 @@ const METHOD: Record<CostingMethod, string> = { TUC_THOI: 'Bình quân tức th�
             </div>
           </div>
           @if (draft() !== o.method) {
-            <p class="subtitle">{{ draft() === 'CUOI_KY' ? 'Số liệu đã ghi giữ nguyên cho đến khi tính giá từng tháng.' : 'Các tháng đã tính giữ nguyên kết quả; phiếu mới lấy giá bình quân lúc lưu.' }}</p>
+            <p class="subtitle">{{ notes[draft()] }} {{ draft() === 'TUC_THOI' ? 'Các tháng đã tính giữ nguyên kết quả.' : 'Số liệu đã ghi giữ nguyên cho đến khi tính giá từng tháng.' }}</p>
             <div class="toolbar"><button type="button" class="btn btn-primary" [disabled]="busy()" (click)="saveMethod()"><app-nav-icon name="check" />Lưu cách tính</button></div>
           }
         }
       </section>
 
-      @if (o.method === 'CUOI_KY' || hasRuns()) {
+      @if (o.method !== 'TUC_THOI' || hasRuns()) {
         <div class="filters-bar">
           <input type="number" class="year-input" aria-label="Năm" min="2000" max="2100" [value]="year()" (change)="setYear(+$any($event.target).value)" />
         </div>
@@ -84,8 +89,8 @@ const METHOD: Record<CostingMethod, string> = { TUC_THOI: 'Bình quân tức th�
                       @if (m.status !== 'TRONG') {
                         <span class="row-actions">
                         @if (m.run) { <button type="button" class="btn row-act-btn" [disabled]="busy()" (click)="show(m, 'result')">Xem kết quả</button> }
-                        @if (o.method === 'CUOI_KY' && !m.blocker && m.status !== 'DA_TINH') { <button type="button" class="btn row-act-btn" [disabled]="busy()" (click)="show(m, 'preview')">Xem trước</button> }
-                        @if (o.method === 'CUOI_KY' && canRun && !m.blocker) { <button type="button" class="btn row-act-btn" [disabled]="busy()" (click)="run(m)">{{ m.run ? 'Tính lại' : 'Tính giá' }}</button> }
+                        @if (o.method !== 'TUC_THOI' && !m.blocker && m.status !== 'DA_TINH') { <button type="button" class="btn row-act-btn" [disabled]="busy()" (click)="show(m, 'preview')">Xem trước</button> }
+                        @if (o.method !== 'TUC_THOI' && canRun && !m.blocker) { <button type="button" class="btn row-act-btn" [disabled]="busy()" (click)="run(m)">{{ m.run ? 'Tính lại' : 'Tính giá' }}</button> }
                         @if (canRun && m.run?.canUndo && !m.blocker) { <button type="button" class="btn row-act-btn btn-danger-ghost" [disabled]="busy()" (click)="undo(m)">Huỷ tính giá</button> }
                         </span>
                       }
@@ -117,12 +122,12 @@ const METHOD: Record<CostingMethod, string> = { TUC_THOI: 'Bình quân tức th�
               <thead>
                 <tr>
                   <th rowspan="2" scope="col">Mã hàng</th><th rowspan="2" scope="col">Mặt hàng</th><th rowspan="2" scope="col">ĐVT</th><th rowspan="2" scope="col">TK</th>
-                  <th colspan="2" scope="colgroup" class="c">Tồn đầu tháng</th><th colspan="2" scope="colgroup" class="c">Nhập</th><th rowspan="2" scope="col" class="r">Giá bình quân</th>
+                  <th colspan="2" scope="colgroup" class="c">Tồn đầu tháng</th><th colspan="2" scope="colgroup" class="c">Nhập</th><th rowspan="2" scope="col" class="r">{{ s.method === 'NHAP_TRUOC' ? 'Giá xuất trung bình' : 'Giá bình quân' }}</th>
                   <th colspan="4" scope="colgroup" class="c">Xuất</th><th colspan="2" scope="colgroup" class="c">Tồn cuối tháng</th>
                 </tr>
                 <tr>
                   <th scope="col" class="r">Số lượng</th><th scope="col" class="r">Giá trị</th><th scope="col" class="r">Số lượng</th><th scope="col" class="r">Giá trị</th>
-                  <th scope="col" class="r">Số lượng</th><th scope="col" class="r">Tạm tính</th><th scope="col" class="r">Theo giá bình quân</th><th scope="col" class="r">Chênh lệch</th>
+                  <th scope="col" class="r">Số lượng</th><th scope="col" class="r">Tạm tính</th><th scope="col" class="r">Theo giá tính lại</th><th scope="col" class="r">Chênh lệch</th>
                   <th scope="col" class="r">Số lượng</th><th scope="col" class="r">Giá trị</th>
                 </tr>
               </thead>
@@ -131,7 +136,7 @@ const METHOD: Record<CostingMethod, string> = { TUC_THOI: 'Bình quân tức th�
                   <tr>
                     <td class="code"><a class="code-link" routerLink="/ke-toan/so-vat-tu">{{ r.code }}</a></td><td>{{ r.name }}@if (r.reason) { <span class="subtitle"> · {{ r.reason }}, giữ giá tạm tính</span> }</td><td>{{ r.unit }}</td><td class="code">{{ r.account }}</td>
                     <td class="r num">{{ qty(r.openingQuantity) }}</td><td class="r num">{{ money(r.openingValue) }}</td><td class="r num">{{ qty(r.inQuantity) }}</td><td class="r num">{{ money(r.inValue) }}</td>
-                    <td class="r num" [class.is-zero]="r.average == null">{{ r.average == null ? '—' : money(r.average) }}</td>
+                    <td class="r num" [class.is-zero]="price(s, r) == null">{{ price(s, r) == null ? '—' : money(price(s, r)!) }}</td>
                     <td class="r num">{{ qty(r.outQuantity) }}</td><td class="r num">{{ money(r.outBefore) }}</td><td class="r num">{{ money(r.outValue) }}</td>
                     <td class="r num" [class.amt-neg]="r.outValue < r.outBefore" [class.is-zero]="r.outValue === r.outBefore">{{ r.outValue === r.outBefore ? '—' : money(r.outValue - r.outBefore) }}</td>
                     <td class="r num" [class.amt-neg]="r.closingQuantity < 0">{{ qty(r.closingQuantity) }}</td><td class="r num" [class.amt-neg]="r.closingValue < 0">{{ money(r.closingValue) }}</td>
@@ -162,6 +167,7 @@ export class AccountingCostingComponent {
   readonly canRun = this.auth.can('accounting.manual');
   readonly status = STATUS;
   readonly methods = METHOD;
+  readonly notes = METHOD_NOTE;
   readonly methodKeys = Object.keys(METHOD) as CostingMethod[];
   readonly Math = Math;
   readonly money = formatVnd;
@@ -180,6 +186,9 @@ export class AccountingCostingComponent {
   readonly missed = computed(() => (this.sheet()?.rows ?? []).filter((r) => r.reason).length);
 
   constructor() { void this.load(); }
+
+  /** Nhập trước xuất trước: tháng không xuất thì không có giá xuất trung bình. */
+  price(s: CostingSheet, r: CostingRow): number | null { return s.method === 'NHAP_TRUOC' && !r.outQuantity ? null : (r.average ?? null); }
 
   sum(key: 'openingValue' | 'inValue' | 'outBefore' | 'outValue' | 'closingValue'): number {
     return (this.sheet()?.rows ?? []).reduce((s, r) => s + r[key], 0);
@@ -236,7 +245,7 @@ export class AccountingCostingComponent {
   async run(m: CostingMonth): Promise<void> {
     const ok = await this.confirmer.ask({
       title: `${m.run ? 'Tính lại' : 'Tính'} giá xuất kho tháng ${this.label(m.month)}?`,
-      message: `Mọi phiếu xuất của tháng đổi sang giá bình quân cả tháng và sổ cái ghi một bút toán điều chỉnh${m.run ? ', thay cho lần tính trước' : ''}. Huỷ lại được khi chưa kết chuyển hay khoá sổ.`,
+      message: `Mọi phiếu xuất của tháng đổi sang ${this.ov()?.method === 'NHAP_TRUOC' ? 'giá nhập trước xuất trước' : 'giá bình quân cả tháng'} và sổ cái ghi một bút toán điều chỉnh${m.run ? ', thay cho lần tính trước' : ''}. Huỷ lại được khi chưa kết chuyển hay khoá sổ.`,
       confirmLabel: m.run ? 'Tính lại' : 'Tính giá', tone: 'primary',
     });
     if (!ok) return;
@@ -272,12 +281,12 @@ export class AccountingCostingComponent {
       name: 'Tính giá xuất kho',
       columns: [
         { header: 'Mã hàng', width: 14 }, { header: 'Mặt hàng', width: 40 }, { header: 'ĐVT', width: 8 }, { header: 'TK', width: 8 },
-        { ...q, header: 'SL đầu tháng' }, { ...m, header: 'Giá trị đầu tháng' }, { ...q, header: 'SL nhập' }, { ...m, header: 'Giá trị nhập' }, { ...m, header: 'Giá bình quân' },
-        { ...q, header: 'SL xuất' }, { ...m, header: 'Xuất tạm tính' }, { ...m, header: 'Xuất theo giá bình quân' }, { ...m, header: 'Chênh lệch' },
+        { ...q, header: 'SL đầu tháng' }, { ...m, header: 'Giá trị đầu tháng' }, { ...q, header: 'SL nhập' }, { ...m, header: 'Giá trị nhập' }, { ...m, header: s.method === 'NHAP_TRUOC' ? 'Giá xuất trung bình' : 'Giá bình quân' },
+        { ...q, header: 'SL xuất' }, { ...m, header: 'Xuất tạm tính' }, { ...m, header: 'Xuất theo giá tính lại' }, { ...m, header: 'Chênh lệch' },
         { ...q, header: 'SL cuối tháng' }, { ...m, header: 'Giá trị cuối tháng' }, { header: 'Ghi chú', width: 40 },
       ],
       rows: s.rows.map((r) => [
-        r.code, r.name, r.unit, r.account, r.openingQuantity, r.openingValue, r.inQuantity, r.inValue, r.average ?? '',
+        r.code, r.name, r.unit, r.account, r.openingQuantity, r.openingValue, r.inQuantity, r.inValue, this.price(s, r) ?? '',
         r.outQuantity, r.outBefore, r.outValue, r.outValue - r.outBefore, r.closingQuantity, r.closingValue, r.reason ?? '',
       ]),
     }]));

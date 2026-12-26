@@ -10,7 +10,8 @@ import { ColumnSort, sortByColumn } from '../../shared/column-sort';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { Product, ProductType } from '../../core/models/domain.models';
 import { PRODUCT_TYPE_CLASS, PRODUCT_TYPE_LABEL, businessStatusClass } from '../../shared/status-labels';
-import { foldVi, formatVnd } from '../../shared/format.util';
+import { formatVnd } from '../../shared/format.util';
+import { matchingProductIds } from '../../shared/product-search';
 import { downloadWorkbook, exportFileName } from '../../shared/excel.util';
 import { productExportSheet } from './product-excel';
 import { ProductImportDialogComponent } from './product-import-dialog/product-import-dialog.component';
@@ -120,14 +121,14 @@ export class ProductsComponent {
 
   // Every filter except Tính chất and Nhóm hàng — the tab and rail counts are taken from it.
   private readonly matchedBase = computed(() => {
-    const q = foldVi(this.search().trim());
+    const found = matchingProductIds(this.data.products(), this.search());
     const status = this.status();
     const wh = this.warehouseId();
     const stock = this.stockByProduct();
     const negativeOnly = this.negativeOnly();
     const belowMinOnly = this.belowMinOnly();
     return this.data.products().filter((p) => {
-      if (q && ![p.code, p.name, p.crossRefCode ?? ''].some((v) => foldVi(v).includes(q))) return false;
+      if (found && !found.has(p.id)) return false;
       if (status === 'active' && !p.isActive) return false;
       if (status === 'inactive' && p.isActive) return false;
       if (wh !== ALL && !stock.has(p.id)) return false;

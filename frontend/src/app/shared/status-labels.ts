@@ -1,8 +1,14 @@
 import {
-  CustomerType, DeliveryTripStatus, ProductionOrderStatus, ProductType, PurchaseOrderStatus, QuotationStatus, SalesOrderStatus,
+  CustomerType, DeliveryTripStatus, ProductionOrderStatus, ProductType, PurchaseOrderStatus, QuotationStatus, SalesOrderStatus, TrackMode,
 } from '../core/models/domain.models';
 import { ContractStatus } from '../core/models/contract.models';
 import { tagClass } from './tag-class';
+
+export const TRACK_MODE_LABEL: Record<TrackMode, string> = { KHONG: 'Không', LO: 'Theo lô, hạn dùng', SERIAL: 'Theo serial' };
+
+export const STOCK_ACCOUNT_LABEL: Record<string, string> = {
+  '152': '152 · Nguyên liệu, vật liệu', '153': '153 · Công cụ, dụng cụ', '155': '155 · Thành phẩm', '156': '156 · Hàng hoá',
+};
 
 export const PRODUCT_TYPE_LABEL: Record<ProductType, string> = {
   VAT_TU: 'Vật tư hàng hoá',

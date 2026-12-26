@@ -24,8 +24,8 @@ export class ProductsController {
 
   @RequirePermissions('product.create')
   @Post('products')
-  create(@Body() dto: CreateProductDto) {
-    return this.products.create(dto);
+  create(@Body() dto: CreateProductDto, @CurrentUser() user: AuthUser) {
+    return this.products.create(dto, user);
   }
 
   @RequirePermissions('product.import')

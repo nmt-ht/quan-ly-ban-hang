@@ -1,5 +1,5 @@
-// Tính giá xuất kho bình quân cuối kỳ (as MISA). Trong tháng, mỗi phiếu kho lấy giá bình quân tức thời lúc lưu (giá tạm tính). Cuối tháng tính
-// lại: mọi phiếu xuất của tháng về cùng một giá bình quân, chênh lệch so với giá tạm tính ghi một bút toán điều chỉnh vào ngày cuối tháng.
+// Tính giá xuất kho mỗi tháng một lần (as MISA): bình quân cuối kỳ, hoặc nhập trước xuất trước (fifo.rules.ts). Trong tháng, mỗi phiếu kho lấy giá bình quân tức thời lúc lưu (giá tạm tính). Cuối tháng tính
+// lại: phiếu xuất của tháng lấy giá theo cách đã chọn, chênh lệch so với giá tạm tính ghi một bút toán điều chỉnh vào ngày cuối tháng.
 // Tính lại được bao nhiêu lần cũng được (lần sau thay lần trước), huỷ thì phiếu kho và sổ cái về như trước khi tính.
 import { BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Injectable, NotFoundException, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { CostingMethod, Prisma } from '@prisma/client';
@@ -13,6 +13,8 @@ import { vnd } from '../../audit/audit.diff.js';
 import { fromDay, toDay, vnDay } from '../../common/text.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CostLine, CostOrder, CostResult, CostingEntry, costedAllocation, monthRange, periodCosts } from './costing.rules.js';
+import { STOCK_ACCOUNTS, StockProduct, stockAccountOf } from '../../common/stock-account.js';
+import { Layer, fifoCosts } from './fifo.rules.js';
 import { LedgerService } from './ledger.service.js';
 import { splitByShare } from '../inventory/assembly.rules.js';
 
@@ -23,7 +25,7 @@ const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const r4 = (x: number) => Math.round(x * 10_000) / 10_000;
 const dmy = (d: string) => d.split('-').reverse().join('/');
 const my = (month: string) => month.split('-').reverse().join('/');
-const accountOf = (type: string) => (type === 'THANH_PHAM' ? '155' : '156');
+const METHOD_TEXT: Record<CostingMethod, string> = { TUC_THOI: 'bình quân tức thời', CUOI_KY: 'bình quân cuối kỳ', NHAP_TRUOC: 'nhập trước xuất trước' };
 /** Giá trị một dòng như Sổ chi tiết vật tư tính: làm tròn từng dòng. */
 const lineValue = (quantity: number, cost: number) => Math.sign(quantity) * Math.round(Math.abs(quantity) * cost);
 const UNCOSTED = 'Có phiếu kho chưa chốt giá vốn (lập từ bản cũ)';
@@ -48,12 +50,18 @@ export interface CostingRow {
   outBefore: number; outValue: number;
   closingQuantity: number; closingValue: number;
 }
-interface Details { rows: CostingRow[]; averages: { productId: string; before: number; after: number }[] }
+interface Details {
+  rows: CostingRow[]; averages: { productId: string; before: number; after: number }[];
+  /** Cách tính của lần này; lần tính cũ không ghi là bình quân cuối kỳ. */
+  method?: CostingMethod;
+  /** Nhập trước xuất trước: các lần nhập còn tồn cuối tháng, tháng sau tính tiếp từ đây. */
+  layers?: Record<string, Layer[]>;
+}
 
 type MonthStatus = 'TRONG' | 'CHUA_TINH' | 'DA_TINH' | 'CAN_TINH_LAI';
 
 const VOUCHER_INCLUDE = {
-  lines: { include: { product: { select: { type: true } } } },
+  lines: { include: { product: { select: { type: true, stockAccount: true } } } },
   salesReturn: { select: { id: true } },
   assembly: { select: { id: true, kind: true, lines: { select: { productId: true, share: true } } } },
 } as const satisfies Prisma.WarehouseVoucherInclude;
@@ -79,7 +87,7 @@ export class CostingService {
       await tx.companyInfo.update({ where: { id: 1 }, data: { costingMethod: method } });
       await this.audit.log(tx, {
         action: 'accounting.costing_method', entityType: 'CompanyInfo', entityId: '1',
-        summary: `Cách tính giá xuất kho: ${method === 'CUOI_KY' ? 'bình quân cuối kỳ (tính mỗi tháng)' : 'bình quân tức thời'}`,
+        summary: `Cách tính giá xuất kho: ${METHOD_TEXT[method]}${method === 'TUC_THOI' ? '' : ' (tính mỗi tháng)'}`,
       });
     });
     return { method };
@@ -89,7 +97,7 @@ export class CostingService {
     const now = vnDay().slice(0, 7);
     const [method, runs, active] = await Promise.all([
       this.method(),
-      this.prisma.costingRun.findMany({ where: { reversedAt: null }, orderBy: { month: 'asc' } }),
+      this.prisma.costingRun.findMany({ where: { reversedAt: null }, orderBy: { month: 'asc' }, select: { id: true, month: true, createdAt: true, createdByName: true, cogsDelta: true } }),
       this.prisma.$queryRaw<{ month: string }[]>`
         SELECT DISTINCT to_char("date", 'YYYY-MM') AS month FROM "WarehouseVoucher"
         WHERE NOT "isCancelled" AND "type" <> 'CHUYEN' AND "date" >= ${fromDay(`${year}-01-01`)!} AND "date" < ${fromDay(`${year + 1}-01-01`)!}`,
@@ -104,17 +112,17 @@ export class CostingService {
         const stale = run ? await this.isStale(run) : false;
         const status: MonthStatus = run ? (stale ? 'CAN_TINH_LAI' : 'DA_TINH') : moved.has(month) ? 'CHUA_TINH' : 'TRONG';
         return {
-          month, status, blocker: await this.blocker(this.prisma, month),
+          month, status, blocker: (await this.blocker(this.prisma, month)) ?? (method === 'NHAP_TRUOC' ? await this.gap(this.prisma, month) : null),
           run: run ? { id: run.id, createdAt: run.createdAt, createdByName: run.createdByName, cogsDelta: run.cogsDelta.toNumber(), canUndo: month === latest } : null,
         };
       })),
     };
   }
 
-  /** Các tháng của năm đến hết `date` còn phải tính giá trước khi kết chuyển (chỉ khi dùng bình quân cuối kỳ). */
+  /** Các tháng của năm đến hết `date` còn phải tính giá trước khi kết chuyển (chỉ khi giá xuất kho tính mỗi tháng). */
   async pendingMonths(date: string): Promise<string[]> {
     const o = await this.overview(Number(date.slice(0, 4)));
-    if (o.method !== 'CUOI_KY') return [];
+    if (o.method === 'TUC_THOI') return [];
     return o.months.filter((m) => m.month <= date.slice(0, 7) && (m.status === 'CHUA_TINH' || m.status === 'CAN_TINH_LAI')).map((m) => m.month);
   }
 
@@ -146,13 +154,23 @@ export class CostingService {
     return null;
   }
 
+  /** Nhập trước xuất trước đi tiếp từ hàng tồn của lần tính liền trước: tháng ở giữa có phiếu kho thì phải tính trước. */
+  private async gap(db: Db, month: string): Promise<string | null> {
+    const previous = await db.costingRun.findFirst({ where: { reversedAt: null, month: { lt: month } }, orderBy: { month: 'desc' }, select: { month: true } });
+    if (!previous) return null;
+    const missed = await db.warehouseVoucher.findFirst({
+      where: { isCancelled: false, type: { not: 'CHUYEN' }, date: { gte: fromDay(monthRange(previous.month).next)!, lt: fromDay(monthRange(month).from)! } }, orderBy: { date: 'asc' }, select: { date: true },
+    });
+    return missed ? `Tính giá tháng ${my(toDay(missed.date)!.slice(0, 7))} trước: nhập trước xuất trước phải tính lần lượt từng tháng.` : null;
+  }
+
   // ---------- tính ----------
 
-  /** Đọc mọi chứng từ của tháng, tính giá bình quân và phần chênh lệch phải ghi sổ. Không ghi gì. */
+  /** Đọc mọi chứng từ của tháng, tính giá xuất kho và phần chênh lệch phải ghi sổ. Không ghi gì. */
   private async compute(db: Db, month: string) {
     const { from, next } = monthRange(month);
     const start = fromDay(from)!, end = fromDay(next)!;
-    const [vouchers, openRows, allocations, products, info] = await Promise.all([
+    const [vouchers, openRows, allocations, products, info, method, previous] = await Promise.all([
       db.warehouseVoucher.findMany({ where: { isCancelled: false, type: { not: 'CHUYEN' }, date: { gte: start, lt: end } }, include: VOUCHER_INCLUDE, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] }),
       db.$queryRaw<{ productId: string; q: number; v: number; missing: number }[]>`
         SELECT m."productId", SUM(m.q)::float8 AS q, SUM(m.v)::float8 AS v, COUNT(*) FILTER (WHERE m.missing)::int AS missing FROM (
@@ -165,8 +183,10 @@ export class CostingService {
           FROM "PurchaseCostAllocation" a JOIN "PurchaseBill" b ON b."id" = a."billId" WHERE b."date" < ${start}
         ) m GROUP BY m."productId"`,
       db.purchaseCostAllocation.findMany({ where: { bill: { date: { gte: start, lt: end } } }, include: { bill: { select: { id: true, isCancelled: true, purchaseOrderId: true } } } }),
-      db.product.findMany({ where: { type: { not: 'DICH_VU' } }, select: { id: true, code: true, name: true, baseUnit: true, type: true, avgCost: true } }),
+      db.product.findMany({ where: { type: { not: 'DICH_VU' } }, select: { id: true, code: true, name: true, baseUnit: true, type: true, stockAccount: true, avgCost: true } }),
       db.companyInfo.findUnique({ where: { id: 1 }, select: { ledgerStartDate: true } }),
+      this.method(db),
+      db.costingRun.findFirst({ where: { reversedAt: null, month: { lt: month } }, orderBy: { month: 'desc' }, select: { details: true } }),
     ]);
     const product = new Map(products.map((p) => [p.id, p]));
     const openings = new Map(openRows.map((o) => [o.productId, { quantity: r4(o.q), value: o.v }]));
@@ -181,12 +201,12 @@ export class CostingService {
         const quantity = l.delta.toNumber() * (v.type === 'XUAT' ? -1 : 1);
         if (!quantity || l.product.type === 'DICH_VU') continue;
         if (l.unitCost === null) blocked.set(l.productId, UNCOSTED);
-        const base = { id: l.id, productId: l.productId, quantity, cost: oldCost(l) };
+        const base = { id: l.id, productId: l.productId, quantity, cost: oldCost(l), day: toDay(v.date)!, purchaseId: v.purchaseOrderId ?? undefined };
         if (v.type === 'XUAT') lines.push({ ...base, mode: v.purchaseOrderId ? 'FIXED' : 'FLOAT' });
         else if (v.type === 'KIEM_KE') lines.push({ ...base, mode: 'FLOAT' });
         else if (v.assembly) lines.push({ ...base, mode: 'PRODUCED', orderId: v.assembly.id, share: v.assembly.lines.find((x) => x.productId === l.productId)?.share?.toNumber() });
         else if (v.productionOrderId) lines.push({ ...base, mode: 'PRODUCED', orderId: v.productionOrderId });
-        else if (backIn) lines.push(backIn.has(l.productId) ? { ...base, mode: 'FIXED', fixedCost: backIn.get(l.productId) } : { ...base, mode: 'FLOAT' });
+        else if (backIn) lines.push(backIn.has(l.productId) ? { ...base, mode: 'FIXED', fixedCost: backIn.get(l.productId) } : { ...base, mode: 'FLOAT', issueIds: await this.issuesOf(db, v, vouchers, l.productId) });
         else lines.push({ ...base, mode: v.purchaseOrderId || l.unitPrice.toNumber() > 0 ? 'FIXED' : 'FLOAT' });
       }
     }
@@ -200,7 +220,7 @@ export class CostingService {
       db.productionOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, status: true, productId: true, completeDate: true, producedQuantity: true, costs: { where: { toCogs: false }, select: { amount: true } } } }),
       db.warehouseVoucherLine.findMany({
         where: { voucher: { productionOrderId: { in: orderIds }, type: 'XUAT', isCancelled: false } },
-        select: { id: true, delta: true, unitCost: true, product: { select: { type: true, avgCost: true } }, voucher: { select: { productionOrderId: true, date: true } } },
+        select: { id: true, delta: true, unitCost: true, product: { select: { type: true, stockAccount: true, avgCost: true } }, voucher: { select: { productionOrderId: true, date: true } } },
       }),
       db.journalEntry.findMany({ where: { refType: 'ProductionOrder', refId: { in: orderIds } }, select: { refId: true, date: true, isReversal: true, lines: { select: { accountCode: true, debit: true, credit: true } } } }),
     ]);
@@ -228,14 +248,16 @@ export class CostingService {
       const sum = (rows: typeof got) => rows.reduce((s, r) => s + r.delta.toNumber(), 0);
       const stocked = (a.bill.isCancelled ? a.undoneToCogs : a.toStock).toNumber();
       return {
-        id: a.id, productId: a.productId, billId: a.bill.id, stocked, current: (a.costedValue?.toNumber() ?? stocked),
+        id: a.id, productId: a.productId, billId: a.bill.id, po: a.bill.purchaseOrderId ?? undefined, stocked, current: (a.costedValue?.toNumber() ?? stocked),
         value: costedAllocation({ amount: a.amount.toNumber(), stocked, receivedBefore: sum(got.filter((r) => r.voucher.date < start)), receivedTotal: sum(got), cancelled: a.bill.isCancelled }),
       };
     });
 
-    const run = (): CostResult => {
+    const kept = new Map(Object.entries((previous?.details as unknown as Details | undefined)?.layers ?? {}));
+    const run = (): CostResult & { layers?: Map<string, Layer[]> } => {
       try {
-        return periodCosts({ openings, lines, extras: costed.map((a) => ({ productId: a.productId, value: a.value })), orders, blocked });
+        const input = { openings, lines, extras: costed.map((a) => ({ productId: a.productId, value: a.value, po: a.po })), orders, blocked };
+        return method === 'NHAP_TRUOC' ? fifoCosts({ ...input, layers: kept }) : periodCosts(input);
       } catch (e) {
         throw new BadRequestException((e as Error).message);
       }
@@ -244,7 +266,7 @@ export class CostingService {
     // Mặt hàng không tính được giá thì chi phí mua hàng của nó giữ như lúc ghi hoá đơn.
     for (const a of costed) if (!result.averages.has(a.productId)) a.value = a.stocked;
 
-    const entry = await this.adjustments(db, { vouchers, oldCost, result, costed, lsx, materials, orderLedger, inMonth, start, end, accountOfProduct: (id) => accountOf(product.get(id)?.type ?? ''), ledgerStart: toDay(info?.ledgerStartDate ?? null) });
+    const entry = await this.adjustments(db, { vouchers, oldCost, result, costed, lsx, materials, orderLedger, inMonth, start, end, accountOfProduct: (id) => stockAccountOf(product.get(id) ?? { type: '' }), ledgerStart: toDay(info?.ledgerStartDate ?? null) });
 
     // ---- bảng kết quả từng mặt hàng
     const rows: CostingRow[] = [];
@@ -258,16 +280,27 @@ export class CostingService {
       const open = openings.get(id) ?? { quantity: 0, value: 0 };
       const inValue = value(ins, fresh) + costed.filter((a) => a.productId === id).reduce((s, a) => s + a.value, 0);
       const quantity = (ls: CostLine[]) => r4(Math.abs(ls.reduce((s, l) => s + l.quantity, 0)));
+      const closing = result.averages.get(id) ?? null;
+      const outQuantity = quantity(outs), outValue = 0 - value(outs, fresh);
       rows.push({
-        productId: id, code: p.code, name: p.name, unit: p.baseUnit, account: accountOf(p.type),
+        productId: id, code: p.code, name: p.name, unit: p.baseUnit, account: stockAccountOf(p),
         openingQuantity: open.quantity, openingValue: open.value, inQuantity: quantity(ins), inValue,
-        average: result.averages.get(id) ?? null, reason: result.skipped.get(id) ?? null,
-        outQuantity: quantity(outs), outBefore: 0 - value(outs, (l) => l.cost), outValue: 0 - value(outs, fresh),
+        average: closing !== null && method === 'NHAP_TRUOC' && outQuantity > 0 ? r4(outValue / outQuantity) : closing, reason: result.skipped.get(id) ?? null,
+        outQuantity, outBefore: 0 - value(outs, (l) => l.cost), outValue,
         closingQuantity: r4(open.quantity + quantity(ins) - quantity(outs)), closingValue: open.value + inValue + value(outs, fresh),
       });
     }
     rows.sort((a, b) => a.account.localeCompare(b.account) || a.code.localeCompare(b.code));
-    return { vouchers, lines, result, costed, entry, rows, product };
+    // Mặt hàng không có phiếu trong tháng giữ nguyên các lần nhập còn tồn của tháng trước.
+    const layers = result.layers ? Object.fromEntries([...new Map([...kept, ...result.layers])].filter(([id, l]) => l.length && !result.skipped.has(id))) : undefined;
+    return { method, vouchers, lines, result, costed, entry, rows, product, layers };
+  }
+
+  /** Các dòng xuất trong tháng của chứng từ mà khách trả hàng về. */
+  private async issuesOf(db: Db, back: Voucher, vouchers: Voucher[], productId: string): Promise<string[]> {
+    const trips = back.deliveryTripId ? [back.deliveryTripId] : (await db.deliveryTripOrder.findMany({ where: { orderId: back.salesOrderId! }, select: { tripId: true } })).map((t) => t.tripId);
+    return vouchers.filter((v) => v.type === 'XUAT' && ((back.salesOrderId && v.salesOrderId === back.salesOrderId) || (v.deliveryTripId && trips.includes(v.deliveryTripId))))
+      .flatMap((v) => v.lines).filter((l) => l.productId === productId).map((l) => l.id);
   }
 
   /** Khách trả hàng đã xuất từ các tháng trước: nhập lại theo giá đã xuất khi đó. Hàng xuất trong chính tháng này thì theo giá bình quân tháng. */
@@ -297,7 +330,7 @@ export class CostingService {
     vouchers: Voucher[]; oldCost: (l: Line) => number; result: CostResult;
     costed: { productId: string; billId: string; stocked: number; value: number }[];
     lsx: { id: string; status: string; productId: string; completeDate: Date | null; producedQuantity: Prisma.Decimal | null; costs: { amount: Prisma.Decimal }[] }[];
-    materials: { id: string; delta: Prisma.Decimal; unitCost: Prisma.Decimal | null; product: { type: string; avgCost: Prisma.Decimal }; voucher: { productionOrderId: string | null; date: Date } }[];
+    materials: { id: string; delta: Prisma.Decimal; unitCost: Prisma.Decimal | null; product: StockProduct & { avgCost: Prisma.Decimal }; voucher: { productionOrderId: string | null; date: Date } }[];
     orderLedger: { refId: string | null; date: Date; isReversal: boolean; lines: { accountCode: string; debit: Prisma.Decimal; credit: Prisma.Decimal }[] }[];
     inMonth: (d: Date) => boolean; start: Date; end: Date; accountOfProduct: (id: string) => string; ledgerStart: string | null;
   }): Promise<CostingEntry> {
@@ -315,11 +348,11 @@ export class CostingService {
     }) : [];
     const has = new Set(found.map((e) => `${e.refType}:${e.refId}`));
     const deliveredOn = new Set(deliveries.filter((d) => has.has(`SalesOrderDelivery:${d.id}`)).map((d) => `${d.orderId}|${toDay(d.date)}`));
-    const materialPosted = new Set(c.orderLedger.filter((e) => !e.isReversal && e.lines.some((l) => ['155', '156'].includes(l.accountCode) && l.credit.toNumber() > 0)).map((e) => e.refId));
+    const materialPosted = new Set(c.orderLedger.filter((e) => !e.isReversal && e.lines.some((l) => (STOCK_ACCOUNTS as readonly string[]).includes(l.accountCode) && l.credit.toNumber() > 0)).map((e) => e.refId));
 
     /** Chênh lệch của một nhóm dòng theo TK kho, làm tròn như lúc ghi sổ. */
-    const change = (lines: Line[]) => ['155', '156'].map((account) => {
-      const mine = lines.filter((l) => accountOf(l.product.type) === account);
+    const change = (lines: Line[]) => STOCK_ACCOUNTS.map((account) => {
+      const mine = lines.filter((l) => stockAccountOf(l.product) === account);
       const total = (cost: (l: Line) => number) => Math.round(mine.reduce((s, l) => s + Math.abs(l.delta.toNumber()) * cost(l), 0));
       const before = total(c.oldCost);
       return { account, before, delta: total((l) => c.result.costs.get(l.id) ?? c.oldCost(l)) - before };
@@ -334,7 +367,7 @@ export class CostingService {
       else if (v.type === 'XUAT' && v.assembly) {
         // Chênh lệch của hàng xuất theo sang TK kho của hàng nhập, chia như lúc ghi sổ.
         const receipt = c.vouchers.find((x) => x.type === 'NHAP' && x.assembly?.id === v.assembly!.id);
-        const into = (receipt?.lines ?? []).map((l) => ({ account: accountOf(l.product.type), share: v.assembly!.lines.find((x) => x.productId === l.productId)?.share?.toNumber() ?? 1 }));
+        const into = (receipt?.lines ?? []).map((l) => ({ account: stockAccountOf(l.product), share: v.assembly!.lines.find((x) => x.productId === l.productId)?.share?.toNumber() ?? 1 }));
         if (into.length) book(has.has(`Assembly:${v.assembly.id}`), v.lines, (acc, d) => splitByShare(d, into.map((i) => i.share)).forEach((part, i) => entry.add(into[i].account, acc, part)));
       } else if (v.type === 'NHAP' && v.salesReturn) book(has.has(`SalesReturn:${v.salesReturn.id}`), v.lines, (acc, d) => entry.add(acc, '632', d));
       else if (v.type === 'KIEM_KE') {
@@ -355,7 +388,7 @@ export class CostingService {
       else if (o.status === 'HOAN_TAT' && o.completeDate && c.inMonth(o.completeDate) && active(o.completeDate)) target = (o.producedQuantity?.toNumber() ?? 0) > 0 ? c.accountOfProduct(o.productId) : '632';
       if (!target) continue;
       const mine = c.materials.filter((m) => m.voucher.productionOrderId === o.id);
-      const material = ['155', '156'].reduce((s, account) => s + Math.round(mine.filter((m) => accountOf(m.product.type) === account)
+      const material = STOCK_ACCOUNTS.reduce((s, account) => s + Math.round(mine.filter((m) => stockAccountOf(m.product) === account)
         .reduce((x, m) => x + m.delta.toNumber() * (c.result.costs.get(m.id) ?? (m.unitCost ?? m.product.avgCost).toNumber()), 0)), 0);
       const total = material + Math.round(o.costs.reduce((s, x) => s + x.amount.toNumber(), 0));
       const moved = leaving.reduce((s, e) => s + e.lines.filter((l) => l.accountCode === '154').reduce((x, l) => x + l.credit.toNumber() - l.debit.toNumber(), 0), 0);
@@ -366,14 +399,17 @@ export class CostingService {
 
   private async assertRunnable(db: Db, month: string): Promise<void> {
     if (!MONTH.test(month)) throw new BadRequestException('Chọn tháng cần tính giá.');
-    if ((await this.method(db)) !== 'CUOI_KY') throw new BadRequestException('Công ty đang dùng giá bình quân tức thời. Đổi sang bình quân cuối kỳ trước khi tính.');
+    const method = await this.method(db);
+    if (method === 'TUC_THOI') throw new BadRequestException('Công ty đang dùng giá bình quân tức thời. Đổi sang bình quân cuối kỳ hoặc nhập trước xuất trước rồi mới tính.');
+    const gap = method === 'NHAP_TRUOC' ? await this.gap(db, month) : null;
+    if (gap) throw new BadRequestException(gap);
   }
 
   /** Bảng giá sẽ có nếu tính tháng này ngay bây giờ. */
   async preview(month: string) {
     await this.assertRunnable(this.prisma, month);
-    const { entry, rows } = await this.compute(this.prisma, month);
-    return { month, rows, entry: entry.lines(), cogsDelta: entry.of('632') };
+    const { entry, rows, method } = await this.compute(this.prisma, month);
+    return { month, method, rows, entry: entry.lines(), cogsDelta: entry.of('632') };
   }
 
   /** Kết quả đã lưu của lần tính đang có hiệu lực. */
@@ -382,7 +418,7 @@ export class CostingService {
     if (!run) throw new NotFoundException(`Tháng ${my(month)} chưa tính giá xuất kho.`);
     const lines = await this.prisma.journalLine.findMany({ where: { entry: { refType: 'CostingRun', refId: run.id, isReversal: false } }, orderBy: { accountCode: 'asc' } });
     return {
-      month, rows: (run.details as unknown as Details).rows, cogsDelta: run.cogsDelta.toNumber(),
+      month, method: (run.details as unknown as Details).method ?? 'CUOI_KY', rows: (run.details as unknown as Details).rows, cogsDelta: run.cogsDelta.toNumber(),
       entry: lines.map((l) => ({ accountCode: l.accountCode, debit: l.debit.toNumber(), credit: l.credit.toNumber() })),
     };
   }
@@ -395,7 +431,7 @@ export class CostingService {
       await this.assertRunnable(tx, month);
       const blocker = await this.blocker(tx, month);
       if (blocker) throw new BadRequestException(blocker);
-      const { vouchers, lines, result, costed, entry, rows, product } = await this.compute(tx, month);
+      const { method, vouchers, lines, result, costed, entry, rows, product, layers } = await this.compute(tx, month);
       if (!rows.length) throw new BadRequestException(`Tháng ${my(month)} không có phiếu kho nào để tính giá.`);
 
       const previous = await tx.costingRun.findFirst({ where: { month, reversedAt: null } });
@@ -426,20 +462,20 @@ export class CostingService {
       });
 
       const created = await tx.costingRun.create({
-        data: { month, cogsDelta: entry.of('632'), details: { rows, averages } as unknown as Prisma.InputJsonValue, createdById: user.id, createdByName: user.name, createdAt: new Date() },
+        data: { month, cogsDelta: entry.of('632'), details: { rows, averages, method, layers } as unknown as Prisma.InputJsonValue, createdById: user.id, createdByName: user.name, createdAt: new Date() },
       });
       const entryLines = entry.lines();
       if (entryLines.length) {
         const { to } = monthRange(month), today = vnDay();
         await this.ledger.postEntry(tx, {
           date: to < today ? to : today, source: 'COSTING', refType: 'CostingRun', refId: created.id, createdById: user.id,
-          description: `Điều chỉnh giá xuất kho bình quân cuối kỳ tháng ${my(month)}`, lines: entryLines,
+          description: `Điều chỉnh giá xuất kho ${METHOD_TEXT[method]} tháng ${my(month)}`, lines: entryLines,
         });
       }
       const missed = rows.filter((r) => r.reason).length;
       await this.audit.log(tx, {
         action: 'accounting.costing_run', entityType: 'CostingRun', entityId: created.id,
-        summary: `Tính giá xuất kho tháng ${my(month)}: ${rows.length} mặt hàng${missed ? ` (${missed} không tính được)` : ''}, giá vốn ${entry.of('632') >= 0 ? 'tăng' : 'giảm'} ${vnd(Math.abs(entry.of('632')))}`,
+        summary: `Tính giá xuất kho (${METHOD_TEXT[method]}) tháng ${my(month)}: ${rows.length} mặt hàng${missed ? ` (${missed} không tính được)` : ''}, giá vốn ${entry.of('632') >= 0 ? 'tăng' : 'giảm'} ${vnd(Math.abs(entry.of('632')))}`,
       });
       return { id: created.id, month, products: rows.length, skipped: missed, cogsDelta: entry.of('632') };
     }, { timeout: 120_000, maxWait: 10_000 });

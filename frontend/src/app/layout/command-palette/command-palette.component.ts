@@ -4,6 +4,7 @@ import { CommandPaletteService } from '../../core/services/command-palette.servi
 import { DataStore } from '../../core/services/data-store.service';
 import { AuthService } from '../../core/services/auth.service';
 import { foldVi } from '../../shared/format.util';
+import { searchProducts } from '../../shared/product-search';
 import {
   DELIVERY_TRIP_STATUS_LABEL, PRODUCTION_ORDER_STATUS_LABEL, PURCHASE_ORDER_STATUS_LABEL, SALES_ORDER_STATUS_LABEL,
 } from '../../shared/status-labels';
@@ -19,6 +20,7 @@ interface Item {
   icon: NavIconName;
   path: string[];
   haystack: string; // folded text the query is matched against
+  ranked?: boolean; // already filtered and ordered by its own search
 }
 
 const MAX_PER_GROUP = 5;
@@ -86,7 +88,7 @@ export class CommandPaletteComponent {
       ...d.salesOrders().map((o) => rec('Chứng từ bán hàng', 'receipt', '/don-hang', o.id, o.code, customer.get(o.customerId) ?? '—',
         SALES_ORDER_STATUS_LABEL[o.status], `${o.recipientName ?? ''} ${o.recipientPhone ?? ''}`)),
       ...d.customers().map((c) => rec('Khách hàng', 'customers', '/khach-hang', c.id, c.code, c.name, c.phone, `${c.companyName ?? ''} ${c.phone ?? ''}`)),
-      ...d.products().map((p) => rec('Vật tư hàng hoá', 'product', '/hang-hoa', p.code, p.code, p.name, p.baseUnit, p.crossRefCode ?? '')),
+      ...searchProducts(d.products(), this.query()).slice(0, MAX_PER_GROUP).map((p) => ({ ...rec('Vật tư hàng hoá', 'product', '/hang-hoa', p.code, p.code, p.name, p.baseUnit, ''), ranked: true })),
       ...d.suppliers().map((s) => rec('Nhà cung cấp', 'supplier', '/nha-cung-cap', s.id, s.code, s.name, s.contactPhone, s.contactPhone ?? '')),
       ...d.purchaseOrders().map((o) => rec('Đơn mua hàng', 'cart', '/mua-hang', o.id, o.code, supplier.get(o.supplierId) ?? '—',
         PURCHASE_ORDER_STATUS_LABEL[o.status], '')),
@@ -111,7 +113,8 @@ export class CommandPaletteComponent {
       return code === q ? 0 : code.startsWith(q) ? 1 : label.startsWith(q) ? 2 : 3;
     };
     const hit = (i: Item) => words.every((w) => i.haystack.includes(w));
-    const take = (items: Item[]) => items.filter(hit).sort((a, b) => score(a) - score(b)).slice(0, MAX_PER_GROUP);
+    // Hàng hoá đã được lọc và xếp theo độ khớp (shared/product-search).
+    const take = (items: Item[]) => items[0]?.ranked ? items : items.filter(hit).sort((a, b) => score(a) - score(b)).slice(0, MAX_PER_GROUP);
     const byGroup = new Map<string, Item[]>();
     for (const i of [...this.creates(), ...this.pages(), ...this.records().filter(this.allowed)]) byGroup.set(i.group, [...(byGroup.get(i.group) ?? []), i]);
     return [...byGroup.values()].flatMap(take);

@@ -13,15 +13,13 @@ import { fromDay, toDay } from '../../common/text.js';
 import { documentDay } from '../../common/period-lock.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
+import { byStockAccount, stockAccountOf } from '../../common/stock-account.js';
 import { LedgerService } from './ledger.service.js';
 
 type Tx = Prisma.TransactionClient;
 const r0 = (n: number) => Math.round(n);
 const num = (d: Prisma.Decimal | null | undefined) => (d ? d.toNumber() : 0);
 const CREDIT_ACCOUNTS = ['334', '111', '112', '331', '214', '242'] as const;
-
-/** Vật tư kho chuyển vào sản xuất: bán thành phẩm lấy từ 155, còn lại từ 156 (cùng cách mua hàng đang ghi). */
-const stockAccountOf = (type: string) => (type === 'THANH_PHAM' ? '155' : '156');
 
 interface Lsx { id: string; code: string; productId: string }
 
@@ -37,15 +35,9 @@ export class ProductionAccountingService {
   async materialIssued(tx: Tx, orderId: string) {
     const lines = await tx.warehouseVoucherLine.findMany({
       where: { voucher: { productionOrderId: orderId, type: 'XUAT', isCancelled: false } },
-      select: { delta: true, unitCost: true, product: { select: { type: true, avgCost: true } } },
+      select: { delta: true, unitCost: true, product: { select: { type: true, stockAccount: true, avgCost: true } } },
     });
-    const byAccount = new Map<string, number>();
-    for (const l of lines) {
-      const cost = l.unitCost ?? l.product.avgCost;
-      const acc = stockAccountOf(l.product.type);
-      byAccount.set(acc, (byAccount.get(acc) ?? 0) + l.delta.toNumber() * cost.toNumber());
-    }
-    const parts = [...byAccount].map(([accountCode, amount]) => ({ accountCode, amount: r0(amount) })).filter((p) => p.amount > 0);
+    const parts = byStockAccount(lines.map((l) => ({ product: l.product, value: l.delta.toNumber() * (l.unitCost ?? l.product.avgCost).toNumber() }))).filter((p) => p.amount > 0);
     return { total: parts.reduce((s, p) => s + p.amount, 0), parts, hasLines: lines.length > 0 };
   }
 
@@ -61,7 +53,7 @@ export class ProductionAccountingService {
     return { material: m.total, extra, total: m.total + extra, hasMaterial: m.hasLines };
   }
 
-  /** Bắt đầu sản xuất: Nợ 154 / Có 156, 155 (vật tư đã xuất). */
+  /** Bắt đầu sản xuất: Nợ 154 / Có tài khoản kho của vật tư đã xuất. */
   async onStart(tx: Tx, x: Lsx, date: string, userId: string) {
     if (!(await this.ledger.isLedgerActive(tx, date))) return;
     const m = await this.materialIssued(tx, x.id);
@@ -84,8 +76,8 @@ export class ProductionAccountingService {
     let target = '632';
     let description = `Hao hụt sản xuất ${x.code} (không nhập được thành phẩm)`;
     if (produced > 0) {
-      const p = await tx.product.findUnique({ where: { id: x.productId }, select: { type: true } });
-      target = stockAccountOf(p?.type ?? 'THANH_PHAM');
+      const p = await tx.product.findUnique({ where: { id: x.productId }, select: { type: true, stockAccount: true } });
+      target = stockAccountOf(p ?? { type: 'THANH_PHAM' });
       description = `Nhập kho thành phẩm ${x.code}`;
     }
     await this.ledger.postEntry(tx, {

@@ -43,6 +43,7 @@
           <dl class="detail-list">
             <div><dt>Mã hệ thống</dt><dd><span class="num">{{ p.code }}</span><app-copy-button [text]="p.code" label="mã" /></dd></div>
             <div><dt>Mã đối chiếu</dt><dd>{{ p.crossRefCode || '—' }}</dd></div>
+            @if (p.aliases?.length) { <div><dt>Tên gọi khác</dt><dd>{{ p.aliases!.join('; ') }}</dd></div> }
             <div><dt>Tính chất</dt><dd><span class="badge" [ngClass]="typeClass[p.type]">{{ typeLabel[p.type] }}</span></dd></div>
             <div><dt>Đơn vị tính chính</dt><dd>{{ p.baseUnit }}</dd></div>
             @if (p.type === 'THANH_PHAM') {
@@ -52,6 +53,12 @@
             @if (p.type === 'VAT_TU') {
               <div><dt>Kho ngầm định</dt><dd>{{ defaultWarehouseName() || '—' }}</dd></div>
               <div><dt>Tồn tối thiểu</dt><dd class="num">{{ qty(p.minStock) }}</dd></div>
+            }
+            @if (p.type !== 'DICH_VU') {
+              @if (p.stockAccount) { <div><dt>Tài khoản kho</dt><dd>{{ accountLabel[p.stockAccount] }}</dd></div> }
+              @if (p.trackMode && p.trackMode !== 'KHONG') {
+                <div><dt>Theo dõi lô, serial</dt><dd>{{ trackLabel[p.trackMode] }} · <a class="code-link" allowedLink routerLink="/kho/lo-han-dung" [queryParams]="{ hang: p.id }">Xem tồn theo {{ p.trackMode === 'LO' ? 'lô' : 'serial' }}</a></dd></div>
+              }
             }
             <div><dt>Thuế suất GTGT</dt><dd class="num">{{ p.vatRate }}%</dd></div>
             <div><dt>Bảo hành</dt><dd>{{ p.warrantyMonths ? p.warrantyMonths + ' tháng' : '—' }}</dd></div>

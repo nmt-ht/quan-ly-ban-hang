@@ -18,6 +18,7 @@ import { SaleLine, orderTotals, round4 } from './sales-order.rules.js';
 import { returnValue } from './returns.rules.js';
 import { lockOrderFor } from './order-access.js';
 import { assertOpenPeriod } from '../../common/period-lock.js';
+import { byStockAccount } from '../../common/stock-account.js';
 import { assertReturnNotInvoiced } from '../einvoice/einvoice-guards.js';
 
 type Tx = Prisma.TransactionClient;
@@ -168,15 +169,14 @@ export class SalesReturnsService {
           ],
         });
         if (voucherId) {
-          const cl = await tx.warehouseVoucherLine.findMany({ where: { voucherId }, select: { quantity: true, unitCost: true, product: { select: { type: true } } } });
-          let c155 = 0, c156 = 0;
-          for (const x of cl) { const amt = x.quantity.toNumber() * (x.unitCost?.toNumber() ?? 0); if (x.product.type === 'THANH_PHAM') c155 += amt; else c156 += amt; }
-          const r155 = Math.round(c155), r156 = Math.round(c156);
-          if (r155 + r156 > 0) {
+          const cl = await tx.warehouseVoucherLine.findMany({ where: { voucherId }, select: { quantity: true, unitCost: true, product: { select: { type: true, stockAccount: true } } } });
+          const goods = byStockAccount(cl.map((x) => ({ product: x.product, value: x.quantity.toNumber() * (x.unitCost?.toNumber() ?? 0) })));
+          const cost = goods.reduce((s, g) => s + g.amount, 0);
+          if (cost > 0) {
             await this.ledger.postEntry(tx, {
               date: dto.date, source: 'SALES_RETURN', refType: 'SalesReturn', refId: r.id, createdById: user.id,
               description: `Nhập lại giá vốn - trả hàng ${code}`,
-              lines: [{ accountCode: '155', debit: r155 }, { accountCode: '156', debit: r156 }, { accountCode: '632', credit: r155 + r156 }],
+              lines: [...goods.map((g) => ({ accountCode: g.accountCode, debit: g.amount })), { accountCode: '632', credit: cost }],
             });
           }
         }

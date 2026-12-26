@@ -10,6 +10,7 @@ import { CurrentUser, RequirePermissions } from '../../auth/permissions.decorato
 import type { AuthUser } from '../../auth/auth.service.js';
 import { OptionalText, Text } from '../../common/dto.js';
 import { fromDay, toDay } from '../../common/text.js';
+import { stockAccountOf } from '../../common/stock-account.js';
 import { assertOpenPeriod, documentDay } from '../../common/period-lock.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceService } from '../../prisma/sequence.service.js';
@@ -103,7 +104,8 @@ export const importDutyOf = (b: Pick<Row, 'taxable' | 'exciseTax' | 'envTax'>): 
 /** Chi phí mua hàng đã chia cho một mặt hàng của đơn nhập. */
 interface Allocation {
   productId: string;
-  type: string;
+  /** Tài khoản kho của mặt hàng. */
+  account: string;
   amount: number;
   toStock: number;
   toCogs: number;
@@ -112,12 +114,11 @@ interface Allocation {
   avgAfter: number;
 }
 
-/** Chi phí mua hàng ghi Nợ: 156 / 155 phần hàng còn trong kho, 632 phần của hàng đã bán. */
+/** Chi phí mua hàng ghi Nợ: tài khoản kho phần hàng còn trong kho, 632 phần của hàng đã bán. */
 function landedDebits(allocations: Allocation[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const a of allocations) {
-    const stock = a.type === 'THANH_PHAM' ? '155' : '156';
-    if (a.toStock) out.set(stock, (out.get(stock) ?? 0) + a.toStock);
+    if (a.toStock) out.set(a.account, (out.get(a.account) ?? 0) + a.toStock);
     if (a.toCogs) out.set('632', (out.get('632') ?? 0) + a.toCogs);
   }
   return out;
@@ -290,7 +291,7 @@ export class PurchaseBillsService {
     const o = await tx.purchaseOrder.findUnique({
       where: { id: orderId },
       include: {
-        lines: { include: { product: { select: { type: true } } } },
+        lines: { include: { product: { select: { type: true, stockAccount: true } } } },
         returns: { where: { isCancelled: false }, include: { lines: true } },
       },
     });
@@ -299,13 +300,13 @@ export class PurchaseBillsService {
 
     // Khoá dòng hàng (cùng thứ tự id như InventoryService) rồi mới đọc giá bình quân và tồn: phiếu kho lưu cùng lúc phải chờ.
     const avgCost = await this.lockCosts(tx, o.lines.filter((l) => l.product.type !== 'DICH_VU').map((l) => l.productId));
-    const byProduct = new Map<string, { quantity: number; value: number; type: string; avg: number }>();
+    const byProduct = new Map<string, { quantity: number; value: number; account: string; avg: number }>();
     for (const l of o.lines) {
       if (l.product.type === 'DICH_VU') continue;
       const back = o.returns.flatMap((r) => r.lines).filter((x) => x.orderLineId === l.id).reduce((s, x) => s + x.quantity.toNumber(), 0);
       const got = l.receivedQuantity.toNumber() - back;
       if (got <= 0) continue;
-      const prev = byProduct.get(l.productId) ?? { quantity: 0, value: 0, type: l.product.type, avg: avgCost.get(l.productId) ?? 0 };
+      const prev = byProduct.get(l.productId) ?? { quantity: 0, value: 0, account: stockAccountOf(l.product), avg: avgCost.get(l.productId) ?? 0 };
       byProduct.set(l.productId, { ...prev, quantity: prev.quantity + got * l.ratioToBase.toNumber(), value: prev.value + got * l.unitPrice.toNumber() });
     }
     if (!byProduct.size) throw new BadRequestException(`Đơn ${o.code} chưa nhận hàng nhập kho nào (hoặc đã trả hết) — chưa có hàng để phân bổ chi phí.`);
@@ -316,11 +317,11 @@ export class PurchaseBillsService {
     return [...byProduct].map(([productId, v]) => {
       const amount = shares.get(productId) ?? 0;
       const { toStock, toCogs } = splitStockCogs(amount, v.quantity, onHand.get(productId) ?? 0);
-      return { productId, type: v.type, amount, toStock, toCogs, stocked: Math.min(v.quantity, onHand.get(productId) ?? 0), avgAfter: avgAfterCost(v.avg, onHand.get(productId) ?? 0, toStock) };
+      return { productId, account: v.account, amount, toStock, toCogs, stocked: Math.min(v.quantity, onHand.get(productId) ?? 0), avgAfter: avgAfterCost(v.avg, onHand.get(productId) ?? 0, toStock) };
     });
   }
 
-  /** Bớt chi phí đã phân bổ khỏi giá bình quân; trả về phần đã theo hàng bán ra, theo tài khoản kho (155 / 156). */
+  /** Bớt chi phí đã phân bổ khỏi giá bình quân; trả về phần đã theo hàng bán ra, theo tài khoản kho. */
   private async undoAllocations(tx: Prisma.TransactionClient, b: Row): Promise<Map<string, number>> {
     const moved = new Map<string, number>();
     const rows = b.allocations.filter((a) => a.toStock.toNumber() > 0);
@@ -328,7 +329,7 @@ export class PurchaseBillsService {
     const ids = rows.map((a) => a.productId);
     const avg = await this.lockCosts(tx, ids);
     const [products, stock, received] = await Promise.all([
-      tx.product.findMany({ where: { id: { in: ids } }, select: { id: true, type: true } }),
+      tx.product.findMany({ where: { id: { in: ids } }, select: { id: true, type: true, stockAccount: true } }),
       tx.stockLevel.groupBy({ by: ['productId'], where: { productId: { in: ids } }, _sum: { quantity: true } }),
       b.purchaseOrderId ? tx.purchaseOrderLine.findMany({ where: { orderId: b.purchaseOrderId, productId: { in: ids } }, select: { productId: true, receivedQuantity: true, ratioToBase: true, returnLines: { where: { purchaseReturn: { isCancelled: false } }, select: { quantity: true } } } }) : [],
     ]);
@@ -343,7 +344,7 @@ export class PurchaseBillsService {
       await tx.product.update({ where: { id: a.productId }, data: { avgCost: undo.avg } });
       if (!undo.fromCogs) continue;
       await tx.purchaseCostAllocation.update({ where: { id: a.id }, data: { undoneToCogs: undo.fromCogs } });
-      const account = products.find((p) => p.id === a.productId)?.type === 'THANH_PHAM' ? '155' : '156';
+      const account = stockAccountOf(products.find((p) => p.id === a.productId)!);
       moved.set(account, (moved.get(account) ?? 0) + undo.fromCogs);
     }
     return moved;

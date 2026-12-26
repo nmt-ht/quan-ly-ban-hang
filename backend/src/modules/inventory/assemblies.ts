@@ -10,6 +10,7 @@ import { OptionalText, Text } from '../../common/dto.js';
 import { documentDay } from '../../common/period-lock.js';
 import { seesPurchasePrices } from '../../common/purchase-prices.js';
 import { fromDay, toDay } from '../../common/text.js';
+import { byStockAccount, stockAccountOf } from '../../common/stock-account.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceService } from '../../prisma/sequence.service.js';
 import { AuditService } from '../../audit/audit.service.js';
@@ -50,7 +51,6 @@ type Row = Prisma.AssemblyGetPayload<{ include: typeof INCLUDE }>;
 
 export const KIND_TEXT: Record<AssemblyKind, string> = { LAP_RAP: 'Lắp ráp', THAO_DO: 'Tháo dỡ' };
 const PREFIX: Record<AssemblyKind, string> = { LAP_RAP: 'LR', THAO_DO: 'TD' };
-const accountOf = (type: string) => (type === 'THANH_PHAM' ? '155' : '156');
 
 /** `prices` false: vai trò không được xem giá vốn thì không có cột giá trị. */
 const toApi = (a: Row, prices: boolean) => {
@@ -99,7 +99,7 @@ export class AssembliesService {
       const warehouses = await tx.warehouse.findMany({ where: { id: { in: [dto.fromWarehouseId, dto.toWarehouseId] } }, select: { id: true, name: true, isActive: true } });
       const off = warehouses.find((w) => !w.isActive);
       if (off) throw new BadRequestException(`Kho "${off.name}" đã ngừng dùng.`);
-      const products = await tx.product.findMany({ where: { id: { in: [dto.productId, ...dto.lines.map((l) => l.productId)] } }, select: { id: true, code: true, name: true, type: true, avgCost: true } });
+      const products = await tx.product.findMany({ where: { id: { in: [dto.productId, ...dto.lines.map((l) => l.productId)] } }, select: { id: true, code: true, name: true, type: true, stockAccount: true, avgCost: true } });
       const product = (id: string) => products.find((p) => p.id === id) ?? (() => { throw new BadRequestException('Không tìm thấy hàng hoá đã chọn.'); })();
       const main = product(dto.productId);
       for (const l of dto.lines) product(l.productId);
@@ -121,12 +121,7 @@ export class AssembliesService {
       const whole = { productId: main.id, quantity: dto.quantity };
       const issueId = await this.inventory.post(tx, { type: 'XUAT', date: day, warehouseId: dto.fromWarehouseId, reason, note: dto.note, assemblyId: a.id, lines: taking ? [whole] : parts }, user);
       const issued = await tx.warehouseVoucherLine.findMany({ where: { voucherId: issueId }, select: { productId: true, delta: true, unitCost: true } });
-      const byAccount = new Map<string, number>();
-      for (const l of issued) {
-        const account = accountOf(product(l.productId).type);
-        byAccount.set(account, (byAccount.get(account) ?? 0) + l.delta.toNumber() * (l.unitCost?.toNumber() ?? 0));
-      }
-      const outgoing = [...byAccount].map(([account, v]) => ({ account, value: Math.round(v) }));
+      const outgoing = byStockAccount(issued.map((l) => ({ product: product(l.productId), value: l.delta.toNumber() * (l.unitCost?.toNumber() ?? 0) }))).map((x) => ({ account: x.accountCode, value: x.amount }));
       const total = outgoing.reduce((s, o) => s + o.value, 0);
       // Hàng xuất chưa có giá vốn thì hàng nhập giữ giá bình quân đang có, như lệnh sản xuất không có chi phí.
       const cost = (share: number, quantity: number) => (total > 0 ? partCost(total, share, quantity) : undefined);
@@ -136,7 +131,7 @@ export class AssembliesService {
       }, user);
 
       if (total > 0 && (await this.ledger.isLedgerActive(tx, day))) {
-        const into = taking ? dto.lines.map((l) => accountOf(product(l.productId).type)) : [accountOf(main.type)];
+        const into = taking ? dto.lines.map((l) => stockAccountOf(product(l.productId))) : [stockAccountOf(main)];
         const values = splitByShare(total, taking ? shares : [1]);
         const lines = assemblyLines(into.map((account, i) => ({ account, value: values[i] })), outgoing);
         if (lines.length) {

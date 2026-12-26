@@ -9,7 +9,7 @@ import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { Text } from '../../common/dto.js';
-import { PARTNER_ACCOUNTS } from './books.js';
+import { PARTNER_ACCOUNTS, yearOf } from './books.js';
 
 const YEAR = /^\d{4}$/;
 
@@ -87,7 +87,7 @@ export class PartnerOpeningsController {
   @RequirePermissions('accounting.view')
   @Get(':code')
   list(@Param('code') code: string, @Query('period') period?: string) {
-    return this.svc.list(code, period?.trim() || String(new Date().getFullYear()));
+    return this.svc.list(code, yearOf(period));
   }
 
   @RequirePermissions('accounting.opening')

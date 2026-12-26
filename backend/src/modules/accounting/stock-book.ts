@@ -1,5 +1,5 @@
 // Sổ chi tiết vật tư hàng hoá: số lượng và giá trị nhập, xuất, tồn của từng mặt hàng theo giá vốn đã chốt trên phiếu kho, và bảng tổng
-// hợp đối chiếu với số dư TK 155 / 156 trên sổ cái. Chuyển kho không đổi tổng tồn nên không có trong sổ.
+// hợp đối chiếu với số dư các TK kho (152, 153, 155, 156) trên sổ cái. Chuyển kho không đổi tổng tồn nên không có trong sổ.
 import { Controller, Get, Injectable, NotFoundException, Param, Query, UseGuards } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
@@ -7,10 +7,10 @@ import { PermissionsGuard } from '../../auth/permissions.guard.js';
 import { RequirePermissions } from '../../auth/permissions.decorator.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { fromDay, toDay } from '../../common/text.js';
+import { STOCK_ACCOUNTS, stockAccountOf } from '../../common/stock-account.js';
 import { bookRange } from './books.js';
 import { StockMove, StockSum, counterAccountOf, stockBook } from './stock-book.rules.js';
 
-const accountOf = (type: string) => (type === 'THANH_PHAM' ? '155' : '156');
 const nextDay = (d: string) => new Date(fromDay(d)!.getTime() + 86_400_000);
 const r4 = (x: number) => Math.round(x * 10_000) / 10_000;
 
@@ -21,10 +21,10 @@ export class StockBookService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Đầu kỳ, nhập, xuất của từng mặt hàng: phiếu kho theo giá vốn đã chốt, cộng chi phí mua hàng phân bổ vào tồn kho. */
-  private sums(from: string, to: string, productId?: string): Promise<SumRow[]> {
+  private sums(from: string, to: string, productId?: string, db: Prisma.TransactionClient | PrismaService = this.prisma): Promise<SumRow[]> {
     const start = fromDay(from)!, end = nextDay(to);
     const only = productId ? Prisma.sql`AND m."productId" = ${productId}` : Prisma.empty;
-    return this.prisma.$queryRaw<SumRow[]>`
+    return db.$queryRaw<SumRow[]>`
       SELECT m."productId",
         COALESCE(SUM(m.q) FILTER (WHERE m.d < ${start}), 0)::float8 AS "openQ", COALESCE(SUM(m.v) FILTER (WHERE m.d < ${start}), 0)::float8 AS "openV",
         COALESCE(SUM(m.q) FILTER (WHERE m.d >= ${start} AND m.comes), 0)::float8 AS "inQ", COALESCE(SUM(m.v) FILTER (WHERE m.d >= ${start} AND m.comes), 0)::float8 AS "inV",
@@ -49,12 +49,18 @@ export class StockBookService {
       GROUP BY m."productId"`;
   }
 
+  /** Giá trị tồn của một mặt hàng tính đến hết `day`. */
+  async valueAt(db: Prisma.TransactionClient, productId: string, day: string): Promise<number> {
+    const [s] = await this.sums(day, day, productId, db);
+    return s ? Math.round(s.openV + s.inV - s.outV) : 0;
+  }
+
   async summary(q: { from?: string; to?: string }) {
     const r = bookRange(q.from, q.to);
     const [sums, products, accounts, openings, moved, company] = await Promise.all([
       this.sums(r.from, r.to),
-      this.prisma.product.findMany({ where: { type: { not: 'DICH_VU' } }, select: { id: true, code: true, name: true, baseUnit: true, type: true } }),
-      this.prisma.account.findMany({ where: { OR: [{ code: { startsWith: '155' } }, { code: { startsWith: '156' } }] }, select: { code: true } }),
+      this.prisma.product.findMany({ where: { type: { not: 'DICH_VU' } }, select: { id: true, code: true, name: true, baseUnit: true, type: true, stockAccount: true } }),
+      this.prisma.account.findMany({ where: { OR: STOCK_ACCOUNTS.map((code) => ({ code: { startsWith: code } })) }, select: { code: true } }),
       this.prisma.openingBalance.findMany({ where: { period: r.year } }),
       this.prisma.journalLine.groupBy({ by: ['accountCode'], where: { entry: { date: { gte: fromDay(r.yearStart)!, lt: nextDay(r.to) } } }, _sum: { debit: true, credit: true } }),
       this.prisma.companyInfo.findUnique({ where: { id: 1 }, select: { ledgerStartDate: true } }),
@@ -64,7 +70,7 @@ export class StockBookService {
       const p = by.get(s.productId);
       if (!p) return [];
       const row = {
-        productId: p.id, code: p.code, name: p.name, unit: p.baseUnit, account: accountOf(p.type),
+        productId: p.id, code: p.code, name: p.name, unit: p.baseUnit, account: stockAccountOf(p),
         openingQuantity: r4(s.openQ), openingValue: s.openV, inQuantity: r4(s.inQ), inValue: s.inV, outQuantity: r4(s.outQ), outValue: s.outV,
         closingQuantity: r4(s.openQ + s.inQ - s.outQ), closingValue: s.openV + s.inV - s.outV,
       };
@@ -82,10 +88,10 @@ export class StockBookService {
       totals: { openingValue: total('openingValue'), inValue: total('inValue'), outValue: total('outValue'), closingValue: total('closingValue') },
       // Sổ cái chưa bật vào cuối kỳ thì không có gì để đối chiếu.
       ledger: start && start <= r.to
-        ? ['155', '156'].map((code) => {
+        ? STOCK_ACCOUNTS.filter((code) => code === '155' || code === '156' || rows.some((x) => x.account === code)).map((code) => {
           const book = rows.filter((x) => x.account === code).reduce((s, x) => s + x.closingValue, 0);
           const ledger = net(code);
-          const slack = sums.reduce((s, x) => { const p = by.get(x.productId); return p && accountOf(p.type) === code ? s + x.slack : s; }, 0);
+          const slack = sums.reduce((s, x) => { const p = by.get(x.productId); return p && stockAccountOf(p) === code ? s + x.slack : s; }, 0);
           return { account: code, book, ledger, difference: book - ledger, matched: Math.abs(book - ledger) <= slack };
         })
         : [],
@@ -95,7 +101,7 @@ export class StockBookService {
 
   async product(id: string, q: { from?: string; to?: string }) {
     const r = bookRange(q.from, q.to);
-    const p = await this.prisma.product.findUnique({ where: { id }, select: { id: true, code: true, name: true, baseUnit: true, type: true } });
+    const p = await this.prisma.product.findUnique({ where: { id }, select: { id: true, code: true, name: true, baseUnit: true, type: true, stockAccount: true } });
     if (!p || p.type === 'DICH_VU') throw new NotFoundException('Không tìm thấy mặt hàng có theo dõi tồn kho.');
     const inside = { gte: fromDay(r.from)!, lt: nextDay(r.to) };
     const [[sums], lines, costs] = await Promise.all([
@@ -127,7 +133,7 @@ export class StockBookService {
     ];
     const book = stockBook({ quantity: r4(sums?.openQ ?? 0), value: sums?.openV ?? 0 }, moves);
     return {
-      product: { id: p.id, code: p.code, name: p.name, unit: p.baseUnit, account: accountOf(p.type) },
+      product: { id: p.id, code: p.code, name: p.name, unit: p.baseUnit, account: stockAccountOf(p) },
       from: r.from, to: r.to, rows: book.rows, sum: book.sum, uncosted: sums?.uncosted ?? 0,
     };
   }

@@ -2,9 +2,10 @@
 // The production app's import templates were never observed (docs/crawl/17-hang-hoa.md §5),
 // so the column layout below mirrors the product form; export and import share it so an
 // exported file can be edited and re-imported.
-import { BomLine, Product, ProductCategory, ProductType, StockLevel, Warehouse } from '../../core/models/domain.models';
-import { PRODUCT_TYPE_LABEL } from '../../shared/status-labels';
+import { BomLine, Product, ProductCategory, ProductType, StockLevel, TrackMode, Warehouse } from '../../core/models/domain.models';
+import { PRODUCT_TYPE_LABEL, STOCK_ACCOUNT_LABEL, TRACK_MODE_LABEL } from '../../shared/status-labels';
 import { foldVi } from '../../shared/format.util';
+import { splitAliases } from '../../shared/product-search';
 import { SheetColumn, SheetRow, SheetSpec, headerKey, readSheet } from '../../shared/excel.util';
 import { MEASURE_UNIT, inferMeasureMode, tracksStock } from './product-type-rules';
 
@@ -62,6 +63,9 @@ const P = {
   description: 'Mô tả',
   sellable: 'Được phép bán',
   active: 'Đang kinh doanh',
+  aliases: 'Tên gọi khác',
+  account: 'Tài khoản kho',
+  track: 'Theo dõi lô, serial',
   stock: 'Tồn kho (chỉ xem)',
 } as const;
 
@@ -87,6 +91,9 @@ const PRODUCT_COLUMNS: SheetColumn[] = [
   { header: P.description, width: 30 },
   { header: P.sellable, width: 12 },
   { header: P.active, width: 14 },
+  { header: P.aliases, width: 30 },
+  { header: P.account, width: 12 },
+  { header: P.track, width: 18 },
 ];
 
 export interface ProductLookups {
@@ -111,6 +118,7 @@ export function productExportSheet(rows: Product[], lk: ProductLookups): SheetSp
       p.retailPrice, p.wholesalePrice, p.dropshipPrice,
       p.purchaseNote ?? '', p.saleNote ?? '', p.description ?? '',
       p.isSellable ? 'Có' : 'Không', p.isActive ? 'Có' : 'Không',
+      (p.aliases ?? []).join('; '), p.stockAccount ?? '', p.type === 'DICH_VU' ? '' : TRACK_MODE_LABEL[p.trackMode ?? 'KHONG'],
       p.type === 'DICH_VU' ? '' : (stock.get(p.id) ?? 0),
     ]),
   };
@@ -123,8 +131,8 @@ export function productTemplateSheet(lk: ProductLookups): SheetSpec {
     rows: [],
     exampleRows: [
       // Thứ tự cột như PRODUCT_COLUMNS; nhóm hàng và kho lấy tên có thật để ví dụ nhập được.
-      ['', 'EX-NEP-01', 'Ví dụ — Nẹp gỗ sồi 2cm (cây 2,4m)', PRODUCT_TYPE_LABEL.VAT_TU, 'Cây', lk.categories[0]?.name ?? '', lk.warehouses[0]?.name ?? '', 20, 8, 0, 'Việt Nam', 55000, 50000, 48000, '', '', 'Nẹp gỗ sồi tự nhiên', 'Có', 'Có'],
-      ['', '', 'Ví dụ — Khung tranh gỗ sồi 30×40 cm', PRODUCT_TYPE_LABEL.THANH_PHAM, 'm2', lk.categories[0]?.name ?? '', '', '', 8, 12, 'Việt Nam', 185000, 170000, 165000, '', 'Bảo hành 12 tháng', '', 'Có', 'Có'],
+      ['', 'EX-NEP-01', 'Ví dụ — Nẹp gỗ sồi 2cm (cây 2,4m)', PRODUCT_TYPE_LABEL.VAT_TU, 'Cây', lk.categories[0]?.name ?? '', lk.warehouses[0]?.name ?? '', 20, 8, 0, 'Việt Nam', 55000, 50000, 48000, '', '', 'Nẹp gỗ sồi tự nhiên', 'Có', 'Có', 'nẹp sồi; nẹp 2 phân', '', 'Không'],
+      ['', '', 'Ví dụ — Khung tranh gỗ sồi 30×40 cm', PRODUCT_TYPE_LABEL.THANH_PHAM, 'm2', lk.categories[0]?.name ?? '', '', '', 8, 12, 'Việt Nam', 185000, 170000, 165000, '', 'Bảo hành 12 tháng', '', 'Có', 'Có', '', '', 'Không'],
     ],
     notes: {
       title: 'Nhập hàng hoá từ Excel — hướng dẫn',
@@ -140,6 +148,8 @@ export function productTemplateSheet(lk: ProductLookups): SheetSpec {
         `Kho ngầm định (ghi đúng tên): ${lk.warehouses.map((w) => w.name).join(' · ')}.`,
         'Số: ghi số thường (1250000) hoặc kiểu Việt Nam (1.250.000 · 0,45).',
         '"Được phép bán", "Đang kinh doanh": Có / Không. Để trống = Có.',
+        '"Tên gọi khác": nhiều tên cách nhau bằng dấu chấm phẩy. "Tài khoản kho": 152, 153, 155 hoặc 156; để trống = theo Tính chất (chỉ người có quyền quản lý tài khoản kế toán đổi được).',
+        `"Theo dõi lô, serial": ${Object.values(TRACK_MODE_LABEL).join(' · ')}. Để trống = giữ như đang có. File không có ba cột này thì giữ nguyên giá trị đang lưu.`,
         'Dòng lỗi sẽ bị bỏ qua; các dòng hợp lệ vẫn được nhập. Danh sách lỗi hiện trước khi xác nhận.',
         'File "Xuất Excel" dùng cùng cột này — có thể sửa file xuất ra rồi nhập lại. Cột "Tồn kho (chỉ xem)" bị bỏ qua khi nhập.',
       ],
@@ -183,6 +193,7 @@ export async function planProductImport(file: File, lk: ProductLookups): Promise
   const byCross = new Map(lk.products.filter((p) => p.crossRefCode).map((p) => [foldVi(p.crossRefCode!), p]));
   const typeByLabel = new Map(Object.entries(PRODUCT_TYPE_LABEL).map(([k, v]) => [foldVi(v), k as ProductType]));
   for (const k of Object.keys(PRODUCT_TYPE_LABEL)) typeByLabel.set(foldVi(k), k as ProductType);
+  const trackByLabel = new Map(Object.entries(TRACK_MODE_LABEL).map(([k, v]) => [foldVi(v), k as TrackMode]));
   const catByName = new Map(lk.categories.map((c) => [foldVi(c.name), c.id]));
   const whByName = new Map(lk.warehouses.map((w) => [foldVi(w.name), w.id]));
   const nextCode = nextCodeFactory(lk.products);
@@ -239,6 +250,12 @@ export async function planProductImport(file: File, lk: ProductLookups): Promise
     if (sellable === null) errs.push('"Được phép bán" phải là Có / Không');
     if (active === null) errs.push('"Đang kinh doanh" phải là Có / Không');
 
+    const account = text(get(P.account));
+    if (account && !STOCK_ACCOUNT_LABEL[account]) errs.push('"Tài khoản kho" phải là 152, 153, 155 hoặc 156');
+    const trackText = text(get(P.track));
+    const trackMode = trackText ? trackByLabel.get(foldVi(trackText)) : undefined;
+    if (trackText && !trackMode) errs.push(`"Theo dõi lô, serial" không có giá trị "${trackText}"`);
+
     const key = existing?.id ?? `new:${foldVi(crossRef || name)}`;
     if (seen.has(key)) errs.push('trùng với một dòng phía trên');
     seen.add(key);
@@ -268,6 +285,9 @@ export async function planProductImport(file: File, lk: ProductLookups): Promise
       description: text(get(P.description)) || undefined,
       isSellable: sellable!,
       isActive: active!,
+      ...(headers.includes(headerKey(P.aliases)) && { aliases: splitAliases(text(get(P.aliases))) }),
+      ...(type !== 'DICH_VU' && headers.includes(headerKey(P.account)) && { stockAccount: account || null }),
+      ...(type !== 'DICH_VU' && trackMode && { trackMode }),
       updatedAt: now,
     };
 

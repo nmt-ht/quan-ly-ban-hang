@@ -19,6 +19,7 @@ import { formatDay, isoDay } from '../../../shared/period';
 import { tagClass } from '../../../shared/tag-class';
 import { round4 } from '../../purchase-orders/purchase-order.rules';
 import { KIND_SLUG, KIND_TEXT, SLUG_KIND, VOUCHER_KIND_LABEL, kindOf, sourceOf } from '../warehouse-voucher.rules';
+import { VoucherLotsComponent } from '../../stock-lots/voucher-lots.component';
 import { WarehouseVoucherService } from '../warehouse-voucher.service';
 import { vndInWords } from '../../../shared/vnd-words';
 import { PrintDocumentComponent, PrintSigner } from '../../../shared/print/print-document.component';
@@ -52,7 +53,7 @@ const emptyLine = (): Line => ({ key: crypto.randomUUID(), productId: '', unitNa
 @Component({
   selector: 'app-warehouse-voucher-form',
   standalone: true,
-  imports: [NextCodeComponent, DateInputDirective, PickableWarehousesPipe, FrozenColsDirective, NgClass, FormsModule, RouterLink, AllowedLinkDirective, NavIconComponent, CopyButtonComponent, MoneyInputDirective, ProductPickerComponent, PrintDocumentComponent, PrintMenuComponent, AuditHistoryComponent],
+  imports: [NextCodeComponent, DateInputDirective, PickableWarehousesPipe, FrozenColsDirective, NgClass, FormsModule, RouterLink, AllowedLinkDirective, NavIconComponent, CopyButtonComponent, MoneyInputDirective, ProductPickerComponent, PrintDocumentComponent, PrintMenuComponent, AuditHistoryComponent, VoucherLotsComponent],
   templateUrl: './warehouse-voucher-form.component.html',
   styleUrls: ['../../../shared/voucher/voucher.scss', './warehouse-voucher-form.component.scss'],
 })
@@ -291,6 +292,7 @@ export class WarehouseVoucherFormComponent {
     const ls = this.viewLines();
     return { qty: round4(ls.reduce((s, l) => s + l.base, 0)), value: ls.reduce((s, l) => s + l.value, 0), delta: round4(ls.reduce((s, l) => s + l.delta, 0)) };
   });
+  readonly tracksLots = computed(() => this.viewLines().some((l) => l.p?.trackMode && l.p.trackMode !== 'KHONG'));
   readonly canCancel = computed(() => !!this.voucher() && this.svc.canCancel(this.voucher()!));
   readonly company = computed(() => this.data.companyInfo());
   readonly newSlug = computed(() => KIND_SLUG[this.type()]);

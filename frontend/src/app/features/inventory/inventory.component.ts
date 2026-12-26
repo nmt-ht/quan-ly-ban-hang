@@ -11,7 +11,8 @@ import { PaginationComponent } from '../../shared/pagination/pagination.componen
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { ColumnFilters, applyColumnFilters } from '../../shared/column-filter';
 import { ColumnSort, newestFirst, sortByColumn } from '../../shared/column-sort';
-import { foldVi, formatVnd } from '../../shared/format.util';
+import { formatVnd } from '../../shared/format.util';
+import { matchingProductIds } from '../../shared/product-search';
 import { PRODUCT_TYPE_CLASS, PRODUCT_TYPE_LABEL } from '../../shared/status-labels';
 import { downloadWorkbook, exportFileName } from '../../shared/excel.util';
 import { lineRemaining } from '../sales-orders/sales-order.rules';
@@ -157,11 +158,13 @@ export class InventoryComponent {
 
   private readonly allRows = computed(() => this.rowsFor(this.warehouseId()));
 
+  private readonly found = computed(() => matchingProductIds(this.data.products(), this.search()));
+
   /** Search and Nhóm hàng — the filters every tab and rail count honours. */
   private matchesSearch(r: StockRow): boolean {
     const p = r.product;
-    const q = foldVi(this.search().trim());
-    if (q && !foldVi(`${p.code} ${p.crossRefCode ?? ''} ${p.name}`).includes(q)) return false;
+    const found = this.found();
+    if (found && !found.has(p.id)) return false;
     return !this.categories().length || this.categories().includes(p.categoryId ?? '');
   }
 

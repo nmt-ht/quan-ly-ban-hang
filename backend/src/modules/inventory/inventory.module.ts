@@ -1,7 +1,7 @@
 import { Body, Controller, ForbiddenException, Get, HttpCode, HttpStatus, Module, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { WarehouseVoucherType } from '@prisma/client';
-import { ArrayMinSize, IsArray, IsEnum, IsNumber, IsOptional, Matches, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsEnum, IsNumber, IsOptional, Matches, Min, ValidateNested } from 'class-validator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
 import { seesPurchasePrices } from '../../common/purchase-prices.js';
@@ -12,6 +12,7 @@ import { listParam, parsePageQuery, windowStart } from '../../common/paging.js';
 import { AccountingModule } from '../accounting/accounting.module.js';
 import { InventoryService, withoutLinePrices } from './inventory.service.js';
 import { StocktakeService } from './stocktake.js';
+import { LotPickDto, StockLotsController, StockLotsService } from './stock-lots.js';
 import { AssembliesController, AssembliesService } from './assemblies.js';
 import { WarehouseVoucherPageQuery } from './warehouse-voucher-page.js';
 
@@ -22,6 +23,7 @@ export class VoucherLineDto {
   @IsOptional() @IsNumber() @Min(0) unitQuantity?: number;
   @IsOptional() @IsNumber() @Min(0) unitPrice?: number; // per base unit
   @OptionalText(300) note?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @ValidateNested({ each: true }) @Type(() => LotPickDto) lots?: LotPickDto[];
 }
 
 export class VoucherDto {
@@ -138,8 +140,8 @@ export class InventoryController {
 
 @Module({
   imports: [AccountingModule],
-  controllers: [InventoryController, AssembliesController],
-  providers: [InventoryService, StocktakeService, AssembliesService],
-  exports: [InventoryService],
+  controllers: [InventoryController, AssembliesController, StockLotsController],
+  providers: [InventoryService, StocktakeService, AssembliesService, StockLotsService],
+  exports: [InventoryService, StockLotsService],
 })
 export class InventoryModule {}

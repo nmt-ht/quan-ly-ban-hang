@@ -9,6 +9,7 @@ const notes: FinancialNotesView = {
   date: '2026-12-31',
   yearStart: '2026-01-01',
   ledgerStartDate: '2026-03-01',
+  costingMethod: 'NHAP_TRUOC',
   balance: [
     { no: '01', title: 'Tiền và các khoản tương đương tiền', heads: ['Cuối năm', 'Đầu năm'], rows: [
       { label: 'Tiền mặt', values: [25_000_000, 10_000_000] },

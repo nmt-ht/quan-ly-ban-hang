@@ -20,6 +20,13 @@ function sides(net: number, normal: 'NO' | 'CO') {
   return normal === 'NO' ? { no: onNormal, co: onOpposite } : { no: onOpposite, co: onNormal };
 }
 
+/** Năm người dùng chọn; bỏ trống là năm nay. */
+export const yearOf = (period: string | undefined): string => {
+  const y = period?.trim() || String(new Date().getFullYear());
+  if (!/^(19|20)\d{2}$/.test(y)) throw new BadRequestException('Năm không hợp lệ.');
+  return y;
+};
+
 export function bookRange(from: string | undefined, to: string | undefined) {
   if (!from || !to || !DAY.test(from) || !DAY.test(to)) throw new BadRequestException('Chọn khoảng ngày (từ ngày – đến ngày).');
   if (from > to) throw new BadRequestException('Từ ngày phải trước đến ngày.');

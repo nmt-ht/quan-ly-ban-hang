@@ -5,7 +5,7 @@
 // quân đang tính, nên tính lặp đến khi không còn giá nào đổi (lệnh dùng bán thành phẩm của lệnh khác cũng ra đúng).
 
 const r4 = (x: number) => Math.round(x * 10_000) / 10_000;
-const MAX_PASSES = 100;
+export const MAX_PASSES = 100;
 
 /**
  * FIXED: có giá riêng (nhập mua, trả hàng mua, nhập tay có đơn giá, khách trả hàng của tháng trước) — tạo nên giá bình quân.
@@ -25,6 +25,10 @@ export interface CostLine {
   fixedCost?: number;
   /** PRODUCED: lệnh sản xuất, hoặc phiếu lắp ráp, tháo dỡ. */
   orderId?: string;
+  /** Ngày của phiếu, đơn mua của hàng nhập hoặc trả NCC, các dòng xuất mà hàng khách trả về đã đi: chỉ nhập trước xuất trước cần. */
+  day?: string;
+  purchaseId?: string;
+  issueIds?: string[];
   /** Tháo dỡ: phần (0–1) giá trị của hàng bị tháo mà dòng này nhận; không có = nhận hết. */
   share?: number;
 }
@@ -57,6 +61,16 @@ export interface CostResult {
 export const NO_STOCK = 'Tồn đầu tháng cộng nhập trong tháng không lớn hơn 0';
 export const NEGATIVE_VALUE = 'Giá trị tồn đầu tháng cộng nhập trong tháng bị âm';
 
+/** Giá thành phẩm và hàng lắp ráp, tháo dỡ suy từ giá hiện tại của các dòng xuất tương ứng. */
+export function producedCosts(input: Pick<CostInput, 'lines' | 'orders'>, lineOf: Map<string, CostLine>, costs: Map<string, number>, set: (id: string, cost: number) => void): void {
+  for (const l of input.lines) {
+    const o = l.mode === 'PRODUCED' ? input.orders.get(l.orderId ?? '') : undefined;
+    if (!o || l.quantity <= 0) continue;
+    const material = o.materialIds.reduce((s, id) => s + Math.abs(lineOf.get(id)?.quantity ?? 0) * (costs.get(id) ?? 0), 0);
+    set(l.id, r4(((material + o.otherCost) * (l.share ?? 1)) / l.quantity));
+  }
+}
+
 /** Tính giá bình quân tháng. Ném lỗi khi các lệnh sản xuất dùng lẫn nhau thành vòng không hội tụ. */
 export function periodCosts(input: CostInput): CostResult {
   const byProduct = new Map<string, CostLine[]>();
@@ -71,12 +85,7 @@ export function periodCosts(input: CostInput): CostResult {
     let changed = false;
     const set = (id: string, cost: number) => { if (costs.get(id) !== cost) { costs.set(id, cost); changed = true; } };
 
-    for (const l of input.lines) {
-      const o = l.mode === 'PRODUCED' ? input.orders.get(l.orderId ?? '') : undefined;
-      if (!o || l.quantity <= 0) continue;
-      const material = o.materialIds.reduce((s, id) => s + Math.abs(lineOf.get(id)?.quantity ?? 0) * (costs.get(id) ?? 0), 0);
-      set(l.id, r4(((material + o.otherCost) * (l.share ?? 1)) / l.quantity));
-    }
+    producedCosts(input, lineOf, costs, set);
 
     const averages = new Map<string, number>();
     const skipped = new Map<string, string>();

@@ -8,7 +8,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { merge } from 'rxjs';
 import { DataStore } from '../../../core/services/data-store.service';
 import {
-  MeasureMode, Product, ProductImage, ProductType, UnitConversion, UnitOperation,
+  MeasureMode, Product, ProductImage, ProductType, TrackMode, UnitConversion, UnitOperation,
 } from '../../../core/models/domain.models';
 import { ProductImagesComponent } from '../product-images/product-images.component';
 import {
@@ -18,6 +18,9 @@ import { NavIconComponent } from '../../../layout/nav-icon/nav-icon.component';
 import { MoneyInputDirective } from '../../../shared/money-input.directive';
 import { UNIT_OPERATIONS, describe, isPriceShift, normalize, priceFor, pricesBelowFloor, ratioFor } from '../unit-conversion';
 import { HasUnsavedChanges, isSaveShortcut, warnBeforeUnload } from '../../../core/guards/unsaved-changes.guard';
+import { AuthService } from '../../../core/services/auth.service';
+import { STOCK_ACCOUNT_LABEL, TRACK_MODE_LABEL } from '../../../shared/status-labels';
+import { splitAliases } from '../../../shared/product-search';
 import { errorText } from '../../../core/api/api.service';
 import { ProductDraft, ProductService, findProduct } from '../product.service';
 import { AllowedLinkDirective } from '../../../shared/allowed-link.directive';
@@ -48,6 +51,9 @@ export class ProductFormComponent implements HasUnsavedChanges {
     type: ['VAT_TU', Validators.required],
     baseUnit: ['', Validators.required],
     crossRefCode: [''],
+    aliases: [''],
+    stockAccount: [''],
+    trackMode: ['KHONG' as TrackMode],
     categoryId: [''],
     defaultWarehouseId: [''],
     minStock: [0],
@@ -68,6 +74,10 @@ export class ProductFormComponent implements HasUnsavedChanges {
   });
 
   readonly measureModes = MEASURE_MODES;
+  readonly trackLabel = TRACK_MODE_LABEL;
+  readonly trackModes = Object.keys(TRACK_MODE_LABEL) as TrackMode[];
+  readonly accounts = Object.entries(STOCK_ACCOUNT_LABEL);
+  readonly canSetAccount = inject(AuthService).can('accounting.manage_account');
   readonly images = signal<ProductImage[]>([]);
   private readonly productService = inject(ProductService);
   readonly saving = signal(false);
@@ -130,6 +140,9 @@ export class ProductFormComponent implements HasUnsavedChanges {
       this.form.patchValue({
         ...p,
         crossRefCode: p.crossRefCode ?? '',
+        aliases: (p.aliases ?? []).join('; '),
+        stockAccount: p.stockAccount ?? '',
+        trackMode: p.trackMode ?? 'KHONG',
         categoryId: p.categoryId ?? '',
         defaultWarehouseId: p.defaultWarehouseId ?? '',
         origin: p.origin ?? '',
@@ -148,6 +161,7 @@ export class ProductFormComponent implements HasUnsavedChanges {
         if (!mode) this.legacyUnit = p.baseUnit;
       }
     }
+    if (!this.canSetAccount) this.form.controls.stockAccount.disable();
     // A new base unit name can clash with a conversion row.
     this.form.controls.baseUnit.valueChanges
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -268,6 +282,8 @@ export class ProductFormComponent implements HasUnsavedChanges {
       baseUnit: v.baseUnit!,
       measureMode: type === 'THANH_PHAM' ? (v.measureMode ?? undefined) : undefined,
       crossRefCode: v.crossRefCode || undefined,
+      aliases: splitAliases(v.aliases ?? ''),
+      ...(type !== 'DICH_VU' && { trackMode: v.trackMode ?? 'KHONG', ...(this.canSetAccount && { stockAccount: v.stockAccount || null }) }),
       categoryId: v.categoryId || undefined,
       defaultWarehouseId: stock ? v.defaultWarehouseId || undefined : undefined,
       minStock: stock ? (v.minStock ?? 0) : 0,

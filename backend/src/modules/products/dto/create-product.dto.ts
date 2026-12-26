@@ -1,7 +1,8 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsInt, IsNumber, IsObject, IsOptional, IsPositive, IsString, Matches, Min, ValidateNested } from 'class-validator';
-import { MeasureMode, ProductType, UnitOperation } from '@prisma/client';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsPositive, IsString, Matches, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { MeasureMode, ProductTracking, ProductType, UnitOperation } from '@prisma/client';
 import { OptionalText, Text } from '../../../common/dto.js';
+import { STOCK_ACCOUNTS } from '../../../common/stock-account.js';
 
 export class UnitConversionDto {
   @Text(30) unitName!: string;
@@ -47,6 +48,13 @@ export class CreateProductDto {
   @OptionalText(1000) purchaseNote?: string;
   @OptionalText(1000) saleNote?: string;
   @OptionalText(5000) description?: string;
+
+  // Ba mục dưới: không gửi (file Excel cũ, màn hình khác) thì giữ giá trị đang lưu.
+  /** Tên gọi khác để tìm. */
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(100, { each: true }) aliases?: string[];
+  /** Tài khoản kho; null = theo tính chất hàng hoá. Đổi cần quyền accounting.manage_account. */
+  @IsOptional() @ValidateIf((o: CreateProductDto) => o.stockAccount !== null) @IsIn(STOCK_ACCOUNTS, { message: 'Tài khoản kho phải là 152, 153, 155 hoặc 156' }) stockAccount?: string | null;
+  @IsOptional() @IsEnum(ProductTracking) trackMode?: ProductTracking;
 
   @IsOptional() @IsBoolean() isSellable?: boolean;
   @IsOptional() @IsBoolean() isActive?: boolean;

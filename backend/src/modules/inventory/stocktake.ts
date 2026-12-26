@@ -8,6 +8,7 @@ import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { documentDay } from '../../common/period-lock.js';
 import { fromDay, toDay } from '../../common/text.js';
+import { stockAccountOf } from '../../common/stock-account.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { LedgerService } from '../accounting/ledger.service.js';
 import { stocktakeLines } from './stocktake.rules.js';
@@ -25,11 +26,11 @@ export class StocktakeService {
 
   /** Ghi chênh lệch của phiếu vừa lưu. Không chênh lệch, hàng chưa có giá vốn hoặc sổ cái chưa bật thì không ghi gì. */
   async post(tx: Tx, voucherId: string, userId: string): Promise<void> {
-    const v = await tx.warehouseVoucher.findUniqueOrThrow({ where: { id: voucherId }, include: { lines: { include: { product: { select: { type: true } } } } } });
+    const v = await tx.warehouseVoucher.findUniqueOrThrow({ where: { id: voucherId }, include: { lines: { include: { product: { select: { type: true, stockAccount: true } } } } } });
     const day = toDay(v.date)!;
     if (!(await this.ledger.isLedgerActive(tx, day))) return;
     const lines = stocktakeLines(v.lines.map((l) => ({
-      account: l.product.type === 'THANH_PHAM' ? '155' : '156', delta: l.delta.toNumber(), unitCost: l.unitCost?.toNumber() ?? 0,
+      account: stockAccountOf(l.product), delta: l.delta.toNumber(), unitCost: l.unitCost?.toNumber() ?? 0,
     })));
     if (!lines.length) return;
     await this.ledger.postEntry(tx, {

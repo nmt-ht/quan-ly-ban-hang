@@ -12,7 +12,7 @@ const RULES: [RegExp, string[]][] = [
   [/^\/hang-hoa\/them$/, ['product.create']],
   [/^\/hang-hoa\/[^/]+\/sua$/, ['product.update']],
   [/^\/hang-hoa(\/|$)/, ['product.view']],
-  [/^\/kho\/ton-kho$/, ['stock.view']],
+  [/^\/kho\/(ton-kho|lo-han-dung)$/, ['stock.view']],
   [/^\/kho\/phieu\/lap\/in$/, ['stock.import']],
   [/^\/kho\/phieu\/lap\/out$/, ['stock.export']],
   [/^\/kho\/phieu\/lap\/transfer$/, ['stock.transfer']],

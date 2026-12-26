@@ -111,6 +111,20 @@ describe('Lương nâng cao (e2e)', () => {
     expect([await net('3383'), await net('3382'), await net('3335')]).toEqual([-6_630_000, -520_000, -708_500]);
   });
 
+  it('tham số lương theo kỳ hiệu lực: bộ mới chỉ áp dụng từ kỳ của nó, xoá thì về bộ trước', async () => {
+    const s = (await get('payroll/settings').expect(200)).body;
+    await get('payroll/settings?period=2019-13').expect(400);
+    const saved = (await post('payroll/settings', { ...s, effectiveFrom: '2019-05', bhxhEmployee: 10 }).expect(200)).body;
+    expect(saved).toMatchObject({ effectiveFrom: '2019-05', bhxhEmployee: 10, hoursPerDay: s.hoursPerDay });
+    const ee = async (period: string) => (await post('payroll/preview', { period }).expect(200)).body.rows.find((r: { employeeId: string }) => r.employeeId === id.office).bhxhEe;
+    expect([await ee('2019-04'), await ee('2019-05'), await ee('2019-06')]).toEqual([2_080_000, 2_600_000, 2_600_000]);
+    expect((await get('payroll/settings/versions').expect(200)).body).toEqual([{ effectiveFrom: '2019-05', first: false, runs: 0 }, { effectiveFrom: s.effectiveFrom, first: true, runs: 1 }]);
+    await qa.manager.del(`/api/accounting/payroll/settings/${s.effectiveFrom}`).expect(400);
+    await qa.manager.del('/api/accounting/payroll/settings/2019-05').expect(200);
+    await qa.manager.del('/api/accounting/payroll/settings/2019-05').expect(404);
+    expect(await ee('2019-05')).toBe(2_080_000);
+  });
+
   it('số liệu tờ khai thuế TNCN', async () => {
     await get('payroll/pit?from=2019-04&to=2019-01').expect(400);
     const r = (await get('payroll/pit?from=2019-01&to=2019-03').expect(200)).body;

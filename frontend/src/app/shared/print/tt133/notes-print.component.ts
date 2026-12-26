@@ -1,5 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, input } from '@angular/core';
+import { CostingMethod } from '../../../core/models/costing.models';
 import { FinancialNotesView } from '../../../core/models/statements.models';
 import { PrintDocumentComponent, PrintSigner } from '../print-document.component';
 import { statementAmount } from './statement-print.component';
@@ -9,6 +10,10 @@ const REPORT_SIGNERS: PrintSigner[] = [
   { role: 'Kế toán trưởng' },
   { role: 'Người đại diện theo pháp luật', hint: '(Ký, họ tên, đóng dấu)' },
 ];
+
+const COSTING: Record<CostingMethod, string> = {
+  TUC_THOI: 'bình quân gia quyền sau mỗi lần nhập', CUOI_KY: 'bình quân gia quyền cuối kỳ', NHAP_TRUOC: 'nhập trước, xuất trước',
+};
 
 /** Chỗ để kế toán điền tay những gì phần mềm không biết. */
 const BLANK = '…………………………………………………………';
@@ -44,7 +49,7 @@ const BLANK = '………………………………………………………�
       <p class="nt-p">1. Nguyên tắc chuyển đổi ngoại tệ: các nghiệp vụ bằng ngoại tệ được quy đổi ra Đồng Việt Nam theo tỷ giá thực tế tại ngày phát sinh.</p>
       <p class="nt-p">2. Nguyên tắc ghi nhận tiền: tiền gồm tiền mặt, tiền gửi ngân hàng không kỳ hạn và tiền đang chuyển.</p>
       <p class="nt-p">3. Nguyên tắc ghi nhận các khoản phải thu, phải trả: theo dõi chi tiết theo từng khách hàng, nhà cung cấp và kỳ hạn thanh toán.</p>
-      <p class="nt-p">4. Nguyên tắc ghi nhận hàng tồn kho: hàng tồn kho ghi nhận theo giá gốc; giá xuất kho tính theo phương pháp bình quân gia quyền sau mỗi lần nhập; hạch toán theo phương pháp kê khai thường xuyên.</p>
+      <p class="nt-p">4. Nguyên tắc ghi nhận hàng tồn kho: hàng tồn kho ghi nhận theo giá gốc; giá xuất kho tính theo phương pháp {{ costing[notes().costingMethod] }}; hạch toán theo phương pháp kê khai thường xuyên.</p>
       <p class="nt-p">5. Nguyên tắc ghi nhận và khấu hao tài sản cố định: tài sản cố định ghi nhận theo nguyên giá, khấu hao theo phương pháp đường thẳng theo số tháng sử dụng ước tính.</p>
       <p class="nt-p">6. Nguyên tắc ghi nhận chi phí trả trước: phân bổ dần vào chi phí sản xuất, kinh doanh theo số tháng phân bổ.</p>
       <p class="nt-p">7. Nguyên tắc ghi nhận doanh thu: doanh thu bán hàng ghi nhận khi hàng hóa đã giao cho người mua; doanh thu cung cấp dịch vụ ghi nhận khi dịch vụ đã hoàn thành.</p>
@@ -96,6 +101,7 @@ export class NotesPrintComponent {
   /** Dòng dưới tiêu đề: "Năm 2026". */
   readonly sub = input<string>();
   readonly signers = REPORT_SIGNERS;
+  readonly costing = COSTING;
   readonly blank = BLANK;
   readonly amount = statementAmount;
   readonly year = computed(() => this.notes().yearStart.slice(0, 4));

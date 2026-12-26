@@ -4,7 +4,8 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceService } from '../../prisma/sequence.service.js';
 import { checkContractLink } from '../contracts/contract-link.js';
 import { InventoryService, StockActor, VoucherLineInput } from '../inventory/inventory.service.js';
-import { LedgerService } from '../accounting/ledger.service.js';
+import { LedgerService, PostEntryInput } from '../accounting/ledger.service.js';
+import { StockProduct, byStockAccount } from '../../common/stock-account.js';
 import { fromDay, toDay, vnDay } from '../../common/text.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { PURCHASE_RETURN_INCLUDE, purchaseReturnToApi } from './purchase-returns.js';
@@ -256,7 +257,7 @@ export class PurchaseOrdersService {
       // Ngày nhận: not after hôm nay, not before the đơn was đặt, not in the closed kỳ.
       const day = await documentDay(tx, input.date, 'Nhận hàng', [[`ngày đặt đơn ${o.code}`, toDay(o.date)]]);
       const products = new Map(
-        (await tx.product.findMany({ where: { id: { in: o.lines.map((l) => l.productId) } }, select: { id: true, type: true } })).map((p) => [p.id, p.type]),
+        (await tx.product.findMany({ where: { id: { in: o.lines.map((l) => l.productId) } }, select: { id: true, type: true, stockAccount: true } })).map((p) => [p.id, p]),
       );
 
       const received = o.lines.map((l) => l.receivedQuantity.toNumber());
@@ -270,7 +271,7 @@ export class PurchaseOrdersService {
         if (qty > owed) throw new BadRequestException(`Dòng ${it.lineIndex + 1}: còn phải nhận ${owed}, không nhận được ${qty}.`);
         if (qty <= 0) continue;
         received[it.lineIndex] = round4(received[it.lineIndex] + qty);
-        if (products.get(line.productId) === 'DICH_VU') continue;
+        if (products.get(line.productId)?.type === 'DICH_VU') continue;
         const base = round4(qty * line.ratioToBase.toNumber());
         const perWarehouse = byWarehouse.get(it.warehouseId) ?? new Map();
         const prev = perWarehouse.get(line.productId) ?? { quantity: 0, value: 0 };
@@ -306,16 +307,16 @@ export class PurchaseOrdersService {
       // One khoản công nợ phải trả per lần nhận hàng.
       if (saved.receivedValue! - before > 0) {
         const amount = saved.receivedValue! - before;
-        let g156 = 0, g155 = 0, g642 = 0;
+        let g642 = 0;
+        const stocked: { product: StockProduct; value: number }[] = [];
         const taxed: { goods: number; rate: number }[] = [];
         for (const [i, l] of o.lines.entries()) {
           const delta = round4(received[i] - l.receivedQuantity.toNumber());
           if (delta <= 0) continue;
           const goods = Math.round(delta * l.unitPrice.toNumber());
-          const type = products.get(l.productId);
-          if (type === 'THANH_PHAM') g155 += goods;
-          else if (type === 'DICH_VU') g642 += goods;
-          else g156 += goods;
+          const product = products.get(l.productId)!;
+          if (product.type === 'DICH_VU') g642 += goods;
+          else stocked.push({ product, value: goods });
           taxed.push({ goods, rate: l.vatRate.toNumber() });
         }
         const receipt = await tx.purchaseOrderReceipt.create({
@@ -325,12 +326,11 @@ export class PurchaseOrdersService {
             taxBreakdown: taxBreakdownOf(taxed, amount),
           },
         });
-        // Kế toán: Nợ 156/155/642 (giá trị hàng/dịch vụ chưa thuế) + Nợ 133 (VAT đầu vào) / Có 331 (phải trả NCC).
+        // Kế toán: Nợ TK kho/642 (giá trị hàng/dịch vụ chưa thuế) + Nợ 133 (VAT đầu vào) / Có 331 (phải trả NCC).
         if (await this.ledger.isLedgerActive(tx, day)) {
-          const vat = amount - (g156 + g155 + g642); // phần còn lại = thuế GTGT (gộp chênh lệch làm tròn)
-          const lines = [];
-          if (g156) lines.push({ accountCode: '156', debit: g156 });
-          if (g155) lines.push({ accountCode: '155', debit: g155 });
+          const goods = byStockAccount(stocked);
+          const vat = amount - g642 - goods.reduce((s, g) => s + g.amount, 0); // phần còn lại = thuế GTGT (gộp chênh lệch làm tròn)
+          const lines: PostEntryInput['lines'] = goods.map((g) => ({ accountCode: g.accountCode, debit: g.amount }));
           if (g642) lines.push({ accountCode: '642', debit: g642 });
           if (vat) lines.push({ accountCode: '133', debit: vat });
           lines.push({ accountCode: '331', credit: amount, partnerType: 'NHA_CUNG_CAP' as const, supplierId: o.supplierId });

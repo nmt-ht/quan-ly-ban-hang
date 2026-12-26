@@ -10,7 +10,7 @@ import { MEASURE_MODES, allowsUnitConversions } from '../product-type-rules';
 import { UNIT_OPERATIONS, describe, normalize } from '../unit-conversion';
 import { NavIconComponent } from '../../../layout/nav-icon/nav-icon.component';
 import { CopyButtonComponent } from '../../../shared/copy-button/copy-button.component';
-import { PRODUCT_TYPE_CLASS, PRODUCT_TYPE_LABEL, businessStatusClass } from '../../../shared/status-labels';
+import { PRODUCT_TYPE_CLASS, PRODUCT_TYPE_LABEL, STOCK_ACCOUNT_LABEL, TRACK_MODE_LABEL, businessStatusClass } from '../../../shared/status-labels';
 import { formatVnd } from '../../../shared/format.util';
 import { AllowedLinkDirective } from '../../../shared/allowed-link.directive';
 import { AuditHistoryComponent } from '../../../shared/audit/audit-history.component';
@@ -63,6 +63,8 @@ export class ProductDetailComponent {
     }
   });
   readonly typeLabel = PRODUCT_TYPE_LABEL;
+  readonly trackLabel = TRACK_MODE_LABEL;
+  readonly accountLabel = STOCK_ACCOUNT_LABEL;
   readonly typeClass = PRODUCT_TYPE_CLASS;
   readonly statusClass = businessStatusClass;
   readonly formatVnd = formatVnd;
