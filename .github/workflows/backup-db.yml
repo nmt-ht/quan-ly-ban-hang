@@ -43,11 +43,12 @@ jobs:
       PLATFORM_DATABASE_URL: ${{ secrets.PLATFORM_DATABASE_URL }}
       PLATFORM_SECRET: ${{ secrets.PLATFORM_SECRET }}
       DEFAULT_TENANT_CODE: ${{ vars.DEFAULT_TENANT_CODE || 'ninhtrang' }}
-      TARGETS: ${{ runner.temp }}/targets.tsv
       ONLY: ${{ inputs.only }}
     steps:
       - name: Kiểm tra secret
         run: |
+          # Đặt ở đây vì GitHub không cho dùng runner.temp trong env của job.
+          echo "TARGETS=$RUNNER_TEMP/targets.tsv" >> "$GITHUB_ENV"
           test -n "$BACKUP_PASSPHRASE" || { echo "::error::Thiếu secret BACKUP_PASSPHRASE (file sao lưu phải mã hoá)"; exit 1; }
           test -n "$BACKUP_DATABASE_URL$PLATFORM_DATABASE_URL" || { echo "::error::Thiếu secret BACKUP_DATABASE_URL"; exit 1; }
       - uses: actions/checkout@v4

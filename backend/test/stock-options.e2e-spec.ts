@@ -66,6 +66,17 @@ describe('Tài khoản kho, nhập trước xuất trước, lô và serial (e2e
       const p = await product('E2E Hiflex', { aliases: ['Bạt  quảng cáo', '', 'bạt quảng cáo', 'Hiflex 3m2'] });
       expect((await body(p.id)).aliases).toEqual(['bạt quảng cáo', 'Hiflex 3m2']);
     });
+
+    it('nhập Excel: thêm và sửa được tên gọi khác, tài khoản kho, theo dõi lô; tài khoản sai thì dòng đó báo lỗi', async () => {
+      const row = { name: 'E2E Nhập Excel', type: 'VAT_TU', baseUnit: 'Cái', aliases: ['tên một'], stockAccount: '153', trackMode: 'LO' };
+      expect((await post('products/import', { rows: [{ row: 2, data: row }] })).body).toMatchObject({ created: 1, failed: 0 });
+      const p = await qa.prisma.product.findFirstOrThrow({ where: { name: row.name } });
+      expect(p).toMatchObject({ aliases: ['tên một'], stockAccount: '153', trackMode: 'LO' });
+      expect(p.trackedFrom).not.toBeNull();
+      expect((await post('products/import', { rows: [{ row: 2, id: p.id, data: { ...row, aliases: ['tên hai'], stockAccount: null } }] })).body).toMatchObject({ updated: 1, failed: 0 });
+      expect(await qa.prisma.product.findUniqueOrThrow({ where: { id: p.id } })).toMatchObject({ aliases: ['tên hai'], stockAccount: null, trackMode: 'LO' });
+      expect((await post('products/import', { rows: [{ row: 2, id: p.id, data: { ...row, stockAccount: '999' } }] })).body).toMatchObject({ updated: 0, failed: 1 });
+    });
   });
 
   describe('nhập trước xuất trước', () => {
