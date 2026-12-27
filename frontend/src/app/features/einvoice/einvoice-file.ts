@@ -56,6 +56,23 @@ export const EXPORT_NOTES = {
   ],
 };
 
+export const ADJUST_COLUMNS: SheetColumn[] = [{ header: 'Hoá đơn được điều chỉnh', width: 34 }, ...EXPORT_COLUMNS];
+
+/** Như exportRows, thêm hoá đơn gốc ở cột đầu; số lượng và tiền mang dấu âm. */
+export const adjustRows = (data: ExportDatum[]): unknown[][] => {
+  const originalOf = new Map(data.map((d) => [d.ref, d.originalNo ?? '']));
+  return exportRows(data).map((r) => [originalOf.get(r[0] as string) ?? '', ...r]);
+};
+
+export const ADJUST_NOTES = {
+  title: 'Dữ liệu hoá đơn điều chỉnh để lập trên cổng của nhà cung cấp',
+  lines: [
+    'Mỗi phiếu trả hàng (TH) hoặc giảm giá (GG) là một hoá đơn điều chỉnh giảm. Trên cổng, chọn hoá đơn ở cột "Hoá đơn được điều chỉnh" rồi lập hoá đơn điều chỉnh cho nó.',
+    'Số lượng và tiền ghi âm. Nếu cổng yêu cầu nhập số dương kèm loại "điều chỉnh giảm" thì bỏ dấu trừ.',
+    'Lập và ký xong, quay lại tab Cần điều chỉnh để ghi nhận số hoá đơn điều chỉnh của từng phiếu.',
+  ],
+};
+
 // Tiêu đề cột thường gặp của danh sách hoá đơn xuất từ cổng (đã bỏ dấu, chữ thường): cột nào khớp trước thì dùng.
 export const IMPORT_COLS = {
   ref: ['ma tham chieu', 'tham chieu', 'so tham chieu', 'ma don hang', 'so don hang', 'so chung tu', 'dien giai', 'ghi chu', 'noi dung'],

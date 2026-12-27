@@ -24,7 +24,7 @@ import {
   numberKey, parseInvoiceRef, partnerKey, seriesIssue, toProviderInvoice,
 } from './einvoice.rules.js';
 import { LineCuts, keptSlices, netInvoice } from './net-invoice.js';
-import { assertNotBatched, invoiceNumberHolder, lockInvoiceNumber } from './einvoice-guards.js';
+import { assertNotAdjusted, assertNotBatched, invoiceNumberHolder, lockInvoiceNumber } from './einvoice-guards.js';
 import { FakeProvider } from './providers/fake.provider.js';
 import { EInvoiceProvider, ProviderResult, ProviderUnreachableError } from './providers/provider.js';
 
@@ -642,7 +642,10 @@ export class EInvoiceService {
       if (row.provider !== EXTERNAL_PROVIDER) throw new BadRequestException('Chỉ gỡ ghi nhận được hoá đơn đã ghi nhận từ cổng ngoài; hoá đơn phát hành từ phần mềm cần lập hoá đơn điều chỉnh / thay thế.');
       if (row.status !== 'ISSUED') throw new BadRequestException('Hoá đơn này đã được gỡ hoặc không còn hiệu lực.');
       await assertOpenPeriod(tx, row.issueDate, 'Hoá đơn điện tử');
+      await assertNotAdjusted(tx, { originalId: id }, 'gỡ ghi nhận');
       const done = await tx.eInvoice.update({ where: { id }, data: { status: 'VOID', reason: dto.reason.trim() } });
+      // Gỡ hoá đơn thay thế: hoá đơn bị thay thế có hiệu lực trở lại.
+      if (row.kind === 'REPLACE' && row.originalId) await tx.eInvoice.updateMany({ where: { id: row.originalId, status: 'REPLACED' }, data: { status: 'ISSUED' } });
       await this.audit.log(tx, {
         action: 'einvoice.void', entityType: 'EInvoice', entityId: id, entityCode: row.order.code,
         summary: `Gỡ ghi nhận hoá đơn ${row.templateCode}${row.series} số ${row.number} của ${row.order.code}: ${dto.reason.trim()}`,
@@ -661,7 +664,12 @@ export class EInvoiceService {
         issueDate: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) }, ...(q.status ? { status: q.status } : {}),
         order: orderVisibleTo(user),
       },
-      include: { order: { select: { code: true, customer: { select: { name: true, companyName: true } } } } },
+      include: {
+        order: { select: { code: true, customer: { select: { name: true, companyName: true } } } },
+        original: { select: { templateCode: true, series: true, number: true } }, originalBatch: { select: { templateCode: true, series: true, number: true } },
+        salesReturn: { select: { code: true } }, allowance: { select: { code: true } },
+        followUps: { where: { kind: 'ADJUST', status: { notIn: ['FAILED', 'VOID'] } }, select: { id: true } },
+      },
       orderBy: [{ issueDate: 'desc' }, { createdAt: 'desc' }],
       take: 500,
     });
@@ -673,15 +681,19 @@ export class EInvoiceService {
       })
       : [];
     const search = (q.search ?? '').trim().toLowerCase();
-    const singles = rows.map(({ order, ...r }) => {
+    const singles = rows.map(({ order, original, originalBatch, salesReturn, allowance, followUps, ...r }) => {
+      const from = original ?? originalBatch;
       // The buyer as it went on the hoá đơn (a đơn bán lẻ names its own), not the customer record as it is today.
       const b = storedBuyer(r.buyer);
-      return { ...einvoiceToApi(r), orderCode: order.code, customerName: b ? buyerLabel(b) : order.customer.companyName?.trim() || order.customer.name, batch: false };
+      return { ...einvoiceToApi(r), orderCode: order.code, customerName: b ? buyerLabel(b) : order.customer.companyName?.trim() || order.customer.name, batch: false,
+        originalNo: from ? `${from.templateCode}${from.series} · ${from.number ?? ''}` : null, sourceCode: salesReturn?.code ?? allowance?.code ?? null, adjusted: followUps.length > 0,
+      };
     });
     const merged = batches.map((b) => ({
       id: b.id, kind: 'ORIGINAL', status: b.status, provider: EXTERNAL_PROVIDER, templateCode: b.templateCode, series: b.series, number: b.number,
       issueDate: toDay(b.issueDate)!, taxable: b.taxable.toNumber(), vat: b.vat.toNumber(), total: b.total.toNumber(), reason: b.reason ?? undefined,
       orderId: '', orderCode: `Gộp ${b._count.items} đơn bán lẻ ngày ${toDay(b.date)!.split('-').reverse().join('/')}`, customerName: NO_BUYER.name, batch: true,
+      originalNo: null, sourceCode: null, adjusted: false, buyer: null,
     }));
     return {
       from, to,

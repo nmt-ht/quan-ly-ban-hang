@@ -1,6 +1,6 @@
 import { ExportDatum } from '../../core/models/einvoice.models';
 import { SheetRow } from '../../shared/excel.util';
-import { detectColumns, exportRows, extractRef, importRows, parseNumber, splitSerial } from './einvoice-file';
+import { ADJUST_COLUMNS, adjustRows, detectColumns, exportRows, extractRef, importRows, parseNumber, splitSerial } from './einvoice-file';
 
 const buyer = { companyName: 'Cty A', name: 'Anh Nam', taxCode: '0101234567', idNumber: '', address: 'Hà Nội', email: '', phone: '' };
 const datum = (ref: string, total: number): ExportDatum => ({
@@ -24,6 +24,14 @@ describe('file hoá đơn trao đổi với cổng', () => {
     expect(rows[1][14]).toBe('');
     expect(rows[2].slice(9, 16)).toEqual(['Chiết khấu thương mại', '', null, null, -10_000, 10, -1_000]);
     expect(rows[3][1]).toBe(2); // hoá đơn thứ hai (dòng lỗi không tính số thứ tự)
+  });
+
+  it('hoá đơn điều chỉnh: thêm cột hoá đơn gốc, số lượng và tiền giữ dấu âm', () => {
+    const d: ExportDatum = { orderId: 'o', ref: 'TH0000001', originalNo: '1C26TAA số 12', invoice: { issueDate: '2026-12-27', buyer, taxable: -200_000, vatAmount: -20_000, total: -220_000, lines: [{ no: 1, nature: 1, name: 'Sơn A', unit: 'Thùng', quantity: -2, unitPrice: 100_000, amount: -200_000, vat: '10' }] } };
+    const [row] = adjustRows([d]);
+    expect(row).toHaveLength(ADJUST_COLUMNS.length);
+    expect(row.slice(0, 2)).toEqual(['1C26TAA số 12', 'TH0000001']);
+    expect(row.slice(12)).toEqual([-2, 100_000, -200_000, 10, -20_000]);
   });
 
   it('nhận cột theo tiêu đề thường gặp của cổng', () => {

@@ -16,6 +16,7 @@ import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { SaleLine, orderTotals } from './sales-order.rules.js';
 import { lockOrderFor } from './order-access.js';
+import { assertAllowanceNotInvoiced } from '../einvoice/einvoice-guards.js';
 
 export class AllowanceLineDto {
   @Text(60) orderLineId!: string;
@@ -177,6 +178,7 @@ export class SalesAllowancesService {
       if (!a || a.orderId !== orderId) throw new NotFoundException('Không tìm thấy phiếu giảm giá');
       if (a.isCancelled) throw new BadRequestException(`${a.code} đã huỷ rồi.`);
       await assertOpenPeriod(tx, a.date, `Huỷ ${a.code}:`);
+      await assertAllowanceNotInvoiced(tx, a.id, a.code);
       // Phiếu trả lập sau đã tính theo giá sau giảm: huỷ giảm giá trước thì khách nợ lại tiền của hàng đã trả.
       const later = await tx.salesReturn.findFirst({
         where: { orderId, isCancelled: false, createdAt: { gt: a.createdAt }, lines: { some: { orderLineId: { in: a.lines.map((l) => l.orderLineId) } } } }, select: { code: true },

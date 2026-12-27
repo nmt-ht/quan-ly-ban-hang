@@ -17,7 +17,7 @@ import { toDay, vnDay } from '../../common/text.js';
 import { orderVisibleTo } from '../sales/order-access.js';
 import { INVOICE_NUMBER, NO_BUYER, ProviderInvoice, SERIES, batchRef, mergeInvoices, numberKey, seriesIssue } from './einvoice.rules.js';
 import { EInvoiceModule, EInvoiceService, lineCuts } from './einvoice.module.js';
-import { invoiceNumberHolder, lockInvoiceNumber } from './einvoice-guards.js';
+import { assertNotAdjusted, invoiceNumberHolder, lockInvoiceNumber } from './einvoice-guards.js';
 
 type Db = Prisma.TransactionClient | PrismaService;
 
@@ -169,6 +169,7 @@ export class EInvoiceBatchService {
       const b = await tx.eInvoiceBatch.findUnique({ where: { id }, include: { _count: { select: { items: true } } } });
       if (!b) throw new NotFoundException('Không tìm thấy hoá đơn gộp');
       if (b.status !== 'ISSUED') throw new BadRequestException('Hoá đơn gộp này đã được gỡ.');
+      await assertNotAdjusted(tx, { originalBatchId: id }, 'gỡ ghi nhận');
       await assertOpenPeriod(tx, b.issueDate, 'Hoá đơn điện tử');
       const reason = dto.reason.trim();
       const done = await tx.eInvoiceBatch.update({ where: { id }, data: { status: 'VOID', reason }, include: { _count: { select: { items: true } } } });

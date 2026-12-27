@@ -42,12 +42,15 @@ const keyOf = (k: InvoiceKey) => `${k.supplierId}|${k.series ?? ''}|${k.no}`;
 export class VatService {
   constructor(private readonly prisma: PrismaService, private readonly ledger: LedgerService, private readonly audit: AuditService, private readonly payables: PayablesService) {}
 
-  /** Bảng kê hoá đơn bán ra: hoá đơn điện tử ĐÃ phát hành trong kỳ (hoá đơn bị thay thế không tính; điều chỉnh giảm ghi số âm). */
+  /**
+   * Bảng kê hoá đơn bán ra: hoá đơn điện tử ĐÃ phát hành trong kỳ. Hoá đơn bị thay thế không tính, hoá đơn thay thế nằm ở kỳ của hoá đơn
+   * gốc (`periodDate`, khai bổ sung theo NĐ 70/2025); điều chỉnh do trả hàng, giảm giá ghi số âm ở kỳ lập hoá đơn điều chỉnh.
+   */
   async outputs(fromQ?: string, toQ?: string) {
     const r = range(fromQ, toQ);
     const [invoices, batches, disposals, deferred] = await Promise.all([
       this.prisma.eInvoice.findMany({
-        where: { status: 'ISSUED', issueDate: { gte: r.gte, lt: r.lt } },
+        where: { status: 'ISSUED', OR: [{ periodDate: null, issueDate: { gte: r.gte, lt: r.lt } }, { periodDate: { gte: r.gte, lt: r.lt } }] },
         include: { order: { select: { code: true } } },
         orderBy: [{ issueDate: 'asc' }, { createdAt: 'asc' }],
       }),
@@ -90,12 +93,12 @@ export class VatService {
       });
     }
     for (const d of deferred) {
-      const add = (kind: 'ORIGINAL' | 'ADJUSTMENT', number: string, day: Date, taxable: number, vat: number) => rows.push({
+      const add = (kind: 'ORIGINAL' | 'ADJUST', number: string, day: Date, taxable: number, vat: number) => rows.push({
         id: `${d.id}:${kind}`, kind, templateCode: '1', series: d.invoiceSeries ?? '', number, date: toDay(day)!, buyerName: d.customer.companyName || d.customer.name, buyerTaxCode: d.customer.companyTaxCode || d.customer.personalTaxCode || '',
         orderCode: d.code, taxable, vat, total: taxable + vat, buckets: [{ rate: num(d.vatRate), taxable, vat }],
       });
       if (d.invoiceNo && d.date >= r.gte && d.date < r.lt) add('ORIGINAL', d.invoiceNo, d.date, num(d.amount), num(d.vat));
-      if (d.endInvoiceNo && d.endVat && d.endDate && d.endDate >= r.gte && d.endDate < r.lt) add('ADJUSTMENT', d.endInvoiceNo, d.endDate, -num(d.endAmount), -num(d.endVat));
+      if (d.endInvoiceNo && d.endVat && d.endDate && d.endDate >= r.gte && d.endDate < r.lt) add('ADJUST', d.endInvoiceNo, d.endDate, -num(d.endAmount), -num(d.endVat));
     }
     rows.sort((a, b) => a.date.localeCompare(b.date));
     const buckets = mergeBuckets(rows.map((x) => x.buckets));

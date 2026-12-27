@@ -78,6 +78,13 @@ describe('alerts (thông báo)', () => {
     expect(a.detail).toContain('A, B, C và 1 khoản khác');
   });
 
+  it('phiếu trả hàng, giảm giá sau hoá đơn: báo khi còn phiếu, mở thẳng tab Cần điều chỉnh', () => {
+    expect(alerts({ ...none, unadjusted: { count: 0, oldest: '2026-11-08' } })).toEqual([]);
+    const [a] = alerts({ ...none, unadjusted: { count: 2, oldest: '2026-11-01' } });
+    expect(a).toMatchObject({ key: 'invoice-adjust', to: '/hoa-don-ban', query: { tab: 'dieu-chinh' }, sig: 'invoice-adjust:2:2026-11-01' });
+    expect(a.detail).toContain('01/11/2026');
+  });
+
   it('the signature follows the size of the problem, so a "đã xem" mark lapses when it grows', () => {
     expect(alerts({ ...none, draftPurchases: 2 })[0].sig).not.toBe(alerts({ ...none, draftPurchases: 3 })[0].sig);
   });

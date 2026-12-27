@@ -56,6 +56,18 @@ export async function assertReturnNotInvoiced(tx: Prisma.TransactionClient, retu
   if (live) throw new BadRequestException(`${returnCode} đã có hoá đơn điều chỉnh ${label(live)} — không huỷ phiếu trả hàng được.`);
 }
 
+/** Như trên, cho phiếu giảm giá / chiết khấu thương mại sau bán. */
+export async function assertAllowanceNotInvoiced(tx: Prisma.TransactionClient, allowanceId: string, allowanceCode: string): Promise<void> {
+  const live = await tx.eInvoice.findFirst({ where: { allowanceId, ...LIVE }, select: { templateCode: true, series: true, number: true, status: true } });
+  if (live) throw new BadRequestException(`${allowanceCode} đã có hoá đơn điều chỉnh ${label(live)} — gỡ ghi nhận hoá đơn điều chỉnh trước khi huỷ phiếu.`);
+}
+
+/** Trước khi gỡ hoặc thay thế một hoá đơn (lẻ hay gộp): không được khi đã có hoá đơn điều chỉnh cho nó. */
+export async function assertNotAdjusted(tx: Prisma.TransactionClient, ref: { originalId: string } | { originalBatchId: string }, action: string): Promise<void> {
+  const live = await tx.eInvoice.findFirst({ where: { ...ref, kind: 'ADJUST', ...LIVE }, select: { templateCode: true, series: true, number: true, status: true } });
+  if (live) throw new BadRequestException(`Hoá đơn này đã có hoá đơn điều chỉnh ${label(live)} — không ${action} được.`);
+}
+
 /**
  * Serialises every ghi nhận of one số hoá đơn (lẻ or gộp) until the transaction ends: the two tables have their own unique index,
  * so the check across them only holds when both paths take this lock first.

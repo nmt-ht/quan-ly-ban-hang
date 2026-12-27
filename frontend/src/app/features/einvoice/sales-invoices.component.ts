@@ -1,17 +1,18 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
-import { ConfirmService } from '../../shared/confirm/confirm.service';
+import { ConfirmService, DialogField } from '../../shared/confirm/confirm.service';
+import { ActivatedRoute } from '@angular/router';
 import { Component, TemplateRef, computed, inject, signal, viewChild, effect } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { errorText } from '../../core/api/api.service';
 import { AuthService } from '../../core/services/auth.service';
-import { DailyBatch, DailyView, OutstandingItem, OutstandingView, RecordImportResult, RecordImportRow, RecordedInvoice } from '../../core/models/einvoice.models';
+import { AdjustItem, DailyBatch, DailyView, OutstandingItem, OutstandingView, RecordImportResult, RecordImportRow, RecordedInvoice } from '../../core/models/einvoice.models';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { DataTableColumn, DataTableComponent } from '../../shared/data-table/data-table.component';
 import { SheetRow, downloadWorkbook, exportFileName, readSheet } from '../../shared/excel.util';
 import { formatVnd } from '../../shared/format.util';
 import { PeriodFilterComponent, PeriodValue } from '../../shared/period-filter/period-filter.component';
 import { formatDay, isoDay, presetRange } from '../../shared/period';
-import { EXPORT_COLUMNS, EXPORT_NOTES, ImportColumnMap, detectColumns, exportRows, importRows } from './einvoice-file';
+import { ADJUST_COLUMNS, ADJUST_NOTES, EXPORT_COLUMNS, EXPORT_NOTES, ImportColumnMap, adjustRows, detectColumns, exportRows, importRows } from './einvoice-file';
 import { EInvoiceService } from './einvoice.service';
 import { blankBuyer, buyerFormIssue, cleanBuyer, emptyBuyer } from './invoice-buyer';
 import { DateInputDirective } from '../../shared/date-input/date-input.directive';
@@ -19,6 +20,8 @@ import { ToastService } from '../../core/services/toast.service';
 
 const SERIES_KEY = 'einvoice.series';
 const STATUS_LABEL: Record<string, string> = { PENDING: 'Đang chờ', ISSUED: 'Đã ghi nhận', FAILED: 'Lỗi', REPLACED: 'Đã thay thế', VOID: 'Đã gỡ' };
+const KIND_LABEL: Record<string, string> = { ORIGINAL: 'Gốc', ADJUST: 'Điều chỉnh', REPLACE: 'Thay thế' };
+type Tab = 'can-lap' | 'dieu-chinh' | 'da-ghi' | 'gop-ngay' | 'nhap-file';
 interface RecForm { item: OutstandingItem; templateCode: '1' | '2'; series: string; number: string; date: string }
 /** Ghi nhận hoá đơn gộp: các đợt giao là đúng danh sách đang hiện (đã xuất Excel) lúc mở form. */
 interface BatchForm { date: string; deliveryIds: string[]; total: number; templateCode: '1' | '2'; series: string; number: string; issueDate: string }
@@ -51,10 +54,16 @@ function savedSeries(): string {
           </button>
         </div>
       }
+      @if (tab() === 'dieu-chinh' && adjusts(); as a) {
+        <div class="toolbar">
+          <button type="button" class="btn btn-primary" [disabled]="busy() || !a.length" (click)="exportAdjusts()"><app-nav-icon name="download" />Xuất Excel ({{ a.length }} phiếu)</button>
+        </div>
+      }
     </div>
 
     <div class="detail-tabs" role="tablist">
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'can-lap'" (click)="tab.set('can-lap')">Cần lập hoá đơn @if (outstanding()) { <span class="tab-count num">{{ outstanding()!.items.length }}</span> }</button>
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'dieu-chinh'" (click)="tab.set('dieu-chinh'); loadAdjusts()">Cần điều chỉnh @if (adjusts()) { <span class="tab-count num">{{ adjusts()!.length }}</span> }</button>
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'da-ghi'" (click)="tab.set('da-ghi'); loadList()">Đã ghi nhận @if (list()) { <span class="tab-count num">{{ list()!.length }}</span> }</button>
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'gop-ngay'" (click)="tab.set('gop-ngay'); loadDaily()">Gộp theo ngày @if (daily()?.items?.length) { <span class="tab-count num">{{ daily()!.items.length }}</span> }</button>
       @if (canRecord()) { <button type="button" role="tab" [attr.aria-selected]="tab() === 'nhap-file'" (click)="tab.set('nhap-file')">Nhập số hoá đơn từ file</button> }
@@ -144,7 +153,7 @@ function savedSeries(): string {
       }
     }
 
-    @if (tab() === 'can-lap' || tab() === 'da-ghi') {
+    @if (tab() === 'can-lap' || tab() === 'da-ghi' || tab() === 'dieu-chinh') {
       <div class="filters-bar">
         <input type="search" class="filter-search" placeholder="Tìm số đơn, khách, MST…" aria-label="Tìm hoá đơn" [value]="search()" (input)="search.set($any($event.target).value)" (keyup.enter)="reload()" />
         @if (tab() === 'da-ghi') {
@@ -220,6 +229,39 @@ function savedSeries(): string {
                 </tr>
               } @empty {
                 <tr><td class="book-none" colspan="7">Không có đợt giao nào chưa có hoá đơn trong khoảng ngày này.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else if (!failure()) {
+        <div class="empty-state"><h3>Đang tải…</h3></div>
+      }
+    }
+
+    @if (tab() === 'dieu-chinh') {
+      @if (adjusts(); as a) {
+        <dl class="list-totals">
+          <div><dt>Phiếu chưa có hoá đơn điều chỉnh</dt><dd class="num" [class.text-warning]="a.length > 0">{{ a.length }}</dd></div>
+          <div><dt>Giá trị giảm (gồm thuế)</dt><dd class="num">{{ money(adjustTotal()) }}</dd></div>
+        </dl>
+        <p class="rp-notes">Khách trả hàng hoặc được giảm giá sau khi đã có hoá đơn thì lập hoá đơn điều chỉnh giảm trên cổng, rồi ghi nhận số tại đây. Chưa ghi nhận thì thuế trên bảng kê bán ra còn cao hơn sổ cái.</p>
+        <div class="rp-surface rp-grid">
+          <table class="book-table">
+            <thead><tr>
+              <th scope="col">Phiếu</th><th scope="col">Lý do</th><th scope="col">Ngày</th><th scope="col">Đơn</th><th scope="col">Khách hàng</th><th scope="col">Hoá đơn được điều chỉnh</th>
+              <th scope="col" class="r">Giá trị giảm (gồm thuế)</th><th scope="col"><span class="visually-hidden">Thao tác</span></th>
+            </tr></thead>
+            <tbody>
+              @for (i of a; track i.sourceId) {
+                <tr>
+                  <td class="code">{{ i.code }}</td><td>{{ i.source === 'RETURN' ? 'Trả hàng' : 'Giảm giá' }}: {{ i.reason }}</td>
+                  <td class="num">{{ formatDay(i.date) }}</td><td class="code">{{ i.orderCode }}</td><td>{{ i.customerName }}</td>
+                  <td class="num">{{ i.originals[0].label }}@if (i.originals.length > 1) { <span class="hint"> và {{ i.originals.length - 1 }} hoá đơn khác</span> }</td>
+                  <td class="r num">{{ money(i.amount) }}</td>
+                  <td class="r">@if (canRecord()) { <button type="button" class="btn row-act-btn" (click)="askAdjust(i)" [attr.aria-label]="'Ghi nhận hoá đơn điều chỉnh cho ' + i.code">Ghi nhận số</button> }</td>
+                </tr>
+              } @empty {
+                <tr><td class="book-none" colspan="8">Không có phiếu trả hàng, giảm giá nào chờ hoá đơn điều chỉnh trong khoảng ngày này.</td></tr>
               }
             </tbody>
           </table>
@@ -305,8 +347,11 @@ function savedSeries(): string {
     }
 
     <ng-template #listActionsTpl let-r>
-      @if (canRecord() && r.provider === 'EXTERNAL' && r.status === 'ISSUED') {
-        <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="askVoid(r)">Gỡ ghi nhận</button>
+      @if (canRecord() && r.provider === 'EXTERNAL' && r.status === 'ISSUED' && !r.adjusted) {
+        <span class="row-actions">
+          @if (r.kind !== 'ADJUST' && !r.batch) { <button type="button" class="btn row-act-btn" (click)="askReplace(r)">Thay thế</button> }
+          <button type="button" class="btn row-act-btn btn-danger-ghost" (click)="askVoid(r)">Gỡ ghi nhận</button>
+        </span>
       }
     </ng-template>
   `,
@@ -324,7 +369,9 @@ export class SalesInvoicesComponent {
   readonly canRecord = computed(() => this.auth.can('einvoice.issue'));
   readonly canSetBuyer = computed(() => this.auth.can('einvoice.issue') || this.auth.can('order.retail'));
 
-  readonly tab = signal<'can-lap' | 'da-ghi' | 'gop-ngay' | 'nhap-file'>('can-lap');
+  readonly tab = signal<Tab>('can-lap');
+  readonly adjusts = signal<AdjustItem[] | null>(null);
+  readonly adjustTotal = computed(() => (this.adjusts() ?? []).reduce((s, i) => s + i.amount, 0));
   readonly dailyDate = signal(isoDay(new Date()));
   readonly daily = signal<DailyView | null>(null);
   readonly batchForm = signal<BatchForm | null>(null);
@@ -346,6 +393,7 @@ export class SalesInvoicesComponent {
   readonly listColumns: DataTableColumn<RecordedInvoice>[] = [
     { key: 'issueDate', label: 'Ngày', format: (r) => formatDay(r.issueDate), mono: true },
     { key: 'invoice', label: 'Hoá đơn', format: (r) => `${r.templateCode}${r.series} · ${r.number || '—'}`, mono: true },
+    { key: 'kind', label: 'Loại', format: (r) => `${KIND_LABEL[r.kind] ?? r.kind}${r.sourceCode ? ` (${r.sourceCode})` : ''}${r.originalNo ? ` cho ${r.originalNo}` : ''}` },
     { key: 'orderCode', label: 'Đơn' },
     { key: 'customerName', label: 'Khách hàng' },
     { key: 'total', label: 'Giá trị (gồm thuế)', align: 'right', format: (r) => formatVnd(r.total) },
@@ -372,7 +420,13 @@ export class SalesInvoicesComponent {
   readonly parsed = computed(() => importRows(this.fileRows(), this.map()));
 
   constructor() {
+    if (inject(ActivatedRoute).snapshot.queryParamMap.get('tab') === 'dieu-chinh') {
+      this.tab.set('dieu-chinh');
+      // Chuông báo đếm phiếu trong 60 ngày qua: mở đúng khoảng đó.
+      this.period.set({ preset: 'custom', range: { from: isoDay(new Date(Date.now() - 60 * 86_400_000)), to: isoDay(new Date()) } });
+    }
     void this.loadOutstanding();
+    void this.loadAdjusts();
   }
 
   onPeriod(v: PeriodValue) {
@@ -381,7 +435,7 @@ export class SalesInvoicesComponent {
   }
 
   reload() {
-    return this.tab() === 'da-ghi' ? this.loadList() : this.tab() === 'gop-ngay' ? this.loadDaily() : this.loadOutstanding();
+    return this.tab() === 'dieu-chinh' ? this.loadAdjusts() : this.tab() === 'da-ghi' ? this.loadList() : this.tab() === 'gop-ngay' ? this.loadDaily() : this.loadOutstanding();
   }
 
   async loadOutstanding() {
@@ -390,6 +444,79 @@ export class SalesInvoicesComponent {
       this.outstanding.set(await this.svc.outstanding(this.from(), this.to(), this.search()));
       this.selected.update((s) => s.filter((r) => this.outstanding()!.items.some((i) => i.ref === r)));
     } catch (e) { this.failure.set(errorText(e)); }
+  }
+
+  async loadAdjusts() {
+    this.failure.set('');
+    try { this.adjusts.set((await this.svc.adjustments(this.from(), this.to(), this.search())).items); }
+    catch (e) { this.failure.set(errorText(e)); }
+  }
+
+  exportAdjusts() {
+    const items = (this.adjusts() ?? []).map(({ source, sourceId }) => ({ source, sourceId }));
+    return this.run(async () => {
+      const ok = (await this.svc.adjustExport(items)).filter((d) => d.invoice);
+      if (!ok.length) throw new Error('Không còn phiếu nào chờ hoá đơn điều chỉnh. Bấm Tải lại.');
+      await downloadWorkbook(exportFileName('Dữ liệu hoá đơn điều chỉnh'), [{ name: 'Hoá đơn điều chỉnh', columns: ADJUST_COLUMNS, rows: adjustRows(ok), notes: ADJUST_NOTES }]);
+      this.toast.success(`Đã xuất ${ok.length} hoá đơn điều chỉnh.`);
+    });
+  }
+
+  /** Mẫu số, ký hiệu, số và ngày: phần chung của các hộp thoại ghi nhận số hoá đơn. */
+  private numberFields(templateCode: string, min: string): DialogField[] {
+    return [
+      { key: 'templateCode', label: 'Mẫu số', type: 'select', value: templateCode, options: [{ value: '1', label: '1 — Hoá đơn GTGT' }, { value: '2', label: '2 — Hoá đơn bán hàng' }] },
+      { key: 'series', label: 'Ký hiệu', required: true, value: savedSeries(), maxLength: 6, placeholder: 'C26TAA' },
+      { key: 'number', label: 'Số hoá đơn', required: true, maxLength: 8 },
+      { key: 'issueDate', label: 'Ngày hoá đơn', type: 'date', required: true, value: isoDay(new Date()), min, max: isoDay(new Date()), hint: `Không trước ngày ${formatDay(min)}.` },
+    ];
+  }
+
+  private numberOf(v: Record<string, string>) {
+    return { templateCode: v['templateCode'] as '1' | '2', series: v['series'].trim().toUpperCase(), number: v['number'].trim(), issueDate: v['issueDate'] };
+  }
+
+  async askAdjust(i: AdjustItem): Promise<void> {
+    const done = await this.dialogs.form({
+      title: `Ghi nhận hoá đơn điều chỉnh cho ${i.code}`,
+      message: `Điều chỉnh giảm ${formatVnd(i.amount)} (gồm thuế) của đơn ${i.orderCode}. Nhập số hoá đơn điều chỉnh đã lập và ký trên cổng.`,
+      confirmLabel: 'Ghi nhận', cancelLabel: 'Đóng', tone: 'primary',
+      fields: [
+        ...(i.originals.length > 1 ? [{ key: 'originalId', label: 'Điều chỉnh cho hoá đơn', type: 'select' as const, value: i.originals[0].id, options: i.originals.map((o) => ({ value: o.id, label: `${o.label} · ${formatDay(o.issueDate)} · ${formatVnd(o.total)}` })) }] : []),
+        ...this.numberFields(i.originals[0].label.startsWith('2') ? '2' : '1', i.originals.length === 1 && i.originals[0].issueDate > i.date ? i.originals[0].issueDate : i.date),
+      ],
+      run: (v) => this.svc.adjustRecord({ source: i.source, sourceId: i.sourceId, originalId: v['originalId'] || i.originals[0].id, ...this.numberOf(v) }),
+    });
+    if (!done) return;
+    this.toast.success(`Đã ghi nhận hoá đơn điều chỉnh cho ${i.code}.`);
+    await this.loadAdjusts();
+  }
+
+  async askReplace(r: RecordedInvoice): Promise<void> {
+    const was = cleanBuyer(r.buyer ?? {});
+    const done = await this.dialogs.form({
+      title: `Thay thế hoá đơn ${r.templateCode}${r.series} số ${r.number}`,
+      message: 'Dùng khi hoá đơn đã phát hành ghi sai thông tin và bạn đã lập hoá đơn thay thế trên cổng. Số tiền giữ nguyên; hoá đơn mới kê khai ở kỳ của hoá đơn cũ.',
+      confirmLabel: 'Ghi nhận thay thế', cancelLabel: 'Đóng', tone: 'primary',
+      fields: [
+        ...this.numberFields(r.templateCode, r.issueDate),
+        { key: 'reason', label: 'Lý do thay thế', required: true, maxLength: 300, placeholder: 'Ví dụ: Sai mã số thuế người mua' },
+        { key: 'companyName', label: 'Tên đơn vị trên hoá đơn mới', value: was.companyName, maxLength: 400 },
+        { key: 'taxCode', label: 'Mã số thuế', value: was.taxCode, maxLength: 20 },
+        { key: 'address', label: 'Địa chỉ', value: was.address, maxLength: 500 },
+        { key: 'name', label: 'Họ tên người mua', value: was.name, maxLength: 200 },
+      ],
+      run: (v) => {
+        const buyer = cleanBuyer({ ...was, companyName: v['companyName'], taxCode: v['taxCode'], address: v['address'], name: v['name'] });
+        const changed = JSON.stringify(buyer) !== JSON.stringify(was);
+        const why = changed ? buyerFormIssue(buyer) : null;
+        if (why) throw new Error(why);
+        return this.svc.replaceRecord({ originalId: r.id, reason: v['reason'].trim(), ...this.numberOf(v), ...(changed ? { buyer } : {}) });
+      },
+    });
+    if (!done) return;
+    this.toast.success('Đã ghi nhận hoá đơn thay thế.');
+    await this.loadList();
   }
 
   async loadList() {
@@ -553,7 +680,9 @@ export class SalesInvoicesComponent {
     }
     const done = await this.dialogs.form({
       title: `Gỡ ghi nhận hoá đơn ${r.templateCode}${r.series} số ${r.number}?`,
-      message: 'Dùng khi nhập nhầm số hoặc hoá đơn đã bị huỷ trên cổng. Đợt giao đó có thể ghi nhận lại.',
+      message: r.kind === 'REPLACE' ? 'Dùng khi nhập nhầm số. Hoá đơn bị thay thế có hiệu lực trở lại.'
+        : r.kind === 'ADJUST' ? 'Dùng khi nhập nhầm số. Phiếu trả hàng hoặc giảm giá trở lại danh sách cần điều chỉnh.'
+        : 'Dùng khi nhập nhầm số hoặc hoá đơn đã bị huỷ trên cổng. Đợt giao đó có thể ghi nhận lại.',
       confirmLabel: 'Gỡ ghi nhận', cancelLabel: 'Không gỡ', tone: 'danger',
       fields: [{ key: 'reason', label: 'Lý do gỡ', type: 'textarea', required: true, placeholder: 'Ví dụ: Nhập nhầm số hoá đơn', maxLength: 300 }],
       run: (v) => {
@@ -562,8 +691,8 @@ export class SalesInvoicesComponent {
       },
     });
     if (!done) return;
-    this.toast.success('Đã gỡ ghi nhận hoá đơn; đợt giao đó có thể ghi nhận lại.');
-    await this.loadList();
+    this.toast.success('Đã gỡ ghi nhận hoá đơn.');
+    await Promise.all([this.loadList(), this.loadAdjusts(), this.loadOutstanding()]);
   }
   /** File mẫu: các cột phần mềm cần để ghi nhận số hoá đơn (danh sách hoá đơn tải từ cổng thường đã có đủ). */
   async downloadSample() {

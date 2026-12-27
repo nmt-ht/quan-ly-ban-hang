@@ -2132,6 +2132,7 @@ model SalesReturnLine {
   orderLine   SalesOrderLine @relation(fields: [orderLineId], references: [id])
   quantity    Decimal // in the order line's unit
   amount      Decimal // giá trị trả của dòng: phần tương ứng của tổng dòng (gồm VAT, sau chiết khấu)
+  taxable     Decimal? // phần chưa thuế của amount, như bút toán đã ghi; null = phiếu lập trước khi có cột này
   sortOrder   Int            @default(0)
 
   @@index([returnId])
@@ -2501,8 +2502,12 @@ model EInvoice {
   delivery         SalesOrderDelivery? @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
   returnId         String?
   salesReturn      SalesReturn?        @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  allowanceId      String? // ADJUST: phiếu giảm giá, chiết khấu thương mại sau bán
+  allowance        SalesAllowance?     @relation(fields: [allowanceId], references: [id], onDelete: Restrict)
   originalId       String?
   original         EInvoice?           @relation("EInvoiceOriginal", fields: [originalId], references: [id])
+  originalBatchId  String? // ADJUST của hàng nằm trong hoá đơn gộp theo ngày
+  originalBatch    EInvoiceBatch?      @relation(fields: [originalBatchId], references: [id], onDelete: Restrict)
   followUps        EInvoice[]          @relation("EInvoiceOriginal")
   partnerKey       String              @unique
   provider         String
@@ -2513,6 +2518,7 @@ model EInvoice {
   taxAuthorityCode String? // mã của cơ quan thuế (MCCQT)
   lookupCode       String? // mã tra cứu for the buyer
   issueDate        DateTime            @db.Date
+  periodDate       DateTime?           @db.Date // kỳ kê khai khi khác ngày hoá đơn: hoá đơn thay thế kê khai vào kỳ của hoá đơn gốc
   buyer            Json
   lines            Json
   taxable          Decimal
@@ -2533,6 +2539,7 @@ model EInvoice {
   @@index([orderId])
   @@index([status, nextPollAt])
   @@index([issueDate])
+  @@index([periodDate])
 }
 
 /**
@@ -2560,6 +2567,7 @@ model EInvoiceBatch {
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @default(now()) @updatedAt
   items        EInvoiceBatchItem[]
+  adjustments  EInvoice[]
 
   @@index([date])
   @@index([issueDate])
@@ -2662,7 +2670,8 @@ model SalesAllowance {
   createdByName String
   createdAt     DateTime      @default(now())
 
-  lines SalesAllowanceLine[]
+  lines     SalesAllowanceLine[]
+  einvoices EInvoice[]
 
   @@index([orderId])
 }

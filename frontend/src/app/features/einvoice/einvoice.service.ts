@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { ApiService } from '../../core/api/api.service';
 import {
-  BuyerView, DailyBatch, DailyRecordInput, DailyView, ExportDatum, OutstandingView, RecordImportResult, RecordImportRow, RecordInvoiceInput, RecordedInvoice,
+  AdjustInput, AdjustItem, BuyerView, DailyBatch, DailyRecordInput, DailyView, ExportDatum, OutstandingView, RecordImportResult, RecordImportRow, RecordInvoiceInput, RecordedInvoice, ReplaceInput,
 } from '../../core/models/einvoice.models';
 import { BuyerForm } from './invoice-buyer';
 
@@ -55,6 +55,25 @@ export class EInvoiceService {
 
   dailyVoid(id: string, reason: string) {
     return this.api.post<DailyBatch>(`/einvoice/daily/${id}/void`, { reason });
+  }
+
+  /** Phiếu trả hàng, giảm giá sau hoá đơn còn chờ hoá đơn điều chỉnh. */
+  adjustments(from: string, to: string, search: string) {
+    const q = new URLSearchParams({ from, to });
+    if (search.trim()) q.set('search', search.trim());
+    return this.api.get<{ from: string; to: string; items: AdjustItem[] }>(`/einvoice/adjustments?${q}`);
+  }
+
+  adjustExport(items: Pick<AdjustItem, 'source' | 'sourceId'>[]) {
+    return this.api.post<ExportDatum[]>('/einvoice/adjustments/export-data', { items });
+  }
+
+  adjustRecord(dto: AdjustInput) {
+    return this.api.post<RecordedInvoice>('/einvoice/adjustments/record', dto);
+  }
+
+  replaceRecord(dto: ReplaceInput) {
+    return this.api.post<RecordedInvoice>('/einvoice/adjustments/replace', dto);
   }
 
   voidRecord(id: string, reason: string) {

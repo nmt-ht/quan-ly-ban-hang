@@ -39,6 +39,8 @@ export interface AlertInput {
   openContracts?: { kind: 'BAN' | 'MUA'; endDate: string }[] | null;
   /** Đợt giao đã giao quá INVOICE_LATE_DAYS ngày mà chưa có hoá đơn (null = người dùng không xem hoá đơn, hoặc công ty chưa dùng hoá đơn). */
   uninvoiced?: { count: number; oldest: string } | null;
+  /** Phiếu trả hàng, giảm giá sau hoá đơn quá INVOICE_LATE_DAYS ngày mà chưa có hoá đơn điều chỉnh (null = người dùng không xem hoá đơn). */
+  unadjusted?: { count: number; oldest: string } | null;
   /** Khế ước vay còn nợ gốc: ngày đáo hạn và dư gốc (null = người dùng không xem kế toán). */
   loans?: { dueDate: string; balance: number }[] | null;
   /** Lô còn hàng đã quá hạn dùng, và sắp hết hạn (null = người dùng không xem kho). */
@@ -206,6 +208,14 @@ export function alerts(i: AlertInput): Alert[] {
       key: 'invoice', level: 'warn', area: 'sell', title: `${i.uninvoiced.count} đợt giao chưa có hoá đơn quá ${INVOICE_LATE_DAYS} ngày`,
       detail: `Cũ nhất giao ngày ${i.uninvoiced.oldest.split('-').reverse().join('/')} — lập hoá đơn trên cổng nhà cung cấp rồi ghi nhận số hoá đơn.`,
       to: '/hoa-don-ban', cta: 'Xem hoá đơn', sig: `invoice:${i.uninvoiced.count}:${i.uninvoiced.oldest}`,
+    });
+  }
+
+  if (i.unadjusted?.count) {
+    out.push({
+      key: 'invoice-adjust', level: 'warn', area: 'sell', title: `${i.unadjusted.count} phiếu trả hàng, giảm giá chưa có hoá đơn điều chỉnh`,
+      detail: `Cũ nhất ngày ${i.unadjusted.oldest.split('-').reverse().join('/')}. Lập hoá đơn điều chỉnh trên cổng nhà cung cấp rồi ghi nhận số.`,
+      to: '/hoa-don-ban', query: { tab: 'dieu-chinh' }, cta: 'Xem cần điều chỉnh', sig: `invoice-adjust:${i.unadjusted.count}:${i.unadjusted.oldest}`,
     });
   }
 

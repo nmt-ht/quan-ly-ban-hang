@@ -50,6 +50,8 @@ export interface ExportDatum {
   deliveryId?: string;
   ref?: string;
   orderCode?: string;
+  /** Hoá đơn điều chỉnh: hoá đơn gốc cần chọn trên cổng. */
+  originalNo?: string;
   error?: string;
   invoice?: {
     issueDate: string;
@@ -79,7 +81,32 @@ export interface RecordedInvoice {
   customerName: string;
   /** Hoá đơn gộp theo ngày (bán lẻ): gỡ ghi nhận qua đường của hoá đơn gộp. */
   batch?: boolean;
+  buyer?: BuyerView | null;
+  /** Hoá đơn được điều chỉnh hoặc bị thay thế, và phiếu trả hàng / giảm giá của hoá đơn điều chỉnh. */
+  originalNo?: string;
+  sourceCode?: string;
+  /** Đã có hoá đơn điều chỉnh: không gỡ, không thay thế được nữa. */
+  adjusted?: boolean;
 }
+
+/** Phiếu trả hàng hoặc giảm giá lập sau hoá đơn, chưa có hoá đơn điều chỉnh. */
+export interface AdjustItem {
+  source: 'RETURN' | 'ALLOWANCE';
+  sourceId: string;
+  code: string;
+  date: string;
+  reason: string;
+  amount: number;
+  orderId: string;
+  orderCode: string;
+  customerName: string;
+  /** Các hoá đơn còn hiệu lực của đơn, gần nhất trước. */
+  originals: { id: string; batch: boolean; label: string; issueDate: string; total: number }[];
+}
+
+export interface InvoiceNoInput { templateCode: '1' | '2'; series: string; number: string; issueDate: string }
+export type AdjustInput = InvoiceNoInput & { source: AdjustItem['source']; sourceId: string; originalId?: string };
+export type ReplaceInput = InvoiceNoInput & { originalId: string; reason: string; buyer?: Pick<BuyerView, 'companyName' | 'name' | 'taxCode' | 'address' | 'email'> };
 
 /** Một đợt giao bán lẻ chờ vào hoá đơn gộp của ngày. */
 export interface DailyItem {

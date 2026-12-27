@@ -5,6 +5,7 @@ import { CurrentUser, RequireAnyPermission, RequirePermissions } from '../../aut
 import type { AuthUser } from '../../auth/auth.service.js';
 import { ProductsModule } from '../products/products.module.js';
 import { StockLotsService } from '../inventory/stock-lots.js';
+import { EInvoiceAdjustModule, EInvoiceAdjustService } from '../einvoice/einvoice-adjust.js';
 import { EXPIRY_SOON_DAYS } from '../inventory/lot.rules.js';
 import { LookupsModule } from '../lookups/lookups.module.js';
 import { CustomersModule } from '../customers/customers.module.js';
@@ -114,12 +115,13 @@ export class AlertsService {
     private readonly cashAccounts: CashAccountsService,
     private readonly budget: BudgetService,
     private readonly stockLots: StockLotsService,
+    private readonly adjustments: EInvoiceAdjustService,
   ) {}
 
   async list(user: AuthUser) {
     const can = (p: string) => user.permissions.includes(p);
     const today = isoDay();
-    const [lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget, lots] = await Promise.all([
+    const [lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget, lots, unadjusted] = await Promise.all([
       can('order.view') ? this.sales.lateOrderCount(user, today) : null,
       can('debt.view') ? Promise.all([this.receivables.rows(today), this.payables.rows(today)]).then(([receivables, payables]) => ({ receivables, payables })) : null,
       can('voucher.view') ? this.cashAccounts.findAll() : null,
@@ -131,8 +133,15 @@ export class AlertsService {
       can('accounting.view') ? this.loans(today) : null,
       can('accounting.view') ? this.budget.alert() : null,
       can('stock.view') ? this.stockLots.expiring(today, isoDay(new Date(Date.parse(`${today}T00:00:00Z`) + EXPIRY_SOON_DAYS * 86_400_000))) : null,
+      can('einvoice.view') ? this.unadjusted(user, today) : null,
     ]);
-    return alerts({ today, lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget, lots });
+    return alerts({ today, lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget, lots, unadjusted });
+  }
+
+  private async unadjusted(user: AuthUser, today: string) {
+    const day = (offset: number) => isoDay(new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86_400_000));
+    const { items } = await this.adjustments.pending({ from: day(-INVOICE_LOOKBACK_DAYS), to: day(-INVOICE_LATE_DAYS) }, user);
+    return { count: items.length, oldest: items[0]?.date ?? today };
   }
 
   /** Dư gốc hôm nay của các khế ước vay còn hiệu lực. */
@@ -241,7 +250,7 @@ export class ReportsController {
 @Module({
   imports: [
     ProductsModule, LookupsModule, CustomersModule, SuppliersModule, VehiclesModule, CashCatalogModule, CashVouchersModule,
-    PurchasingModule, SalesModule, InventoryModule, DeliveryModule, AccountingModule,
+    PurchasingModule, SalesModule, InventoryModule, DeliveryModule, AccountingModule, EInvoiceAdjustModule,
   ],
   controllers: [ReportsController],
   providers: [ReportDataService, ReportsService, AlertsService],

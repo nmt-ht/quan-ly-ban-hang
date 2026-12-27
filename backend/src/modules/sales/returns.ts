@@ -104,7 +104,7 @@ export class SalesReturnsService {
       const returned = new Map<string, number>();
       for (const r of o.returns) for (const l of r.lines) returned.set(l.orderLineId, round4((returned.get(l.orderLineId) ?? 0) + l.quantity.toNumber()));
 
-      const rows: { orderLineId: string; quantity: number; amount: number; sortOrder: number }[] = [];
+      const rows: { orderLineId: string; quantity: number; amount: number; taxable: number; sortOrder: number }[] = [];
       let taxable = 0; // chưa thuế của các dòng trả, cho bút toán
       const stock = new Map<string, number>(); // productId → base quantity going back into the kho
       for (const item of dto.lines.filter((x) => x.quantity > 0)) {
@@ -125,7 +125,7 @@ export class SalesReturnsService {
         });
         const amount = value.total;
         taxable += value.taxable;
-        rows.push({ orderLineId: l.id, quantity: qty, amount, sortOrder: rows.length });
+        rows.push({ orderLineId: l.id, quantity: qty, amount, taxable: value.taxable, sortOrder: rows.length });
         if (l.product.type !== 'DICH_VU') stock.set(l.productId, round4((stock.get(l.productId) ?? 0) + qty * l.ratioToBase.toNumber()));
       }
       if (!rows.length) throw new BadRequestException('Nhập số lượng trả cho ít nhất một dòng.');

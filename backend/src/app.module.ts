@@ -31,6 +31,7 @@ import { AutoRemindersModule } from './modules/reminders/auto-reminders.js';
 import { MailModule } from './modules/mail/mail.module.js';
 import { EInvoiceModule } from './modules/einvoice/einvoice.module.js';
 import { EInvoiceBatchModule } from './modules/einvoice/einvoice-batch.js';
+import { EInvoiceAdjustModule } from './modules/einvoice/einvoice-adjust.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
 import { AccountingModule } from './modules/accounting/accounting.module.js';
 import { PricingModule } from './modules/pricing/pricing.module.js';
@@ -85,6 +86,7 @@ import { AllExceptionsFilter } from './common/all-exceptions.filter.js';
     EInvoiceModule,
     // Hoá đơn gộp theo ngày cho bán lẻ (khách không lấy hoá đơn lẻ)
     EInvoiceBatchModule,
+    EInvoiceAdjustModule,
   ],
   controllers: [AppController, HealthController],
   providers: [
