@@ -9,6 +9,7 @@ import {
 } from '../models/books-vat.models';
 import { PartnerOpeningsView, StockBookView, StockSummaryView } from '../models/stock-book.models';
 import { AllocationInput, AllocationView, CostingMethod, CostingOverview, CostingSheet, ProductionSheet } from '../models/costing.models';
+import { HouseholdIncomeView, HouseholdMoneyView, HouseholdRevenueView, HouseholdSettingsView, HouseholdSetup } from '../models/household.models';
 import { ClosingOverview, ClosingPreviewView } from '../models/closing.models';
 import { CitInput, CitOverview, CitPreview } from '../models/cit.models';
 import { FinancialNotesView, FinancialPositionView, IncomeStatementTt133View, JournalBookView } from '../models/statements.models';
@@ -164,6 +165,26 @@ export class AccountingService {
 
   setCostingMethod(method: CostingMethod) {
     return this.api.post<{ method: CostingMethod }>('/accounting/costing/method', { method });
+  }
+
+  householdSettings(year: number) {
+    return this.api.get<HouseholdSettingsView>('/accounting/household/settings/' + year);
+  }
+
+  saveHouseholdSettings(year: number, dto: HouseholdSetup) {
+    return this.api.put<HouseholdSettingsView>('/accounting/household/settings/' + year, dto);
+  }
+
+  householdRevenue(from: string, to: string) {
+    return this.api.get<HouseholdRevenueView>(`/accounting/household/revenue?from=${from}&to=${to}`);
+  }
+
+  householdIncome(from: string, to: string) {
+    return this.api.get<HouseholdIncomeView>(`/accounting/household/income?from=${from}&to=${to}`);
+  }
+
+  householdMoney(from: string, to: string) {
+    return this.api.get<HouseholdMoneyView>(`/accounting/household/money?from=${from}&to=${to}`);
   }
 
   citOverview(year: number) {

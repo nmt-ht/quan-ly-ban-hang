@@ -10,6 +10,7 @@ import { DataStore } from '../../../core/services/data-store.service';
 import {
   MeasureMode, Product, ProductImage, ProductType, TrackMode, UnitConversion, UnitOperation,
 } from '../../../core/models/domain.models';
+import { TAX_GROUP_LABEL, TaxGroupKey } from '../../../core/models/household.models';
 import { ProductImagesComponent } from '../product-images/product-images.component';
 import {
   MEASURE_MODES, MEASURE_UNIT, allowsUnitConversions, inferMeasureMode, tracksStock,
@@ -45,6 +46,7 @@ export class ProductFormComponent implements HasUnsavedChanges {
   private readonly fb = inject(FormBuilder);
   private readonly destroyRef = inject(DestroyRef);
   readonly operations = UNIT_OPERATIONS;
+  readonly taxGroups = Object.entries(TAX_GROUP_LABEL);
 
   readonly form = this.fb.group({
     name: ['', Validators.required],
@@ -53,6 +55,7 @@ export class ProductFormComponent implements HasUnsavedChanges {
     crossRefCode: [''],
     aliases: [''],
     stockAccount: [''],
+    taxGroup: [''],
     trackMode: ['KHONG' as TrackMode],
     categoryId: [''],
     defaultWarehouseId: [''],
@@ -142,6 +145,7 @@ export class ProductFormComponent implements HasUnsavedChanges {
         crossRefCode: p.crossRefCode ?? '',
         aliases: (p.aliases ?? []).join('; '),
         stockAccount: p.stockAccount ?? '',
+        taxGroup: p.taxGroup ?? '',
         trackMode: p.trackMode ?? 'KHONG',
         categoryId: p.categoryId ?? '',
         defaultWarehouseId: p.defaultWarehouseId ?? '',
@@ -284,6 +288,7 @@ export class ProductFormComponent implements HasUnsavedChanges {
       crossRefCode: v.crossRefCode || undefined,
       aliases: splitAliases(v.aliases ?? ''),
       ...(type !== 'DICH_VU' && { trackMode: v.trackMode ?? 'KHONG', ...(this.canSetAccount && { stockAccount: v.stockAccount || null }) }),
+      taxGroup: (v.taxGroup || null) as TaxGroupKey | null,
       categoryId: v.categoryId || undefined,
       defaultWarehouseId: stock ? v.defaultWarehouseId || undefined : undefined,
       minStock: stock ? (v.minStock ?? 0) : 0,

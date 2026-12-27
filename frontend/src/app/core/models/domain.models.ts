@@ -1,6 +1,7 @@
 // Domain model interfaces mirrored from the Ninh Trang ERP crawl.
 // Money fields are VND integers (no decimals), dates are ISO strings.
 import type { BuyerView } from './einvoice.models';
+import type { TaxGroupKey } from './household.models';
 
 export type ProductType = 'VAT_TU' | 'THANH_PHAM' | 'DICH_VU'; // Vật tư | Thành phẩm | Dịch vụ
 // Cách tính of a Thành phẩm: sold per m² (dài × rộng) or per metre (chiều dài).
@@ -52,6 +53,8 @@ export interface Product {
   aliases?: string[];
   /** Tài khoản kho chọn riêng; trống = theo tính chất (thành phẩm 155, hàng khác 156). */
   stockAccount?: string | null;
+  /** Ngành nghề tính thuế của hộ kinh doanh chọn riêng; trống = theo loại hàng. */
+  taxGroup?: TaxGroupKey | null;
   trackMode?: TrackMode;
 }
 

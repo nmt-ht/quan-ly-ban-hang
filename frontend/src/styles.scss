@@ -326,6 +326,11 @@ kbd,
   color: var(--color-danger);
 }
 
+.notice.is-warning {
+  background: var(--color-warning-tint);
+  color: var(--color-warning);
+}
+
 .notice-x,
 .icon-action {
   display: inline-flex;

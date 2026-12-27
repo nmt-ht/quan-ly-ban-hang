@@ -231,6 +231,8 @@ model Product {
   aliases            String[]         @default([])
   /// Tài khoản kho chọn riêng (152, 153, 155, 156); null = theo tính chất: thành phẩm 155, còn lại 156 (common/stock-account.ts).
   stockAccount       String?
+  /// Ngành nghề tính thuế của hộ kinh doanh chọn riêng (household.rules.ts); null = theo loại hàng.
+  taxGroup           String?
   trackMode          ProductTracking  @default(KHONG)
   /// Lúc bắt đầu theo dõi lô, serial: phiếu kho lập từ đó mà chưa ghi lô thì được nhắc.
   trackedFrom        DateTime?
@@ -2619,6 +2621,24 @@ model FiscalYearClose {
 
 // Thuế TNDN (as MISA, TT133): mỗi lần tính là một quý tạm nộp (Q1–Q4) hoặc quyết toán năm (Y), tính LUỸ KẾ từ đầu năm rồi trừ số đã
 // ghi các lần trước. Ghi nhận: Nợ 821 / Có 3334 (âm thì ngược lại) bằng taxBooked; bút toán source CIT, refType CitAssessment.
+// Thiết lập thuế hộ kinh doanh của một năm: mức doanh thu, cách tính, tỷ lệ theo ngành nghề (accounting/household-books.ts).
+model HouseholdTaxYear {
+  year          Int      @id
+  band          String // MIEN | DEN_3_TY | DEN_50_TY | TREN_50_TY
+  method        String? // DOANH_THU | THU_NHAP; null khi miễn thuế
+  exemptRevenue Decimal
+  exemptGroup   String? // ngành được trừ mức miễn thuế TNCN trước; null = ngành có tỷ lệ cao nhất
+  mainGroup     String // ngành nghề của doanh thu không gắn với mặt hàng nào
+  groups        Json // [{ key, vat, pit }], đơn vị %
+  incomeRate    Decimal // thuế suất TNCN trên thu nhập, %
+  pitReduction  Decimal  @default(0) // % thuế TNCN được giảm
+  expenseMap    Json     @default("{}") // mã tài khoản → dòng của mẫu S2c-HKD
+  place         String? // địa điểm kinh doanh in trên sổ
+  ownerName     String? // người đại diện hộ kinh doanh
+  updatedByName String
+  updatedAt     DateTime @updatedAt
+}
+
 model CitAssessment {
   id               String    @id @default(uuid())
   year             Int

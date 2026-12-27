@@ -17,6 +17,7 @@ const GROUPS = [
     { label: 'Sổ chi tiết tài khoản', to: '/ke-toan/so-chi-tiet' },
     { label: 'Tổng hợp công nợ', to: '/ke-toan/tong-hop-cong-no' },
     { label: 'Sổ chi tiết vật tư', to: '/ke-toan/so-vat-tu' },
+    { label: 'Sổ hộ kinh doanh', to: '/ke-toan/so-ho-kinh-doanh' },
     { label: 'Bảng cân đối số phát sinh', to: '/ke-toan/can-doi-phat-sinh' },
   ] },
   { title: 'Báo cáo và thuế', links: [

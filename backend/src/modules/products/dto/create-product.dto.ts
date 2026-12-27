@@ -3,6 +3,7 @@ import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsObje
 import { MeasureMode, ProductTracking, ProductType, UnitOperation } from '@prisma/client';
 import { OptionalText, Text } from '../../../common/dto.js';
 import { STOCK_ACCOUNTS } from '../../../common/stock-account.js';
+import { TAX_GROUP_KEYS } from '../../accounting/household.rules.js';
 
 export class UnitConversionDto {
   @Text(30) unitName!: string;
@@ -49,11 +50,13 @@ export class CreateProductDto {
   @OptionalText(1000) saleNote?: string;
   @OptionalText(5000) description?: string;
 
-  // Ba mục dưới: không gửi (file Excel cũ, màn hình khác) thì giữ giá trị đang lưu.
+  // Bốn mục dưới: không gửi (file Excel cũ, màn hình khác) thì giữ giá trị đang lưu.
   /** Tên gọi khác để tìm. */
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(100, { each: true }) aliases?: string[];
   /** Tài khoản kho; null = theo tính chất hàng hoá. Đổi cần quyền accounting.manage_account. */
   @IsOptional() @ValidateIf((o: CreateProductDto) => o.stockAccount !== null) @IsIn(STOCK_ACCOUNTS, { message: 'Tài khoản kho phải là 152, 153, 155 hoặc 156' }) stockAccount?: string | null;
+  /** Ngành nghề tính thuế của hộ kinh doanh; null = theo loại hàng. */
+  @IsOptional() @ValidateIf((o: CreateProductDto) => o.taxGroup !== null) @IsIn(TAX_GROUP_KEYS, { message: 'Ngành nghề tính thuế không hợp lệ' }) taxGroup?: string | null;
   @IsOptional() @IsEnum(ProductTracking) trackMode?: ProductTracking;
 
   @IsOptional() @IsBoolean() isSellable?: boolean;

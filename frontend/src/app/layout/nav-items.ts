@@ -69,6 +69,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { section: 'Sổ sách', label: 'Sổ chi tiết tài khoản', path: '/ke-toan/so-chi-tiet', icon: 'table' },
     { section: 'Sổ sách', label: 'Tổng hợp công nợ', path: '/ke-toan/tong-hop-cong-no', icon: 'ledger-in' },
     { section: 'Sổ sách', label: 'Sổ chi tiết vật tư', path: '/ke-toan/so-vat-tu', icon: 'stock' },
+    { section: 'Sổ sách', label: 'Sổ hộ kinh doanh', path: '/ke-toan/so-ho-kinh-doanh', icon: 'table' },
     { section: 'Sổ sách', label: 'Bảng cân đối phát sinh', path: '/ke-toan/can-doi-phat-sinh', icon: 'report' },
     { section: 'Báo cáo và thuế', label: 'Bảng cân đối kế toán', path: '/ke-toan/can-doi-ke-toan', icon: 'table' },
     { section: 'Báo cáo và thuế', label: 'Kết quả kinh doanh', path: '/ke-toan/ket-qua-kinh-doanh', icon: 'trending-up' },

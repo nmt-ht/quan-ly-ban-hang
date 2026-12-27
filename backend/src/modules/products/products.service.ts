@@ -12,13 +12,14 @@ import { documentDay } from '../../common/period-lock.js';
 import { stockAccountOf } from '../../common/stock-account.js';
 import { LedgerService } from '../accounting/ledger.service.js';
 import { StockBookService } from '../accounting/stock-book.js';
+import { TAX_GROUP_LABEL, isTaxGroup } from '../accounting/household.rules.js';
 
 const PRODUCT_FIELDS = {
   name: 'Tên', baseUnit: 'ĐVT chính', measureMode: 'Cách tính', crossRefCode: 'Mã đối chiếu', category: 'Nhóm hàng',
   defaultWarehouse: 'Kho ngầm định', minStock: 'Tồn tối thiểu', vatRate: 'Thuế GTGT (%)', warrantyMonths: 'Bảo hành (tháng)',
   origin: 'Nguồn gốc', retailPrice: 'Giá lẻ', wholesalePrice: 'Giá sỉ', dropshipPrice: 'Giá dropship', minPrice: 'Giá bán tối thiểu', purchaseNote: 'Diễn giải khi mua',
   saleNote: 'Diễn giải khi bán', description: 'Mô tả', isSellable: 'Được phép bán', isActive: 'Đang kinh doanh',
-  units: 'Đơn vị quy đổi', images: 'Số ảnh', aliases: 'Tên gọi khác', stockAccount: 'Tài khoản kho', trackMode: 'Theo dõi lô, serial',
+  units: 'Đơn vị quy đổi', images: 'Số ảnh', aliases: 'Tên gọi khác', stockAccount: 'Tài khoản kho', taxGroup: 'Ngành nghề tính thuế', trackMode: 'Theo dõi lô, serial',
 };
 
 const unitText = (u: { unitName: string; ratioToBaseUnit: unknown; price: unknown }) => `${u.unitName} = ${Number(u.ratioToBaseUnit)} · ${Number(u.price)}`;
@@ -63,6 +64,7 @@ function fields(dto: CreateProductDto) {
     retailPrice: dto.retailPrice ?? 0, wholesalePrice: dto.wholesalePrice ?? 0, dropshipPrice: dto.dropshipPrice ?? 0, minPrice: dto.minPrice ?? 0,
     purchaseNote: dto.purchaseNote ?? null, saleNote: dto.saleNote ?? null, description: dto.description ?? null,
     isSellable: dto.isSellable ?? true, isActive: dto.isActive ?? true,
+    ...(dto.taxGroup !== undefined && { taxGroup: dto.taxGroup }),
     ...(dto.aliases !== undefined && { aliases: cleanAliases(dto.aliases) }),
     ...(dto.type !== 'DICH_VU' && { ...(dto.stockAccount !== undefined && { stockAccount: dto.stockAccount }), ...(dto.trackMode !== undefined && { trackMode: dto.trackMode }) }),
   };
@@ -89,7 +91,7 @@ export class ProductsService {
   private async described(tx: Tx, p: {
     categoryId: string | null; defaultWarehouseId: string | null;
     unitConversions?: { unitName: string; ratioToBaseUnit: unknown; price: unknown }[]; images?: unknown[];
-    type: string; stockAccount: string | null; trackMode: keyof typeof TRACK_TEXT; aliases: string[];
+    type: string; stockAccount: string | null; taxGroup: string | null; trackMode: keyof typeof TRACK_TEXT; aliases: string[];
   }) {
     const [category, warehouse] = await Promise.all([
       p.categoryId ? tx.productCategory.findUnique({ where: { id: p.categoryId }, select: { name: true } }) : null,
@@ -98,7 +100,7 @@ export class ProductsService {
     return {
       ...p, category: category?.name ?? null, defaultWarehouse: warehouse?.name ?? null,
       units: p.unitConversions?.map(unitText), images: p.images?.length,
-      stockAccount: stockAccountOf(p), trackMode: TRACK_TEXT[p.trackMode], aliases: p.aliases.join(', '),
+      stockAccount: stockAccountOf(p), taxGroup: isTaxGroup(p.taxGroup) ? TAX_GROUP_LABEL[p.taxGroup] : null, trackMode: TRACK_TEXT[p.trackMode], aliases: p.aliases.join(', '),
     };
   }
 

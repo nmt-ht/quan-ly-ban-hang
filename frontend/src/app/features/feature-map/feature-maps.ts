@@ -148,6 +148,7 @@ export const FEATURE_MAPS: FeatureMap[] = [
       n('ct', 'Sổ chi tiết tài khoản', 'Từng tài khoản, số dư luỹ kế', '/ke-toan/so-chi-tiet', 'table', 2, 2),
       n('cn', 'Tổng hợp công nợ', 'Phải thu, phải trả theo đối tượng', '/ke-toan/tong-hop-cong-no', 'ledger-in', 2, 1),
       n('vt', 'Sổ chi tiết vật tư', 'Nhập, xuất, tồn theo giá trị', '/ke-toan/so-vat-tu', 'stock', 2, 3),
+      n('hkd', 'Sổ hộ kinh doanh', 'Doanh thu, chi phí, thuế của hộ', '/ke-toan/so-ho-kinh-doanh', 'table', 2, 4),
       n('cd', 'Bảng cân đối phát sinh', 'Dư đầu kỳ, phát sinh, dư cuối kỳ', '/ke-toan/can-doi-phat-sinh', 'report', 2, 0),
       n('bs', 'Bảng cân đối kế toán', 'Tài sản và nguồn vốn', '/ke-toan/can-doi-ke-toan', 'table', 3, 0),
       n('kq', 'Kết quả kinh doanh', 'Doanh thu, chi phí, lợi nhuận', '/ke-toan/ket-qua-kinh-doanh', 'trending-up', 3, 1),
@@ -161,7 +162,7 @@ export const FEATURE_MAPS: FeatureMap[] = [
     ],
     edges: [
       { from: 'ban', to: 'nk', label: 'Tự ghi' }, { from: 'mua', to: 'nk' }, { from: 'quy', to: 'nk' }, { from: 'luong', to: 'nk' }, { from: 'tay', to: 'nk' },
-      { from: 'nk', to: 'ct' }, { from: 'nk', to: 'cn' }, { from: 'nk', to: 'cd' }, { from: 'nk', to: 'vt' },
+      { from: 'nk', to: 'ct' }, { from: 'nk', to: 'cn' }, { from: 'nk', to: 'cd' }, { from: 'nk', to: 'vt' }, { from: 'nk', to: 'hkd' },
       { from: 'cd', to: 'bs' }, { from: 'cd', to: 'kq' }, { from: 'ct', to: 'lc' }, { from: 'ct', to: 'gtgt' }, { from: 'kq', to: 'tndn' }, { from: 'bs', to: 'pt' }, { from: 'kq', to: 'ns' },
       { from: 'kq', to: 'kc', label: 'Cuối kỳ' }, { from: 'tndn', to: 'kc' }, { from: 'vt', to: 'gx' }, { from: 'gx', to: 'kc' },
     ],

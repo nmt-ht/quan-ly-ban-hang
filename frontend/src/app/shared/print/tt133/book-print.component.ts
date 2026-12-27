@@ -26,7 +26,27 @@ const BOOK_SIGNERS: PrintSigner[] = [
   { role: 'Người đại diện theo pháp luật', hint: '(Ký, họ tên, đóng dấu)' },
 ];
 
-interface HeaderCell { text: string; colspan: number; rowspan: number }
+export interface HeaderCell { text: string; colspan: number; rowspan: number }
+
+/** Tiêu đề cột hai tầng: hàng trên cột đơn chiếm hai hàng, nhóm gộp theo chiều ngang; hàng dưới là tên từng cột của các nhóm (rỗng khi không có nhóm). */
+export function bookHeader(columns: BookColumn[]): { top: HeaderCell[]; bottom: HeaderCell[] } {
+  const one = (c: BookColumn, rowspan: number): HeaderCell => ({ text: c.head, colspan: 1, rowspan });
+  const grouped = columns.filter((c) => c.group);
+  if (!grouped.length) return { top: columns.map((c) => one(c, 1)), bottom: [] };
+  const top: HeaderCell[] = [];
+  for (let i = 0; i < columns.length; i++) {
+    const g = columns[i].group;
+    if (!g) { top.push(one(columns[i], 2)); continue; }
+    let n = 1;
+    while (i + n < columns.length && columns[i + n].group === g) n++;
+    top.push({ text: g, colspan: n, rowspan: 1 });
+    i += n - 1;
+  }
+  return { top, bottom: grouped.map((c) => one(c, 1)) };
+}
+
+/** Cột thật của ô thứ i trong một dòng (tính cả các ô gộp đứng trước). */
+export const cellColumn = (r: BookRow, i: number): number => r.cells.slice(0, i).reduce<number>((n, c) => n + (typeof c === 'object' && c !== null ? c.span : 1), 0);
 
 /**
  * Sổ kế toán theo mẫu TT133 (S03a-DNN, S03b-DNN, S04a-DNN, S05-DNN, S12-DNN, S19-DNN): đầu trang có mẫu số, tiêu đề cột hai tầng,
@@ -37,15 +57,15 @@ interface HeaderCell { text: string; colspan: number; rowspan: number }
   standalone: true,
   imports: [PrintDocumentComponent],
   template: `
-    <app-print-document [formNo]="formNo()" [title]="title()" [sub]="sub()" [landscape]="landscape()" [signers]="signers()">
+    <app-print-document [formNo]="formNo()" [formNote]="formNote()" [date]="date()" [title]="title()" [sub]="sub()" [landscape]="landscape()" [signers]="signers()">
       @if (sub2()) { <p class="pd-sub">{{ sub2() }}</p> }
       <table class="pd-table pd-book">
         <thead>
           <tr>
-            @for (h of top(); track $index) { <th scope="col" [attr.colspan]="h.colspan" [attr.rowspan]="h.rowspan">{{ h.text }}</th> }
+            @for (h of header().top; track $index) { <th scope="col" [attr.colspan]="h.colspan" [attr.rowspan]="h.rowspan">{{ h.text }}</th> }
           </tr>
-          @if (hasGroups()) {
-            <tr>@for (h of bottom(); track $index) { <th scope="col">{{ h.text }}</th> }</tr>
+          @if (header().bottom.length) {
+            <tr>@for (h of header().bottom; track $index) { <th scope="col">{{ h.text }}</th> }</tr>
           }
           <tr class="c">@for (c of columns(); track $index) { <th scope="col">{{ letter($index) }}</th> }</tr>
         </thead>
@@ -65,6 +85,10 @@ interface HeaderCell { text: string; colspan: number; rowspan: number }
 })
 export class BookPrintComponent {
   readonly formNo = input.required<string>();
+  /** Văn bản ban hành mẫu sổ; mặc định Thông tư 133. */
+  readonly formNote = input('(Ban hành theo Thông tư số 133/2016/TT-BTC ngày 26/8/2016 của Bộ Tài chính)');
+  /** Ngày lập sổ in dưới tiêu đề. */
+  readonly date = input<string>();
   readonly title = input.required<string>();
   readonly sub = input<string>();
   readonly sub2 = input<string>();
@@ -73,25 +97,7 @@ export class BookPrintComponent {
   readonly rows = input.required<BookRow[]>();
   readonly signers = input<PrintSigner[]>(BOOK_SIGNERS);
 
-  readonly hasGroups = computed(() => this.columns().some((c) => c.group));
-
-  /** Hàng tiêu đề trên: cột đơn chiếm hai hàng, nhóm gộp theo chiều ngang. */
-  readonly top = computed<HeaderCell[]>(() => {
-    const out: HeaderCell[] = [];
-    const cols = this.columns();
-    if (!this.hasGroups()) return cols.map((c) => ({ text: c.head, colspan: 1, rowspan: 1 }));
-    for (let i = 0; i < cols.length; i++) {
-      const g = cols[i].group;
-      if (!g) { out.push({ text: cols[i].head, colspan: 1, rowspan: 2 }); continue; }
-      let n = 1;
-      while (i + n < cols.length && cols[i + n].group === g) n++;
-      out.push({ text: g, colspan: n, rowspan: 1 });
-      i += n - 1;
-    }
-    return out;
-  });
-  /** Hàng tiêu đề dưới: tên từng cột của các nhóm. */
-  readonly bottom = computed<HeaderCell[]>(() => this.columns().filter((c) => c.group).map((c) => ({ text: c.head, colspan: 1, rowspan: 1 })));
+  readonly header = computed(() => bookHeader(this.columns()));
 
   letter(i: number): string {
     return 'ABCDEFGHIJKLMNOP'[i] ?? String(i + 1);
@@ -104,16 +110,10 @@ export class BookPrintComponent {
     if (v === null || v === undefined || v === '') return '';
     return typeof v === 'number' ? Math.round(v).toLocaleString('vi-VN') : v;
   }
-  /** Cột thật của ô thứ i (tính cả các ô gộp đứng trước). */
-  private column(r: BookRow, i: number): number {
-    let col = 0;
-    for (let k = 0; k < i; k++) col += this.span(r.cells[k]) ?? 1;
-    return col;
-  }
   numeric(r: BookRow, i: number): boolean {
-    return !!this.columns()[this.column(r, i)]?.num && this.span(r.cells[i]) === null;
+    return !!this.columns()[cellColumn(r, i)]?.num && this.span(r.cells[i]) === null;
   }
   centered(r: BookRow, i: number): boolean {
-    return !!this.columns()[this.column(r, i)]?.center && this.span(r.cells[i]) === null;
+    return !!this.columns()[cellColumn(r, i)]?.center && this.span(r.cells[i]) === null;
   }
 }

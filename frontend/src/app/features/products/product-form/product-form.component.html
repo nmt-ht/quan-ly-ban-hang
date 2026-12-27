@@ -149,6 +149,14 @@
         <input id="pf-vat" type="number" formControlName="vatRate" />
       </div>
       <div class="field">
+        <label for="pf-tax-group">Ngành nghề tính thuế</label>
+        <select id="pf-tax-group" formControlName="taxGroup">
+          <option value="">Theo loại hàng</option>
+          @for (g of taxGroups; track g[0]) { <option [value]="g[0]">{{ g[1] }}</option> }
+        </select>
+        <span class="hint">Chỉ dùng cho Sổ hộ kinh doanh.</span>
+      </div>
+      <div class="field">
         <label for="pf-warranty">Bảo hành (tháng)</label>
         <input id="pf-warranty" type="number" formControlName="warrantyMonths" />
       </div>
