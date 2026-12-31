@@ -12,7 +12,8 @@ import { dmy } from '../../common/period-lock.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceService } from '../../prisma/sequence.service.js';
 import { AuditService } from '../../audit/audit.service.js';
-import { AssetCountLineDto, AssetExtraDto, lastDay } from './asset-counts.js';
+import { lastDay } from './asset-book.rules.js';
+import { AssetCountLineDto, AssetExtraDto } from './asset-counts.js';
 import { TRANSFER_ORDER, placeAt } from './asset-place.js';
 import { CancelRecordDto } from './asset-transfers.js';
 

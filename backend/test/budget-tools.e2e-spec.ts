@@ -111,6 +111,10 @@ describe('Ngân sách, công cụ dụng cụ, chỉ số tài chính (e2e)', ()
       const book = (date: string) => get<{ assetId: string }[]>(`tool-counts/book?date=${date}`).then((b) => b.find((x) => x.assetId === tool));
       expect(await book('2019-06-04')).toMatchObject({ quantity: 3, cost: 12_000_000, accumulated: 2_000_000 });
       expect(await book('2019-06-05')).toMatchObject({ quantity: 2, cost: 8_000_000, accumulated: 1_333_333 });
+      const places = (await get<{ books: { department: string; rows: { kind: string; code: string; quantity: number; amount: number }[] }[] }>('asset-book/places?year=2019')).books;
+      const at = (d: string) => places.find((b) => b.department === d)!.rows.map((r) => [r.kind, r.quantity, r.amount]);
+      expect(at('Kho')).toEqual([['in', 3, 12_000_000], ['out', 3, 12_000_000]]);
+      expect(at('Cửa hàng')).toEqual([['in', 3, 12_000_000], ['out', 1, 4_000_000]]);
       await post('prepaid/allocate/undo', { period: '2019-05' }).expect(400); // số ghi giảm tính theo tháng này
       await post('prepaid/allocate', { period: '2019-06' }).expect(200);
       expect(await net('641') - before).toBe(4_000_000);

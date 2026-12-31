@@ -9,6 +9,10 @@ export interface BookColumn {
   num?: boolean;
   /** Căn giữa (ngày, số hiệu). */
   center?: boolean;
+  /** Ký hiệu cột in trên mẫu (A, B, 1, 2 …); bỏ trống = chữ cái theo thứ tự. */
+  mark?: string;
+  /** Cột tên dài: giữ bề rộng tối thiểu. */
+  wide?: boolean;
 }
 
 /** Một ô: chuỗi / số, hoặc ô gộp nhiều cột (nhãn "Số dư đầu kỳ" trải qua `span` cột). */
@@ -57,9 +61,9 @@ export const cellColumn = (r: BookRow, i: number): number => r.cells.slice(0, i)
   standalone: true,
   imports: [PrintDocumentComponent],
   template: `
-    <app-print-document [formNo]="formNo()" [formNote]="formNote()" [date]="date()" [title]="title()" [sub]="sub()" [landscape]="landscape()" [signers]="signers()">
+    <app-print-document [formNo]="formNo()" [formNote]="formNote()" [date]="date()" [title]="title()" [sub]="sub()" [landscape]="landscape()" [pageBreak]="pageBreak()" [signers]="signers()">
       @if (sub2()) { <p class="pd-sub">{{ sub2() }}</p> }
-      <table class="pd-table pd-book">
+      <table class="pd-table pd-book" [class.pd-dense]="dense()">
         <thead>
           <tr>
             @for (h of header().top; track $index) { <th scope="col" [attr.colspan]="h.colspan" [attr.rowspan]="h.rowspan">{{ h.text }}</th> }
@@ -67,7 +71,7 @@ export const cellColumn = (r: BookRow, i: number): number => r.cells.slice(0, i)
           @if (header().bottom.length) {
             <tr>@for (h of header().bottom; track $index) { <th scope="col">{{ h.text }}</th> }</tr>
           }
-          <tr class="c">@for (c of columns(); track $index) { <th scope="col">{{ letter($index) }}</th> }</tr>
+          <tr class="c">@for (c of columns(); track $index) { <th scope="col" [class.wide]="c.wide">{{ c.mark ?? letter($index) }}</th> }</tr>
         </thead>
         <tbody>
           @for (r of rows(); track $index) {
@@ -93,6 +97,10 @@ export class BookPrintComponent {
   readonly sub = input<string>();
   readonly sub2 = input<string>();
   readonly landscape = input(true);
+  /** Sổ từ 13 cột: chữ nhỏ hơn để vừa khổ A4 ngang. */
+  readonly dense = input(false);
+  /** Còn sổ nữa in sau sổ này: sang trang mới. */
+  readonly pageBreak = input(false);
   readonly columns = input.required<BookColumn[]>();
   readonly rows = input.required<BookRow[]>();
   readonly signers = input<PrintSigner[]>(BOOK_SIGNERS);

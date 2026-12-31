@@ -115,6 +115,7 @@ export const routes: Routes = [
       { path: 'ke-toan/ket-qua-kinh-doanh', loadComponent: () => import('./features/accounting/income-statement.component').then((m) => m.AccountingIncomeStatementComponent) },
       { path: 'ke-toan/can-doi-ke-toan', loadComponent: () => import('./features/accounting/balance-sheet.component').then((m) => m.AccountingBalanceSheetComponent) },
       { path: 'ke-toan/tai-san', loadComponent: () => import('./features/accounting/fixed-assets.component').then((m) => m.AccountingFixedAssetsComponent) },
+      { path: 'ke-toan/so-tai-san', loadComponent: () => import('./features/accounting/asset-book.component').then((m) => m.AccountingAssetBookComponent) },
       { path: 'ke-toan/kiem-ke-tai-san', loadComponent: () => import('./features/accounting/asset-records.component').then((m) => m.AccountingAssetRecordsComponent) },
       { path: 'ke-toan/kiem-ke-cong-cu', data: { kind: 'tool' }, loadComponent: () => import('./features/accounting/asset-records.component').then((m) => m.AccountingAssetRecordsComponent) },
       { path: 'ke-toan/khe-uoc-vay', loadComponent: () => import('./features/accounting/loans.component').then((m) => m.AccountingLoansComponent) },

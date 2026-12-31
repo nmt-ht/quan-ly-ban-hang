@@ -1,4 +1,5 @@
 // Ported from the frontend's features/reports/defs — same figures as the screens computed before.
+import { lineDiscount, orderTotals } from '../../sales/sales-order.rules.js';
 import { formatVnd, inRange, RevenueLine, revenueLines } from '../report.rules.js';
 import { ReportCol, ReportDef, ReportEnv, ReportResult } from '../report.types.js';
 
@@ -226,5 +227,96 @@ const belowCost: ReportDef = {
   },
 };
 
-export const SALES_DEFS: ReportDef[] = [discount, lostCustomers, grossProfit, belowCost];
+// ---------------------------------------------------------------- Hiệu quả khuyến mãi
+const promotions: ReportDef = {
+  slug: 'khuyen-mai',
+  uses: ['salesOrders', 'issueCosts'],
+  group: 'profit',
+  run(env, { range }): ReportResult {
+    const cx = ctxOf(env);
+    const orders = new Map(env.data.salesOrders().map((o) => [o.id, { o, lines: new Map(o.lines.map((l) => [l.id, l])), off: o.lines.reduce((s, l) => s + lineDiscount(l), 0) }]));
+    const products = new Map(env.data.products().map((p) => [p.id, p]));
+    const lines = cx.lines.filter((l) => inRange(l.date, range));
+    const byOrder = new Map<string, RevenueLine[]>();
+    for (const l of lines) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l]);
+    const cost = (l: RevenueLine) => Math.round(l.baseQty * env.cost.issued(l.orderId, l.productId));
+    // Chiết khấu của dòng gồm phần nhập trên dòng và phần chia từ chiết khấu cả đơn: mỗi phần thuộc khuyến mãi riêng của nó.
+    const split = (l: RevenueLine) => {
+      const x = orders.get(l.orderId)!, line = x.lines.get(l.lineId)!, all = orderTotals(x.o.lines, x.o.discountAmount).lines[x.o.lines.indexOf(line)];
+      const own = all.lineDiscount + all.orderDiscount ? Math.round((l.discount * all.lineDiscount) / (all.lineDiscount + all.orderDiscount)) : 0;
+      return { own, order: l.discount - own };
+    };
+    const touched = new Set<string>(), sold = new Set<RevenueLine>();
+    const rows = env.data.promotions().flatMap((p) => {
+      const covers = (id: string) => (!p.productIds.length && !p.categoryIds.length) || p.productIds.includes(id) || p.categoryIds.includes(products.get(id)?.categoryId ?? '');
+      const used = new Set<string>(), customers = new Set<string>();
+      let net = 0, goods = 0, off = 0, gifts = 0, zero = 0;
+      for (const [orderId, ls] of byOrder) {
+        const { o, lines: own } = orders.get(orderId)!;
+        const whole = o.promotionId === p.id, gives = o.lines.some((l) => l.isGift && l.promotionId === p.id);
+        for (const l of ls) {
+          const line = own.get(l.lineId)!, mine = line.promotionId === p.id;
+          if (line.isGift) {
+            if (!mine) continue;
+            gifts += cost(l);
+          } else {
+            // Khuyến mãi cả đơn: mọi dòng bán. Tặng hàng: các dòng hàng mua để được tặng. Giảm theo hàng: đúng dòng đã giảm.
+            if (!whole && !mine && !(gives && covers(l.productId))) continue;
+            const d = split(l);
+            off += (mine ? d.own : 0) + (whole ? d.order : 0);
+            net += l.net;
+            goods += cost(l);
+            sold.add(l);
+          }
+          if (env.cost.issued(l.orderId, l.productId) === 0) zero++;
+          used.add(orderId);
+          customers.add(o.customerId);
+        }
+      }
+      const running = p.isActive && p.startDate.slice(0, 10) <= range.to && (!p.endDate || p.endDate.slice(0, 10) >= range.from);
+      if (!used.size && !running) return [];
+      for (const id of used) touched.add(id);
+      const given = off + gifts, profit = net - goods - gifts;
+      return [{
+        id: p.id, code: p.code, name: p.name, link: ['/khuyen-mai'], start: p.startDate.slice(0, 10), end: p.endDate?.slice(0, 10) ?? '',
+        orders: used.size, customers: customers.size, net, off, gifts, given, rate: pct(given, net + off), cost: goods, profit, margin: pct(profit, net), zero,
+      }];
+    }).sort((a, b) => b.net - a.net || a.code.localeCompare(b.code));
+    const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((s, r) => s + f(r), 0);
+    // Một dòng bán có thể vừa giảm theo hàng vừa giảm cả đơn: doanh thu tổng chỉ đếm một lần.
+    const net = [...sold].reduce((s, l) => s + l.net, 0), goods = [...sold].reduce((s, l) => s + cost(l), 0);
+    const all = lines.reduce((s, l) => s + l.net, 0), given = sum((r) => r.given), gifts = sum((r) => r.gifts), profit = net - goods - gifts;
+    const count = new Set(lines.filter((l) => !l.returnCode).map((l) => l.orderId)).size;
+    return {
+      kpis: [
+        { label: 'Doanh thu có khuyến mãi', value: formatVnd(net), sub: `${pct(net, all).toLocaleString('vi-VN')}% doanh thu thuần trong kỳ` },
+        { label: 'Đã cho khách', value: formatVnd(given), sub: `Giảm giá ${formatVnd(given - gifts)}, hàng tặng ${formatVnd(gifts)}` },
+        { label: 'Lãi gộp sau khuyến mãi', value: formatVnd(profit), tone: profit < 0 ? 'neg' : 'pos', sub: `Tỷ suất ${pct(profit, net).toLocaleString('vi-VN')}%` },
+        { label: 'Đơn dùng khuyến mãi', value: `${touched.size} / ${count}` },
+      ],
+      columns: [
+        { key: 'code', label: 'Mã' },
+        { key: 'name', label: 'Chương trình', link: 'link' },
+        { key: 'start', label: 'Từ ngày', kind: 'date' },
+        { key: 'end', label: 'Đến ngày', kind: 'date' },
+        { key: 'orders', label: 'Số đơn', kind: 'int' },
+        { key: 'customers', label: 'Số khách', kind: 'int' },
+        { key: 'net', label: 'Doanh thu thuần', kind: 'money' },
+        { key: 'off', label: 'Giảm giá', kind: 'money' },
+        { key: 'gifts', label: 'Giá vốn hàng tặng', kind: 'money' },
+        { key: 'rate', label: 'Tỷ lệ cho khách', kind: 'pct' },
+        { key: 'cost', label: 'Giá vốn hàng bán', kind: 'money' },
+        { key: 'profit', label: 'Lãi gộp', kind: 'money', tone: true },
+        { key: 'margin', label: 'Tỷ suất', kind: 'pct' },
+        { key: 'zero', label: 'Dòng giá vốn 0', kind: 'int' },
+      ],
+      rows,
+      totals: { name: 'TỔNG CỘNG', orders: touched.size, net, off: given - gifts, gifts, rate: pct(given, net + given - gifts), cost: goods, profit, margin: pct(profit, net) },
+      chart: { title: 'Doanh thu theo chương trình', items: rows.filter((r) => r.net > 0).slice(0, 10).map((r) => ({ label: r.name, value: r.net })) },
+      emptyHint: 'Không có chương trình khuyến mãi nào chạy hoặc được dùng trong kỳ này.',
+    };
+  },
+};
+
+export const SALES_DEFS: ReportDef[] = [discount, lostCustomers, grossProfit, belowCost, promotions];
 

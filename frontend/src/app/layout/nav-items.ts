@@ -80,6 +80,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { section: 'Báo cáo và thuế', label: 'Thuế GTGT', path: '/ke-toan/thue-gtgt', icon: 'percent' },
     { section: 'Báo cáo và thuế', label: 'Thuế TNDN', path: '/ke-toan/thue-tndn', icon: 'percent' },
     { section: 'Tài sản và chi phí', label: 'Tài sản cố định', path: '/ke-toan/tai-san', icon: 'grid' },
+    { section: 'Tài sản và chi phí', label: 'Sổ tài sản cố định', path: '/ke-toan/so-tai-san', icon: 'table' },
     { section: 'Tài sản và chi phí', label: 'Kiểm kê tài sản', path: '/ke-toan/kiem-ke-tai-san', icon: 'arrows-inout' },
     { section: 'Tài sản và chi phí', label: 'Công cụ dụng cụ', path: '/ke-toan/cong-cu-dung-cu', icon: 'tag' },
     { section: 'Tài sản và chi phí', label: 'Kiểm kê công cụ', path: '/ke-toan/kiem-ke-cong-cu', icon: 'arrows-inout' },

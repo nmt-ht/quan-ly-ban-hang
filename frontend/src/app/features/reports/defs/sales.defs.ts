@@ -69,5 +69,20 @@ const belowCost: ReportDef = {
   ],
 };
 
-export const SALES_DEFS: ReportDef[] = [discount, lostCustomers, grossProfit, belowCost];
+// ---------------------------------------------------------------- Hiệu quả khuyến mãi
+const promotions: ReportDef = {
+  slug: 'khuyen-mai',
+  label: 'Hiệu quả khuyến mãi',
+  group: 'profit',
+  summary: 'Mỗi chương trình bán được bao nhiêu, đã giảm và tặng bao nhiêu, còn lãi bao nhiêu.',
+  kind: 'period',
+  searchHint: 'Tìm mã hoặc tên chương trình…',
+  notes: [
+    'Doanh thu của chương trình: giảm theo hàng và bậc thang tính đúng dòng được giảm; giảm cả đơn tính mọi dòng của đơn; mua tặng tính các dòng hàng thuộc chương trình trong đơn có hàng tặng. Tính theo ngày giao, đã trừ hàng trả lại.',
+    'Lãi gộp = doanh thu thuần − giá vốn hàng bán − giá vốn hàng tặng. Tỷ lệ cho khách = (giảm giá + giá vốn hàng tặng) ÷ doanh thu trước khi giảm. Chiết khấu nhân viên tự nhập không gắn chương trình nên không tính. Cột "Dòng giá vốn 0" đếm dòng chưa có giá vốn: lãi gộp của những dòng đó cao hơn thực tế.',
+    'Một dòng vừa giảm theo hàng vừa giảm cả đơn có mặt ở hai chương trình; dòng TỔNG CỘNG chỉ đếm một lần nên có thể nhỏ hơn cộng các dòng. Chương trình đang chạy mà chưa ai dùng vẫn hiện, số đơn bằng 0.',
+  ],
+};
+
+export const SALES_DEFS: ReportDef[] = [discount, lostCustomers, grossProfit, belowCost, promotions];
 

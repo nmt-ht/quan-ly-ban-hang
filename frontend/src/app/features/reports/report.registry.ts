@@ -14,7 +14,7 @@ export interface ReportGroup {
   /** Phân hệ whose hue the group wears on the hub (none = the teal brand). */
 }
 
-// 8 nhóm / 21 báo cáo, theo thứ tự của hệ thống tham chiếu (docs/crawl/02-bao-cao.md).
+// 8 nhóm / 22 báo cáo, theo thứ tự của hệ thống tham chiếu (docs/crawl/02-bao-cao.md).
 export const REPORT_GROUPS: ReportGroup[] = [
   { key: 'sell', label: 'Bán hàng', description: 'Doanh thu, chiết khấu và khách hàng', icon: 'receipt', permission: 'report.sales' },
   { key: 'profit', label: 'Lợi nhuận', description: 'Lãi gộp và hàng bán lỗ', icon: 'report', permission: 'report.view_profit' },
@@ -40,6 +40,7 @@ export const REPORTS: ReportDef[] = [
   // ---- Lợi nhuận
   byslug(SALES_DEFS, 'loi-nhuan'),
   byslug(SALES_DEFS, 'ban-duoi-gia-von'),
+  byslug(SALES_DEFS, 'khuyen-mai'),
   // ---- Kho
   byslug(STOCK_DEFS, 'nhap-xuat-ton'),
   byslug(STOCK_DEFS, 'hang-nam-im'),
@@ -91,7 +92,7 @@ export function groupOf(key: ReportGroupKey): ReportGroup {
 /** The icon in front of each report on the hub (a report not listed wears its group's icon). */
 const REPORT_ICONS: Record<string, NavIconName> = {
   'ban-hang': 'trending-up', 'chiet-khau': 'percent', 'khach-ngung-mua': 'customers',
-  'loi-nhuan': 'report', 'ban-duoi-gia-von': 'alert',
+  'loi-nhuan': 'report', 'ban-duoi-gia-von': 'alert', 'khuyen-mai': 'percent',
   'nhap-xuat-ton': 'table', 'hang-nam-im': 'clock', 'ton-kho': 'stock', 'duoi-ton-toi-thieu': 'alert', 'the-kho': 'product', 'vong-quay-ton-kho': 'refresh',
   'mua-hang': 'cart', 'gia-mua': 'tag',
   'san-xuat': 'factory',

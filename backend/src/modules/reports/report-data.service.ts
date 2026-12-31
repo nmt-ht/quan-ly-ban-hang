@@ -88,6 +88,7 @@ export class ReportDataService {
       issueCosts: await some('issueCosts', () => this.inventory.issueCosts()),
       orderTrips: await this.prisma.deliveryTripOrder.findMany({ select: { orderId: true, tripId: true } }),
       deliveryTrips: await this.trips.trips(),
+      promotions: await this.prisma.promotion.findMany({ orderBy: { startDate: 'desc' } }),
       users: await this.prisma.user.findMany({ select: { email: true, name: true } }),
     });
     // Called like the screens' signals (data.products()), so the report code reads the same.

@@ -30,6 +30,7 @@ export interface PrepaidItemInput { name: string; cost: number; startDate: strin
 export type AssetKind = 'asset' | 'tool';
 
 import { PayrollDue, PayrollPaymentInput, PayrollPaymentView, PieceworkInput, PieceworkRow, PieceworkView, PitView, PitYearView, TimesheetInput, TimesheetView } from '../models/payroll.models';
+import { AssetYearBook, AssetCardView, AssetPlacesView } from '../models/asset-book.models';
 import { AssetAdjustmentInput, AssetAdjustmentView, AssetBookRow, AssetCountInput, AssetCountView, AssetTransferInput, AssetTransferView } from '../models/asset.models';
 
 export interface FixedAssetInput { name: string; cost: number; usageStartDate: string; usefulLifeMonths: number; openingAccumulated?: number; expenseAccount?: string; department?: string; note?: string }
@@ -437,6 +438,21 @@ export class AccountingService {
 
   stockBook(productId: string, from: string, to: string) {
     return this.api.get<StockBookView>('/accounting/stock-book/' + productId + '?' + new URLSearchParams({ from, to }).toString());
+  }
+
+  /** Sổ tài sản cố định cả năm (S09-DNN). */
+  assetYearBook(year: number) {
+    return this.api.get<AssetYearBook>('/accounting/asset-book?year=' + year);
+  }
+
+  /** Tài sản và công cụ ở từng bộ phận (S10-DNN). */
+  assetPlaces(year: number) {
+    return this.api.get<AssetPlacesView>('/accounting/asset-book/places?year=' + year);
+  }
+
+  /** Thẻ một tài sản (S11-DNN). */
+  assetCard(id: string) {
+    return this.api.get<AssetCardView>('/accounting/asset-book/cards/' + id);
   }
 
   /** TK Nợ / Có của một chứng từ đã ghi sổ, để in lên chứng từ. */

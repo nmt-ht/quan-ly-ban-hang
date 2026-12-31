@@ -195,6 +195,20 @@
   font-weight: 700;
 }
 
+// Sổ nhiều cột (S09-DNN, S10-DNN): chữ nhỏ để đủ cột trên A4 ngang, cột tên giữ bề rộng.
+.pd-table.pd-dense {
+  font-size: 8pt;
+}
+
+.pd-table.pd-dense th,
+.pd-table.pd-dense td {
+  padding: 1mm;
+}
+
+.pd-table.pd-dense th.wide {
+  min-width: 36mm;
+}
+
 // Báo cáo tài chính: chỉ tiêu thụt theo cấp, mã số và số liệu thẳng cột.
 .pd-table.pd-statement td.label-l1 {
   padding-left: 5mm;

@@ -20,8 +20,9 @@ export interface OrderFacts {
   deliveredDate: string | null;
   closedDate: string | null;
   discountAmount: number;
+  promotionId: string | null; // khuyến mãi cả đơn
   salesRep: string; // e-mail
-  lines: (SaleLine & { id: string; discountRate: number | null; discountAmount: number })[];
+  lines: (SaleLine & { id: string; discountRate: number | null; discountAmount: number; promotionId: string | null; isGift: boolean })[];
 }
 
 /** What changes an order's công nợ and doanh thu after it was made; phiếu đã huỷ left out. */
@@ -40,10 +41,10 @@ async function orders(db: Db, where: Prisma.Sql): Promise<OrderFacts[]> {
   const [heads, lines] = await Promise.all([
     jsonRows<Omit<OrderFacts, 'lines'>>(db, Prisma.sql`
       SELECT o."id", o."code", o."customerId", o."status", o."recipientName", o."recipientPhone", o."description", o."source", o."orderDate", o."neededByDate",
-        o."dueDate", o."deliveredDate", o."closedDate", o."discountAmount", coalesce(u."email", '') AS "salesRep"
+        o."dueDate", o."deliveredDate", o."closedDate", o."discountAmount", o."promotionId", coalesce(u."email", '') AS "salesRep"
       FROM "SalesOrder" o LEFT JOIN "User" u ON u."id" = o."salesRepId" WHERE ${where} ORDER BY o."orderDate" DESC, o."code" DESC`),
     jsonRows<OfOrder<OrderFacts['lines'][number]>>(db, Prisma.sql`
-      SELECT l."orderId", l."id", l."productId", l."quantity", l."unitPrice", l."discountRate", l."discountAmount", l."vatRate", l."receivedQuantity", l."ratioToBase"
+      SELECT l."orderId", l."id", l."productId", l."quantity", l."unitPrice", l."discountRate", l."discountAmount", l."vatRate", l."receivedQuantity", l."ratioToBase", l."promotionId", l."isGift"
       FROM "SalesOrderLine" l JOIN "SalesOrder" o ON o."id" = l."orderId" WHERE ${where} ORDER BY l."sortOrder"`),
   ]);
   const linesOf = groupBy(lines, (l) => l.orderId);

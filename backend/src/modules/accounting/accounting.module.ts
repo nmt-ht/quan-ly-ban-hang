@@ -18,6 +18,7 @@ import { groupMove, unmappedIncome } from './account-groups.js';
 import { PayablesService } from '../purchasing/payables.service.js';
 import { AssetTransfersController, AssetTransfersService } from './asset-transfers.js';
 import { AssetAdjustmentsController, AssetAdjustmentsService } from './asset-adjustments.js';
+import { AssetBookController, AssetBookService } from './asset-book.js';
 import { AssetCountsController, AssetCountsService } from './asset-counts.js';
 import { ToolTransfersController, ToolTransfersService } from './tool-transfers.js';
 import { ToolCountsController, ToolCountsService } from './tool-counts.js';
@@ -452,8 +453,8 @@ export class AccountingController {
 }
 
 @Module({
-  controllers: [ToolTransfersController, ToolCountsController, BudgetController, FinancialRatiosController, CostAllocationsController, AssetTransfersController, AssetAdjustmentsController, AssetCountsController, AccountingController, AccountsController, PeriodClosingController, CorporateTaxController, StatementsController, FixedAssetsController, PrepaidItemsController, ProductionCostsController, EmployeesController, PayrollController, TimesheetsController, PieceworkController, BooksController, VatController, CashFlowController, StockBookController, PartnerOpeningsController, CostingController, HouseholdBooksController],
-  providers: [ToolTransfersService, ToolCountsService, BudgetService, FinancialRatiosService, CostAllocationsService, AssetTransfersService, AssetAdjustmentsService, AssetCountsService, AccountingService, AccountsService, PeriodClosingService, CorporateTaxService, StatementsService, LedgerService, FixedAssetsService, PrepaidItemsService, ProductionAccountingService, ProductionCostsService, PayrollService, TimesheetsService, BooksService, VatService, PayablesService, CashFlowService, StockBookService, PartnerOpeningsService, CostingService, HouseholdBooksService],
+  controllers: [AssetBookController, ToolTransfersController, ToolCountsController, BudgetController, FinancialRatiosController, CostAllocationsController, AssetTransfersController, AssetAdjustmentsController, AssetCountsController, AccountingController, AccountsController, PeriodClosingController, CorporateTaxController, StatementsController, FixedAssetsController, PrepaidItemsController, ProductionCostsController, EmployeesController, PayrollController, TimesheetsController, PieceworkController, BooksController, VatController, CashFlowController, StockBookController, PartnerOpeningsController, CostingController, HouseholdBooksController],
+  providers: [AssetBookService, ToolTransfersService, ToolCountsService, BudgetService, FinancialRatiosService, CostAllocationsService, AssetTransfersService, AssetAdjustmentsService, AssetCountsService, AccountingService, AccountsService, PeriodClosingService, CorporateTaxService, StatementsService, LedgerService, FixedAssetsService, PrepaidItemsService, ProductionAccountingService, ProductionCostsService, PayrollService, TimesheetsService, BooksService, VatService, PayablesService, CashFlowService, StockBookService, PartnerOpeningsService, CostingService, HouseholdBooksService],
   exports: [LedgerService, ProductionAccountingService, BudgetService, StockBookService],
 })
 export class AccountingModule {}

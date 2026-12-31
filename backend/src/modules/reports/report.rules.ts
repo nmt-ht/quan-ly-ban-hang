@@ -111,6 +111,7 @@ type Order = ReturnType<ReportData['salesOrders']>[number];
 /** One sales line as far as the customer received it. Sum of `total` per order = receivedValue. */
 export interface RevenueLine {
   orderId: string;
+  lineId: string;
   orderCode: string;
   date: string; // ngày ghi nhận doanh thu = ngày giao
   customerId: string;
@@ -142,7 +143,7 @@ export function revenueLines(orders: Order[]): RevenueLine[] {
       const net = total - vat;
       const gross = Math.round(lineGross(l) * share);
       out.push({
-        orderId: o.id, orderCode: o.code, date, customerId: o.customerId, salesRep: o.salesRep, productId: l.productId,
+        orderId: o.id, lineId: l.id, orderCode: o.code, date, customerId: o.customerId, salesRep: o.salesRep, productId: l.productId,
         baseQty: Math.round(got * (l.ratioToBase ?? 1) * 10000) / 10000, gross, discount: gross - net, net, vat, total,
       });
     });
@@ -161,7 +162,7 @@ export function revenueLines(orders: Order[]): RevenueLine[] {
         const net = total - vat;
         const gross = -(Math.round(lineGross(l) * share) - (fullTotal - fullVat + net));
         out.push({
-          orderId: o.id, orderCode: o.code, date: r.date.slice(0, 10), customerId: o.customerId, salesRep: o.salesRep, productId: l.productId,
+          orderId: o.id, lineId: l.id, orderCode: o.code, date: r.date.slice(0, 10), customerId: o.customerId, salesRep: o.salesRep, productId: l.productId,
           baseQty: -Math.round(rl.quantity * (l.ratioToBase ?? 1) * 10000) / 10000, gross, discount: gross - net, net, vat, total, returnCode: r.code,
         });
       }
@@ -174,7 +175,7 @@ export function revenueLines(orders: Order[]): RevenueLine[] {
         const net = -al.taxable;
         const vat = -al.vat;
         out.push({
-          orderId: o.id, orderCode: o.code, date: a.date.slice(0, 10), customerId: o.customerId, salesRep: o.salesRep, productId: l.productId,
+          orderId: o.id, lineId: l.id, orderCode: o.code, date: a.date.slice(0, 10), customerId: o.customerId, salesRep: o.salesRep, productId: l.productId,
           baseQty: 0, gross: net, discount: 0, net, vat, total: net + vat, returnCode: a.code,
         });
       }

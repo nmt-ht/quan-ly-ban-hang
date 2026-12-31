@@ -11,6 +11,7 @@ import { fromDay, toDay, vnDay } from '../../common/text.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceService } from '../../prisma/sequence.service.js';
 import { AuditService } from '../../audit/audit.service.js';
+import { valueOn } from './asset-book.rules.js';
 import { TRANSFER_ORDER, placeAt } from './asset-place.js';
 import { CancelRecordDto } from './asset-transfers.js';
 
@@ -46,10 +47,6 @@ const toApi = (c: Row) => ({
     remaining: l.cost.toNumber() - l.accumulated.toNumber(), condition: l.condition, note: l.note, disposed: l.asset?.status === 'DA_THANH_LY',
   })),
 });
-export const lastDay = (period: string) => {
-  const [y, m] = period.split('-').map(Number);
-  return `${period}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
-};
 
 /** Kiểm kê tài sản cố định: số sổ sách tại ngày kiểm kê do máy chủ tính, người kiểm kê ghi tình trạng. Chỉ là biên bản, không ghi sổ. */
 @Injectable()
@@ -70,12 +67,15 @@ export class AssetCountsService {
     const on = fromDay(date)!;
     const assets = await db.fixedAsset.findMany({
       where: { usageStartDate: { lte: on }, OR: [{ status: 'DANG_DUNG' }, { disposedDate: { gt: on } }] }, orderBy: { code: 'asc' },
-      include: { transfers: { where: { isCancelled: false }, orderBy: TRANSFER_ORDER }, depreciations: { where: { period: { gte: date.slice(0, 7) } }, select: { period: true, amount: true } } },
+      include: { transfers: { where: { isCancelled: false }, orderBy: TRANSFER_ORDER }, depreciations: { where: { period: { gte: date.slice(0, 7) } }, select: { period: true, amount: true } }, adjustments: { where: { isCancelled: false, date: { gt: on } } } },
     });
     return assets.map((a) => {
-      // Khấu hao hạch toán vào ngày cuối tháng: tháng nào kết thúc sau ngày kiểm kê thì chưa có trên sổ ngày đó.
-      const later = a.depreciations.filter((d) => lastDay(d.period) > date).reduce((s, d) => s + d.amount.toNumber(), 0);
-      const cost = a.cost.toNumber(), accumulated = a.accumulated.toNumber() - later;
+      // Khấu hao, nâng cấp, đánh giá lại sau ngày kiểm kê thì chưa có trên sổ ngày đó.
+      const { cost, accumulated } = valueOn(
+        { cost: a.cost.toNumber(), accumulated: a.accumulated.toNumber() },
+        a.adjustments.map((x) => ({ date: toDay(x.date)!, fromCost: x.fromCost.toNumber(), toCost: x.toCost.toNumber(), fromAccumulated: x.fromAccumulated.toNumber(), toAccumulated: x.toAccumulated.toNumber() })),
+        a.depreciations.map((d) => ({ period: d.period, amount: d.amount.toNumber() })), date,
+      );
       return { assetId: a.id, code: a.code, name: a.name, department: placeAt(a, a.transfers, date).department, cost, accumulated, remaining: cost - accumulated };
     });
   }

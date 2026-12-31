@@ -57,6 +57,28 @@ describe('Nâng cấp, đánh giá lại tài sản cố định (e2e)', () => {
     await post(`accounting/assets/${id}/dispose`, { date: '2019-04-01', reason: 'x' }).expect(400); // trước ngày đánh giá lại
   });
 
+  it('sổ tài sản: số đầu năm, tăng, trích trong năm, cuối kỳ; biên bản kiểm kê ngày cũ theo nguyên giá ngày đó; thẻ tài sản', async () => {
+    const get = async (url: string) => (await qa.manager.get(`/api/accounting/${url}`).expect(200)).body;
+    await qa.manager.get('/api/accounting/asset-book?year=abc').expect(400);
+    await qa.sale.get('/api/accounting/asset-book?year=2019').expect(403);
+    const book = await get('asset-book?year=2019');
+    expect(book.rows).toHaveLength(1);
+    expect(book.rows[0]).toMatchObject({ isNew: true, firstCost: 12_000_000, firstAccumulated: 0, depreciation: 3_500_000, lastCost: 13_500_000, lastAccumulated: 3_500_000, changes: [{ cost: 5_000_000 }, { cost: -3_500_000 }] });
+    expect(book).toMatchObject({ opening: { cost: 0 }, closing: { cost: 13_500_000, accumulated: 3_500_000 } });
+    // Nguyên giá ban đầu chưa vào 211 (hoá đơn mua ghi riêng) nên sổ lệch đúng 12 triệu; 214 khớp.
+    expect(book.ledger).toMatchObject([{ account: '211', difference: 12_000_000 }, { account: '214', difference: 0 }]);
+    expect((await get('asset-book?year=2018')).rows).toEqual([]);
+    expect((await get('asset-book?year=2020')).opening).toEqual({ cost: 13_500_000, accumulated: 3_500_000 });
+
+    expect((await get('asset-counts/book?date=2019-03-09'))[0]).toMatchObject({ cost: 12_000_000, accumulated: 2_000_000 });
+    expect((await get('asset-counts/book?date=2019-03-31'))[0]).toMatchObject({ cost: 17_000_000, accumulated: 3_500_000 });
+
+    const card = await get(`asset-book/cards/${id}`);
+    expect(card.costs.map((c: { cost: number }) => c.cost)).toEqual([12_000_000, 5_000_000, -3_500_000]);
+    expect(card).toMatchObject({ openingAccumulated: 0, years: [{ year: '2019', amount: 3_500_000, total: 3_500_000 }] });
+    await qa.manager.get('/api/accounting/asset-book/cards/khong-co').expect(404);
+  });
+
   it('huỷ lần cuối trước, sổ cái và mức khấu hao trở lại', async () => {
     await post(`accounting/asset-adjustments/${up}/cancel`).expect(400);
     expect((await post(`accounting/asset-adjustments/${re}/cancel`, { reason: 'E2E' }).expect(200)).body.isCancelled).toBe(true);

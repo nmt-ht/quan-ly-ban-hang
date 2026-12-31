@@ -17,6 +17,7 @@ describe('Tổng quan & báo cáo (e2e)', () => {
   let customerId = '';
   let productId = '';
   const orders: string[] = [];
+  const promos: string[] = [];
 
   const api = () => request(app.getHttpServer());
   async function as(email: string) {
@@ -49,6 +50,7 @@ describe('Tổng quan & báo cáo (e2e)', () => {
     await prisma.cashVoucher.deleteMany({ where: { customerId } });
     await prisma.warehouseVoucher.deleteMany({ where: { lines: { some: { productId } } } });
     await prisma.salesOrder.deleteMany({ where: { id: { in: orders } } });
+    await prisma.promotion.deleteMany({ where: { id: { in: promos } } });
     await prisma.stockLevel.deleteMany({ where: { productId } });
     await prisma.product.deleteMany({ where: { id: productId } });
     await prisma.customer.deleteMany({ where: { id: customerId } });
@@ -82,6 +84,39 @@ describe('Tổng quan & báo cáo (e2e)', () => {
     expect(after.kpis.orders).toBe(before.kpis.orders + 1);
     expect(after.debt.receivableTotal).toBe(before.debt.receivableTotal + owed);
     expect(after.topProducts.some((t: any) => t.id === productId)).toBe(true);
+  });
+
+  it('hiệu quả khuyến mãi: mỗi chương trình đúng phần của nó, tổng không đếm trùng doanh thu', async () => {
+    const promo = async (body: object) => {
+      const id = (await manager.post('/api/promotions', { name: 'E2E KM', startDate: today, scope: 'TAT_CA', customerTypes: [], priceListIds: [], productIds: [productId], categoryIds: [], discountType: 'PHAN_TRAM', ...body }).expect(201)).body.id as string;
+      promos.push(id);
+      return id;
+    };
+    const item = await promo({ kind: 'GIAM_HANG', discountValue: 10 });
+    const whole = await promo({ kind: 'GIAM_DON', discountValue: 10, minOrderValue: 0, productIds: [] });
+    const gift = await promo({ kind: 'TANG_HANG', buyQuantity: 2, giftProductId: productId, giftQuantity: 1 });
+    const idle = await promo({ kind: 'GIAM_HANG', discountValue: 5 });
+    await manager.post('/api/warehouse-vouchers', { type: 'NHAP', date: today, warehouseId: 'wh-ninhtrang', lines: [{ productId, quantity: 7, unitPrice: 60_000 }] }).expect(201);
+    const line = { productId, unit: 'Cái', unitPrice: 100_000, warehouseId: 'wh-ninhtrang', vatRate: 0 };
+    const o = (await manager.post('/api/sales-orders', {
+      customerId, tagIds: [], orderDate: today, discountAmount: 18_000, promotionId: whole, salesRep: 'quan.ly@ninhtrang.local',
+      lines: [{ ...line, quantity: 2, discountAmount: 20_000, promotionId: item }, { ...line, quantity: 1, discountAmount: 0, isGift: true, promotionId: gift }],
+    }).expect(201)).body;
+    orders.push(o.id);
+    await storekeeper.post(`/api/sales-orders/${o.id}/deliver`, { date: today, items: [0, 1].map((lineIndex) => ({ lineIndex, quantity: lineIndex ? 1 : 2, warehouseId: 'wh-ninhtrang' })) }).expect(200);
+    await sale.get('/api/reports/khuyen-mai').expect(403);
+    const r = (await manager.get(`/api/reports/khuyen-mai?from=${today}&to=${today}`).expect(200)).body;
+    const of = (id: string) => r.rows.find((x: any) => x.id === id);
+    expect(of(item)).toMatchObject({ orders: 1, customers: 1, net: 162_000, off: 20_000, gifts: 0 });
+    expect(of(whole)).toMatchObject({ orders: 1, net: 162_000, off: 18_000 });
+    const g = of(gift);
+    expect(g).toMatchObject({ orders: 1, net: 162_000, off: 0 });
+    expect(g.gifts).toBeGreaterThan(0);
+    expect(g.cost).toBe(g.gifts * 2); // mua 2, tặng 1, cùng mặt hàng
+    expect(g.profit).toBe(162_000 - g.gifts * 3);
+    expect(of(idle)).toMatchObject({ orders: 0, net: 0 });
+    expect(r.totals.off).toBe(r.rows.reduce((s: number, x: any) => s + x.off, 0));
+    expect(r.totals.net).toBeLessThanOrEqual(r.rows.reduce((s: number, x: any) => s + x.net, 0) - 324_000);
   });
 
   it('shows each role only what its report rights allow', async () => {
