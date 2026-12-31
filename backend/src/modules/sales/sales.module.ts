@@ -17,6 +17,7 @@ import { SalesAllowancesController, SalesAllowancesService } from './allowances.
 import { QuotationsController, QuotationsService } from './quotations.js';
 import { DebtRemindersController, DebtRemindersService } from './reminders.js';
 import { RetailController, RetailService } from './retail.js';
+import { RetailShiftsController, RetailShiftsService } from './retail-shifts.js';
 import { SalesOrderPageQuery, normaliseListQuery } from './sales-order-page.js';
 import { ProductionOrderPageQuery } from './production-order-page.js';
 import { listParam, parsePageQuery } from '../../common/paging.js';
@@ -244,8 +245,8 @@ export class ReceivablesController {
 
 @Module({
   imports: [InventoryModule, AccountingModule],
-  controllers: [SalesController, SalesReturnsController, SalesAllowancesController, PaymentDiscountsController, QuotationsController, ReceivablesController, DebtRemindersController, RetailController],
-  providers: [SalesService, SalesReturnsService, SalesAllowancesService, PaymentDiscountsService, QuotationsService, ReceivablesService, DebtRemindersService, RetailService],
+  controllers: [SalesController, SalesReturnsController, SalesAllowancesController, PaymentDiscountsController, QuotationsController, ReceivablesController, DebtRemindersController, RetailController, RetailShiftsController],
+  providers: [SalesService, SalesReturnsService, SalesAllowancesService, PaymentDiscountsService, QuotationsService, ReceivablesService, DebtRemindersService, RetailService, RetailShiftsService],
   exports: [SalesService, ReceivablesService],
 })
 export class SalesModule {}

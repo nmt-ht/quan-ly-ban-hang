@@ -67,6 +67,7 @@ export const routes: Routes = [
       { path: 'don-hang/them', redirectTo: 'don-hang/them-moi' },
       { path: 'don-hang/them-moi', canDeactivate: [unsavedChangesGuard], loadComponent: () => import('./features/sales-orders/sales-order-voucher/sales-order-voucher.component').then((m) => m.SalesOrderVoucherComponent) },
       { path: 'don-hang/:id', loadComponent: () => import('./features/sales-orders/sales-order-voucher/sales-order-voucher.component').then((m) => m.SalesOrderVoucherComponent) },
+      { path: 'ban-le/ca', loadComponent: () => import('./features/retail/retail-shifts.component').then((m) => m.RetailShiftsComponent) },
       { path: 'ban-le', canDeactivate: [unsavedChangesGuard], loadComponent: () => import('./features/retail/retail-sale.component').then((m) => m.RetailSaleComponent) },
       { path: 'don-hang/:id/sua', canDeactivate: [unsavedChangesGuard], loadComponent: () => import('./features/sales-orders/sales-order-voucher/sales-order-voucher.component').then((m) => m.SalesOrderVoucherComponent) },
       { path: 'bao-gia', loadComponent: () => import('./features/quotations/quotations.component').then((m) => m.QuotationsComponent) },

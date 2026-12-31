@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
@@ -15,7 +15,7 @@ import { StockBookService } from '../accounting/stock-book.js';
 import { TAX_GROUP_LABEL, isTaxGroup } from '../accounting/household.rules.js';
 
 const PRODUCT_FIELDS = {
-  name: 'Tên', baseUnit: 'ĐVT chính', measureMode: 'Cách tính', crossRefCode: 'Mã đối chiếu', category: 'Nhóm hàng',
+  name: 'Tên', baseUnit: 'ĐVT chính', measureMode: 'Cách tính', crossRefCode: 'Mã đối chiếu', barcode: 'Mã vạch', category: 'Nhóm hàng',
   defaultWarehouse: 'Kho ngầm định', minStock: 'Tồn tối thiểu', vatRate: 'Thuế GTGT (%)', warrantyMonths: 'Bảo hành (tháng)',
   origin: 'Nguồn gốc', retailPrice: 'Giá lẻ', wholesalePrice: 'Giá sỉ', dropshipPrice: 'Giá dropship', minPrice: 'Giá bán tối thiểu', purchaseNote: 'Diễn giải khi mua',
   saleNote: 'Diễn giải khi bán', description: 'Mô tả', isSellable: 'Được phép bán', isActive: 'Đang kinh doanh',
@@ -64,6 +64,7 @@ function fields(dto: CreateProductDto) {
     retailPrice: dto.retailPrice ?? 0, wholesalePrice: dto.wholesalePrice ?? 0, dropshipPrice: dto.dropshipPrice ?? 0, minPrice: dto.minPrice ?? 0,
     purchaseNote: dto.purchaseNote ?? null, saleNote: dto.saleNote ?? null, description: dto.description ?? null,
     isSellable: dto.isSellable ?? true, isActive: dto.isActive ?? true,
+    ...(dto.barcode !== undefined && { barcode: dto.barcode }),
     ...(dto.taxGroup !== undefined && { taxGroup: dto.taxGroup }),
     ...(dto.aliases !== undefined && { aliases: cleanAliases(dto.aliases) }),
     ...(dto.type !== 'DICH_VU' && { ...(dto.stockAccount !== undefined && { stockAccount: dto.stockAccount }), ...(dto.trackMode !== undefined && { trackMode: dto.trackMode }) }),
@@ -161,12 +162,20 @@ export class ProductsService {
     });
   }
 
+  /** Một mã vạch chỉ thuộc một mặt hàng: báo tên mặt hàng đang giữ thay cho lỗi trùng chung chung. */
+  private async assertBarcodeFree(tx: Tx, barcode: string | null | undefined, id?: string): Promise<void> {
+    if (!barcode) return;
+    const holder = await tx.product.findFirst({ where: { barcode, NOT: { id } }, select: { code: true, name: true } });
+    if (holder) throw new ConflictException(`Mã vạch ${barcode} đang dùng cho ${holder.code} · ${holder.name}.`);
+  }
+
   private assertAccountant(user: AuthUser, code: string): void {
     if (!user.permissions.includes('accounting.manage_account')) throw new ForbiddenException(`${code}: chức vụ của bạn chưa có quyền chọn tài khoản kho (Quản lý hệ thống tài khoản).`);
   }
 
   private async insert(tx: Tx, dto: CreateProductDto, source: 'form' | 'excel', user: AuthUser) {
     if (dto.type !== 'DICH_VU' && dto.stockAccount) this.assertAccountant(user, dto.name);
+    await this.assertBarcodeFree(tx, dto.barcode);
     const p = await tx.product.create({
       data: {
         ...fields(dto),
@@ -194,6 +203,7 @@ export class ProductsService {
     if (!user.permissions.includes('product.update_price') && priceKey(old, old.unitConversions) !== priceKey(next, units)) {
       throw new ForbiddenException(`${old.code}: chức vụ của bạn chưa có quyền sửa giá bán.`);
     }
+    await this.assertBarcodeFree(tx, dto.barcode, id);
     const tracking = await this.trackingChange(tx, old, dto);
     if (dto.unitConversions) {
       await tx.unitConversion.deleteMany({ where: { productId: id } });

@@ -32,6 +32,8 @@ export class CreateProductDto {
   @IsOptional() @IsEnum(MeasureMode) measureMode?: MeasureMode;
 
   @OptionalText(60) crossRefCode?: string;
+  /** Mã vạch; null = bỏ mã vạch, không gửi = giữ mã đang lưu. */
+  @IsOptional() @ValidateIf((o: CreateProductDto) => o.barcode !== null) @Matches(/^[\x21-\x7E]{3,50}$/, { message: 'Mã vạch dài 3 đến 50 ký tự, gồm chữ không dấu, số và ký hiệu, không có khoảng trắng' }) barcode?: string | null;
   @OptionalText(60) categoryId?: string;
   @OptionalText(60) defaultWarehouseId?: string;
 

@@ -6,6 +6,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { QrAccount } from '../../shared/vietqr/vietqr.component';
 import { BuyerForm } from '../einvoice/invoice-buyer';
 import { CartLine } from './retail.rules';
+import { RetailShift, RetailShiftDetail } from './retail-shift';
 
 export interface RetailAccount extends QrAccount {
   id: string;
@@ -19,11 +20,16 @@ export interface RetailConfig {
   priceItems: PriceListItem[];
   warehouses: { id: string; name: string }[];
   accounts: RetailAccount[];
+  /** Các ca đang mở, mỗi quỹ tiền mặt nhiều nhất một ca. */
+  openShifts: RetailShift[];
 }
 
 export interface RetailSale {
   warehouseId: string;
   accountId: string;
+  /** Khách trả hai cách: phần vào quỹ thứ hai. */
+  second?: { accountId: string; amount: number };
+  shiftId?: string;
   discountAmount: number;
   amount: number;
   note?: string;
@@ -43,9 +49,25 @@ export class RetailService {
     return this.api.get<RetailConfig>('/retail-sales/config');
   }
 
+  shifts(): Promise<RetailShift[]> {
+    return this.api.get<RetailShift[]>('/retail-shifts');
+  }
+
+  shift(id: string): Promise<RetailShiftDetail> {
+    return this.api.get<RetailShiftDetail>(`/retail-shifts/${id}`);
+  }
+
+  openShift(accountId: string, openingAmount: number): Promise<RetailShift> {
+    return this.api.post<RetailShift>('/retail-shifts', { accountId, openingAmount });
+  }
+
+  closeShift(id: string, denominations: { value: number; count: number }[], note: string): Promise<RetailShiftDetail> {
+    return this.api.post<RetailShiftDetail>(`/retail-shifts/${id}/close`, { denominations, note: note || undefined });
+  }
+
   async sell(s: RetailSale, unitOf: (productId: string) => string): Promise<{ order: SalesOrder; receipts: CashVoucher[] }> {
     const res = await this.api.post<{ order: SalesOrder; receipts: CashVoucher[] }>('/retail-sales', {
-      warehouseId: s.warehouseId, accountId: s.accountId, discountAmount: s.discountAmount, amount: s.amount, note: s.note || undefined, buyer: s.buyer,
+      warehouseId: s.warehouseId, accountId: s.accountId, second: s.second, shiftId: s.shiftId, discountAmount: s.discountAmount, amount: s.amount, note: s.note || undefined, buyer: s.buyer,
       lines: s.lines.map((l) => ({
         productId: l.productId, unit: l.unitName || unitOf(l.productId), unitName: l.unitName || undefined,
         quantity: l.quantity, unitPrice: l.unitPrice, discountAmount: l.discountAmount, vatRate: l.vatRate,

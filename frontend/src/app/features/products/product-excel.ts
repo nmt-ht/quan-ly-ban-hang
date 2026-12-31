@@ -66,6 +66,7 @@ const P = {
   aliases: 'Tên gọi khác',
   account: 'Tài khoản kho',
   track: 'Theo dõi lô, serial',
+  barcode: 'Mã vạch',
   stock: 'Tồn kho (chỉ xem)',
 } as const;
 
@@ -94,6 +95,7 @@ const PRODUCT_COLUMNS: SheetColumn[] = [
   { header: P.aliases, width: 30 },
   { header: P.account, width: 12 },
   { header: P.track, width: 18 },
+  { header: P.barcode, width: 18 },
 ];
 
 export interface ProductLookups {
@@ -118,7 +120,7 @@ export function productExportSheet(rows: Product[], lk: ProductLookups): SheetSp
       p.retailPrice, p.wholesalePrice, p.dropshipPrice,
       p.purchaseNote ?? '', p.saleNote ?? '', p.description ?? '',
       p.isSellable ? 'Có' : 'Không', p.isActive ? 'Có' : 'Không',
-      (p.aliases ?? []).join('; '), p.stockAccount ?? '', p.type === 'DICH_VU' ? '' : TRACK_MODE_LABEL[p.trackMode ?? 'KHONG'],
+      (p.aliases ?? []).join('; '), p.stockAccount ?? '', p.type === 'DICH_VU' ? '' : TRACK_MODE_LABEL[p.trackMode ?? 'KHONG'], p.barcode ?? '',
       p.type === 'DICH_VU' ? '' : (stock.get(p.id) ?? 0),
     ]),
   };
@@ -131,8 +133,8 @@ export function productTemplateSheet(lk: ProductLookups): SheetSpec {
     rows: [],
     exampleRows: [
       // Thứ tự cột như PRODUCT_COLUMNS; nhóm hàng và kho lấy tên có thật để ví dụ nhập được.
-      ['', 'EX-NEP-01', 'Ví dụ — Nẹp gỗ sồi 2cm (cây 2,4m)', PRODUCT_TYPE_LABEL.VAT_TU, 'Cây', lk.categories[0]?.name ?? '', lk.warehouses[0]?.name ?? '', 20, 8, 0, 'Việt Nam', 55000, 50000, 48000, '', '', 'Nẹp gỗ sồi tự nhiên', 'Có', 'Có', 'nẹp sồi; nẹp 2 phân', '', 'Không'],
-      ['', '', 'Ví dụ — Khung tranh gỗ sồi 30×40 cm', PRODUCT_TYPE_LABEL.THANH_PHAM, 'm2', lk.categories[0]?.name ?? '', '', '', 8, 12, 'Việt Nam', 185000, 170000, 165000, '', 'Bảo hành 12 tháng', '', 'Có', 'Có', '', '', 'Không'],
+      ['', 'EX-NEP-01', 'Ví dụ — Nẹp gỗ sồi 2cm (cây 2,4m)', PRODUCT_TYPE_LABEL.VAT_TU, 'Cây', lk.categories[0]?.name ?? '', lk.warehouses[0]?.name ?? '', 20, 8, 0, 'Việt Nam', 55000, 50000, 48000, '', '', 'Nẹp gỗ sồi tự nhiên', 'Có', 'Có', 'nẹp sồi; nẹp 2 phân', '', 'Không', '8930000000016'],
+      ['', '', 'Ví dụ — Khung tranh gỗ sồi 30×40 cm', PRODUCT_TYPE_LABEL.THANH_PHAM, 'm2', lk.categories[0]?.name ?? '', '', '', 8, 12, 'Việt Nam', 185000, 170000, 165000, '', 'Bảo hành 12 tháng', '', 'Có', 'Có', '', '', 'Không', ''],
     ],
     notes: {
       title: 'Nhập hàng hoá từ Excel — hướng dẫn',
@@ -150,6 +152,7 @@ export function productTemplateSheet(lk: ProductLookups): SheetSpec {
         '"Được phép bán", "Đang kinh doanh": Có / Không. Để trống = Có.',
         '"Tên gọi khác": nhiều tên cách nhau bằng dấu chấm phẩy. "Tài khoản kho": 152, 153, 155 hoặc 156; để trống = theo Tính chất (chỉ người có quyền quản lý tài khoản kế toán đổi được).',
         `"Theo dõi lô, serial": ${Object.values(TRACK_MODE_LABEL).join(' · ')}. Để trống = giữ như đang có. File không có ba cột này thì giữ nguyên giá trị đang lưu.`,
+        '"Mã vạch": mỗi mã chỉ dùng cho một mặt hàng. Mã bắt đầu bằng số 0 thì định dạng ô là Text để Excel không bỏ số 0. File không có cột này thì giữ mã đang lưu.',
         'Dòng lỗi sẽ bị bỏ qua; các dòng hợp lệ vẫn được nhập. Danh sách lỗi hiện trước khi xác nhận.',
         'File "Xuất Excel" dùng cùng cột này — có thể sửa file xuất ra rồi nhập lại. Cột "Tồn kho (chỉ xem)" bị bỏ qua khi nhập.',
       ],
@@ -286,6 +289,7 @@ export async function planProductImport(file: File, lk: ProductLookups): Promise
       isSellable: sellable!,
       isActive: active!,
       ...(headers.includes(headerKey(P.aliases)) && { aliases: splitAliases(text(get(P.aliases))) }),
+      ...(headers.includes(headerKey(P.barcode)) && { barcode: text(get(P.barcode)) || null }),
       ...(type !== 'DICH_VU' && headers.includes(headerKey(P.account)) && { stockAccount: account || null }),
       ...(type !== 'DICH_VU' && trackMode && { trackMode }),
       updatedAt: now,

@@ -19,6 +19,12 @@
     <div class="retail-layout">
       <section class="card voucher-grid-card" aria-label="Giỏ hàng">
         <div class="retail-pick">
+          <div class="field retail-scan">
+            <label for="rt-scan">Quét mã vạch</label>
+            <input #scanInput id="rt-scan" type="text" class="num" autocomplete="off" placeholder="Quét hoặc gõ mã rồi Enter" (keydown.enter)="scan(scanInput)"
+              [attr.aria-invalid]="scanMiss() ? 'true' : null" aria-describedby="rt-scan-miss" />
+            <p id="rt-scan-miss" class="retail-change" [class.text-danger]="scanMiss()" role="status">{{ scanMiss() ? 'Không có hàng đang bán mang mã ' + scanMiss() : '' }}</p>
+          </div>
           <app-product-picker
             [products]="productOptions()"
             [stock]="stock()"
@@ -96,6 +102,17 @@
       </section>
 
       <aside class="card retail-pay" aria-label="Thanh toán">
+        @if (till(); as q) {
+          <div class="retail-shift">
+            @if (shift(); as s) {
+              <span>Ca <strong class="num">{{ s.code }}</strong> · {{ s.openedByName }}</span>
+              <button type="button" class="btn row-act-btn" (click)="closeShift()">Kết ca</button>
+            } @else {
+              <span>{{ q.name }} chưa mở ca</span>
+              <button type="button" class="btn row-act-btn" (click)="openShift()">Mở ca</button>
+            }
+          </div>
+        }
         <div class="field">
           <label for="rt-warehouse">Kho bán</label>
           <select id="rt-warehouse" [ngModel]="warehouseId()" (ngModelChange)="setWarehouse($event)" [attr.aria-invalid]="attempted() && !warehouseId() ? 'true' : null">
@@ -110,6 +127,24 @@
             @for (a of c.accounts; track a.id) { <option [value]="a.id">{{ a.name }}</option> }
           </select>
         </div>
+        <label class="check-line">
+          <input type="checkbox" [ngModel]="splitting()" (ngModelChange)="setSplitting($event)" /> Khách trả bằng hai cách
+        </label>
+        @if (splitting()) {
+          <div class="field">
+            <label for="rt-second">Quỹ thứ hai</label>
+            <select id="rt-second" [ngModel]="secondId()" (ngModelChange)="secondId.set($event)">
+              @for (a of c.accounts; track a.id) { @if (a.id !== accountId()) { <option [value]="a.id">{{ a.name }}</option> } }
+            </select>
+          </div>
+          <div class="field">
+            <label for="rt-second-amount">Số tiền vào quỹ thứ hai</label>
+            <input id="rt-second-amount" type="text" appMoney [ngModel]="secondAmount()" (ngModelChange)="secondAmount.set($event)" aria-describedby="rt-second-rest" />
+            <p id="rt-second-rest" class="retail-change num" role="status">
+              @if (payments().length > 1 && payments()[0].amount > 0) { Còn {{ vnd(payments()[0].amount) }} vào {{ account()?.name }} }
+            </p>
+          </div>
+        }
         @if (canDiscount) {
           <div class="field">
             <label for="rt-discount">Chiết khấu cả đơn</label>
@@ -125,18 +160,18 @@
         </dl>
 
         @if (qrAccount(); as qa) {
-          @if (t.total > 0) {
+          @if (bankPart()!.amount > 0) {
             <div class="retail-qr">
-              <app-vietqr [account]="qa" [amount]="t.total" [note]="transferNote()" [size]="120" />
+              <app-vietqr [account]="qa" [amount]="bankPart()!.amount" [note]="transferNote()" [size]="120" />
               <p>Khách quét mã bằng app ngân hàng; thấy tiền vào tài khoản rồi mới bấm Thanh toán.</p>
             </div>
           }
-        } @else if (account()?.type === 'NGAN_HANG') {
+        } @else if (bankPart()) {
           <p class="retail-change">Tài khoản này chưa có mã BIN ngân hàng hoặc số tài khoản nên chưa hiện được mã VietQR — bổ sung ở Quỹ tiền.</p>
         }
         @if (isCash()) {
           <div class="field">
-            <label for="rt-tendered">Khách đưa</label>
+            <label for="rt-tendered">Khách đưa{{ payments().length > 1 ? ' tiền mặt' : '' }}</label>
             <input id="rt-tendered" type="text" appMoney [ngModel]="tendered()" (ngModelChange)="tendered.set($event)"
               [attr.aria-invalid]="attempted() && change().short > 0 ? 'true' : null" aria-describedby="rt-change" />
             <p id="rt-change" class="retail-change num" [class.text-danger]="change().short > 0" role="status">
@@ -189,6 +224,7 @@
       <p class="actions-hint" [class.text-danger]="attempted() && issue()" role="status">
         {{ issue() ?? 'Bấm Thanh toán hoặc phím F9' }}
         @if (canSeeOrder) { · <a routerLink="/don-hang">Xem chứng từ đã bán</a> }
+        · <a routerLink="/ban-le/ca">Các ca bán</a>
       </p>
       <div class="toolbar">
         @if (lastSale(); as s) {
@@ -202,6 +238,8 @@
         </button>
       </div>
     </footer>
+
+    <app-retail-shift-dialog (saved)="refreshConfig()" />
 
     @if (paper(); as r) {
       <app-print-document [title]="r.code ? 'PHIẾU BÁN LẺ' : 'PHIẾU TẠM TÍNH'" [no]="r.code" [date]="r.date">
@@ -238,7 +276,7 @@
           <div><span>Thuế GTGT</span><span>{{ vnd(r.vat) }}</span></div>
           <div class="grand"><span>{{ r.code ? 'Tổng thanh toán' : 'Khách phải trả' }}</span><span>{{ vnd(r.total) }}</span></div>
           @if (r.code) {
-            <div><span>Đã thu ({{ r.accountName }})</span><span>{{ vnd(r.total) }}</span></div>
+            @for (p of r.payments; track $index) { <div><span>Đã thu ({{ p.name }})</span><span>{{ vnd(p.amount) }}</span></div> }
             @if (r.tendered != null) {
               <div><span>Khách đưa</span><span>{{ vnd(r.tendered) }}</span></div>
               <div><span>Tiền thừa trả khách</span><span>{{ vnd(r.back) }}</span></div>
@@ -247,7 +285,7 @@
         </div>
         <p class="pd-words">Bằng chữ: <strong>{{ words(r.total) }}</strong></p>
         @if (!r.code && qrAccount(); as qa) {
-          <div class="pd-qr"><app-vietqr [account]="qa" [amount]="r.total" [note]="transferNote()" [size]="120" /></div>
+          <div class="pd-qr"><app-vietqr [account]="qa" [amount]="bankPart()!.amount" [note]="transferNote()" [size]="120" /></div>
         }
         <p class="pd-note">{{ r.code ? 'Cảm ơn quý khách, hẹn gặp lại!' : 'Phiếu tạm tính, chưa phải chứng từ thanh toán.' }}</p>
       </app-print-document>

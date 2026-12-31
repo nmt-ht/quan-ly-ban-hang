@@ -29,6 +29,8 @@ export interface Product {
   baseUnit: string;
   measureMode?: MeasureMode; // Thành phẩm only; fixes baseUnit to m2 / m
   crossRefCode?: string;
+  /** Mã vạch theo ĐVT chính, không trùng giữa hai mặt hàng. */
+  barcode?: string | null;
   categoryId?: string;
   defaultWarehouseId?: string;
   minStock: number;

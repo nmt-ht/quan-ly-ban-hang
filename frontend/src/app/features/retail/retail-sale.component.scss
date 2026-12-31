@@ -11,6 +11,26 @@
   border-bottom: var(--rule-hair) solid var(--color-rule);
 }
 
+// Dòng báo lỗi quét chỉ chiếm chỗ khi có nội dung.
+.retail-scan {
+  margin-bottom: var(--space-xs);
+}
+
+.retail-scan .retail-change:empty {
+  display: none;
+}
+
+.retail-shift {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-sm);
+  padding-bottom: var(--space-xs);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  font-size: var(--text-sm);
+}
+
 .retail-grid {
   min-width: 46rem;
 }

@@ -43,6 +43,7 @@
           <dl class="detail-list">
             <div><dt>Mã hệ thống</dt><dd><span class="num">{{ p.code }}</span><app-copy-button [text]="p.code" label="mã" /></dd></div>
             <div><dt>Mã đối chiếu</dt><dd>{{ p.crossRefCode || '—' }}</dd></div>
+            @if (p.barcode) { <div><dt>Mã vạch</dt><dd class="num">{{ p.barcode }}</dd></div> }
             @if (p.aliases?.length) { <div><dt>Tên gọi khác</dt><dd>{{ p.aliases!.join('; ') }}</dd></div> }
             <div><dt>Tính chất</dt><dd><span class="badge" [ngClass]="typeClass[p.type]">{{ typeLabel[p.type] }}</span></dd></div>
             <div><dt>Đơn vị tính chính</dt><dd>{{ p.baseUnit }}</dd></div>

@@ -17,7 +17,7 @@ async function fileOf(sheet: SheetSpec): Promise<File> {
 
 const wire: Product = {
   id: 'p', code: 'VT0000001', name: 'Dây', type: 'VAT_TU', baseUnit: 'm', minStock: 0, vatRate: 8, warrantyMonths: 0, retailPrice: 1, wholesalePrice: 1, dropshipPrice: 1,
-  unitConversions: [], isSellable: true, isActive: true, aliases: ['dây a', 'dây b'], stockAccount: '152', trackMode: 'LO',
+  unitConversions: [], isSellable: true, isActive: true, aliases: ['dây a', 'dây b'], stockAccount: '152', trackMode: 'LO', barcode: '0893456789012',
 };
 
 describe('Excel hàng hoá', () => {
@@ -28,13 +28,13 @@ describe('Excel hàng hoá', () => {
     const own = { ...lk, products: [wire] };
     const same = await planProductImport(await fileOf(productExportSheet([wire], own)), own);
     expect(same.issues).toEqual([]);
-    expect(same.updates[0]).toMatchObject({ id: 'p', aliases: ['dây a', 'dây b'], stockAccount: '152', trackMode: 'LO' });
+    expect(same.updates[0]).toMatchObject({ id: 'p', aliases: ['dây a', 'dây b'], stockAccount: '152', trackMode: 'LO', barcode: '0893456789012' });
 
     const sheet = productExportSheet([wire], own), col = (h: string) => sheet.columns.findIndex((c) => c.header === h);
     const row = [...(sheet.rows[0] as unknown[])];
-    row[col('Tên gọi khác')] = 'dây c'; row[col('Tài khoản kho')] = 153; row[col('Theo dõi lô, serial')] = '';
+    row[col('Tên gọi khác')] = 'dây c'; row[col('Tài khoản kho')] = 153; row[col('Mã vạch')] = 8934567890123; row[col('Theo dõi lô, serial')] = '';
     const edited = await planProductImport(await fileOf({ ...sheet, rows: [row] }), own);
-    expect(edited.updates[0]).toMatchObject({ aliases: ['dây c'], stockAccount: '153', trackMode: 'LO' });
+    expect(edited.updates[0]).toMatchObject({ aliases: ['dây c'], stockAccount: '153', trackMode: 'LO', barcode: '8934567890123' });
 
     row[col('Tài khoản kho')] = 999; row[col('Theo dõi lô, serial')] = 'abc';
     const bad = await planProductImport(await fileOf({ ...sheet, rows: [row] }), own);
@@ -45,9 +45,9 @@ describe('Excel hàng hoá', () => {
 
   it('file cũ không có ba cột mới thì giữ giá trị đang lưu', async () => {
     const own = { ...lk, products: [wire] }, sheet = productExportSheet([wire], own);
-    const keep = sheet.columns.map((c, i) => [c.header, i] as const).filter(([h]) => !['Tên gọi khác', 'Tài khoản kho', 'Theo dõi lô, serial'].includes(h)).map(([, i]) => i);
+    const keep = sheet.columns.map((c, i) => [c.header, i] as const).filter(([h]) => !['Tên gọi khác', 'Tài khoản kho', 'Theo dõi lô, serial', 'Mã vạch'].includes(h)).map(([, i]) => i);
     const old = await planProductImport(await fileOf({ ...sheet, columns: keep.map((i) => sheet.columns[i]), rows: [keep.map((i) => (sheet.rows[0] as unknown[])[i])] }), own);
-    expect(old.updates[0]).toMatchObject({ aliases: ['dây a', 'dây b'], stockAccount: '152', trackMode: 'LO' });
+    expect(old.updates[0]).toMatchObject({ aliases: ['dây a', 'dây b'], stockAccount: '152', trackMode: 'LO', barcode: '0893456789012' });
   });
 
   it('dòng ví dụ và dòng xuất có đủ số cột', () => {

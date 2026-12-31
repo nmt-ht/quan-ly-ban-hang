@@ -263,6 +263,96 @@ describe('Bán lẻ tại quầy (e2e)', () => {
     await manager.put(`/api/retail-sales/${order.id}/buyer`, { buyer: { name: 'X' } }).expect(400);
   });
 
+  // ---------- Mã vạch, trả hai cách, ca bán ----------
+  const TODAY = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+
+  it('mã vạch: lưu, không trùng giữa hai mặt hàng, không gửi thì giữ, null thì bỏ', async () => {
+    const body = { name: 'E2E Có mã vạch', type: 'VAT_TU', baseUnit: 'Cái', retailPrice: 100_000 };
+    const p = (await manager.post('/api/products', { ...body, barcode: '8934567890123' }).expect(201)).body;
+    expect(p.barcode).toBe('8934567890123');
+    const dup = await manager.post('/api/products', { ...body, name: 'E2E Trùng mã vạch', barcode: '8934567890123' }).expect(409);
+    expect(dup.body.message).toContain(p.code);
+    await manager.post('/api/products', { ...body, barcode: 'có dấu cách' }).expect(400);
+    expect((await manager.put(`/api/products/${p.id}`, body).expect(200)).body.barcode).toBe('8934567890123');
+    expect((await manager.put(`/api/products/${p.id}`, { ...body, barcode: null }).expect(200)).body.barcode).toBeNull();
+    await manager.post('/api/products', { ...body, name: 'E2E Dùng lại mã vạch', barcode: '8934567890123' }).expect(201);
+  });
+
+  let bank = '';
+  it('khách trả hai cách: hai phiếu thu vào hai quỹ, cộng lại bằng đơn, không còn nợ, sổ cái đủ hai bên', async () => {
+    bank = ((await manager.get('/api/retail-sales/config').expect(200)).body as Config).accounts.find((x) => x.type === 'NGAN_HANG')!.id;
+    const orders = await prisma.salesOrder.count();
+    const pay = (second: object) => sell({ date: TODAY, amount: 330_000, lines: [line(goods, 3)], second });
+    await pay({ accountId: cash, amount: 100_000 }).expect(400);
+    await pay({ accountId: bank, amount: 330_000 }).expect(400);
+    await pay({ accountId: bank, amount: 0 }).expect(400);
+    await pay({ accountId: 'khong-co', amount: 100_000 }).expect(400);
+    expect(await prisma.salesOrder.count()).toBe(orders);
+
+    const r = (await pay({ accountId: bank, amount: 230_000 }).expect(201)).body;
+    expect(r.receipts.map((x: { accountId: string; amount: number }) => [x.accountId, x.amount])).toEqual([[cash, 100_000], [bank, 230_000]]);
+    const walkIn = await prisma.customer.findFirstOrThrow({ where: { isWalkIn: true } });
+    const owed = ((await manager.get('/api/receivables').expect(200)).body as { partnerId: string; balance: number }[]).find((x) => x.partnerId === walkIn.id);
+    expect(owed?.balance ?? 0).toBe(0);
+    const lines = await prisma.journalLine.findMany({ where: { entry: { refId: { in: r.receipts.map((x: { id: string }) => x.id) } }, debit: { gt: 0 } } });
+    expect(lines.map((l) => l.debit.toNumber()).sort((a, b) => a - b)).toEqual([100_000, 230_000]);
+  });
+
+  const open = (body: object = {}) => manager.post('/api/retail-shifts', { accountId: cash, openingAmount: 200_000, ...body });
+  const close = (id: string, amount: number, note?: string) => manager.post(`/api/retail-shifts/${id}/close`, { denominations: [{ value: 10_000, count: amount / 10_000 }], note });
+
+  it('ca bán: tiền phải có gồm tiền đầu ca, tiền mặt bán hàng, thu chi khác trong ca; lệch thì phải ghi lý do', async () => {
+    await sale.get('/api/retail-shifts').expect(403);
+    await open({ accountId: bank }).expect(400);
+    // Phiếu có từ trước khi mở ca: huỷ trong ca thì tiền rời ngăn kéo.
+    const before = (await manager.post('/api/cash-vouchers', { kind: 'THU', date: TODAY, category: 'Thu khác', partnerType: 'KHAC', accountId: cash, amount: 40_000, description: 'Trước ca' }).expect(201)).body;
+    const s = (await open().expect(201)).body;
+    expect(s.code).toMatch(/^CA\d{7}$/);
+    await open().expect(409);
+    expect((await manager.get('/api/retail-sales/config').expect(200)).body.openShifts).toMatchObject([{ id: s.id, accountId: cash }]);
+
+    // Không gửi ca: đơn vẫn vào ca đang mở của quỹ tiền mặt. Trả hai cách: chỉ phần tiền mặt vào ngăn kéo. Chuyển khoản hết: theo ca màn quầy gửi.
+    const a = (await sell({ date: TODAY, amount: 110_000, lines: [line(goods, 1)] }).expect(201)).body;
+    await sell({ date: TODAY, amount: 220_000, lines: [line(goods, 2)], shiftId: s.id, second: { accountId: bank, amount: 150_000 } }).expect(201);
+    await sell({ date: TODAY, amount: 110_000, lines: [line(goods, 1)], shiftId: s.id, accountId: bank }).expect(201);
+    expect((await prisma.salesOrder.findUniqueOrThrow({ where: { id: a.order.id } })).retailShiftId).toBe(s.id);
+    await manager.post('/api/cash-vouchers', { kind: 'CHI', date: TODAY, category: 'Chi khác', partnerType: 'KHAC', accountId: cash, amount: 30_000, description: 'Mua nước' }).expect(201);
+    await manager.post('/api/cash-vouchers', { kind: 'THU', date: '2019-03-20', category: 'Thu khác', partnerType: 'KHAC', accountId: cash, amount: 990_000, description: 'Ghi bù ngày cũ' }).expect(201);
+    await manager.post(`/api/cash-vouchers/${before.id}/cancel`, { reason: 'Thu nhầm' }).expect((r) => expect(r.status).toBeLessThan(300));
+
+    const live = (await manager.get(`/api/retail-shifts/${s.id}`).expect(200)).body;
+    expect(live.cash).toEqual({ sales: 180_000, otherIn: 0, otherOut: 70_000, expected: 310_000 });
+    expect(live.orders).toBe(3);
+    expect(Object.fromEntries(live.payments.map((p: { accountId: string; amount: number }) => [p.accountId, p.amount]))).toEqual({ [cash]: 180_000, [bank]: 260_000 });
+
+    expect((await close(s.id, 300_000).expect(400)).body.message).toContain('thiếu');
+    const done = (await close(s.id, 300_000, 'Thối nhầm khách').expect(200)).body;
+    expect(done).toMatchObject({ expectedAmount: 310_000, countedAmount: 300_000, difference: -10_000, note: 'Thối nhầm khách', cash: { expected: 310_000 } });
+    await close(s.id, 310_000).expect(400);
+
+    // Ca đã kết không nhận thêm đơn; không gửi ca thì vẫn bán được, đơn không thuộc ca nào.
+    const orders = await prisma.salesOrder.count();
+    expect((await sell({ date: TODAY, amount: 110_000, lines: [line(goods, 1)], shiftId: s.id }).expect(400)).body.message).toContain('đã kết');
+    expect(await prisma.salesOrder.count()).toBe(orders);
+    const free = (await sell({ date: TODAY, amount: 110_000, lines: [line(goods, 1)] }).expect(201)).body;
+    expect((await prisma.salesOrder.findUniqueOrThrow({ where: { id: free.order.id } })).retailShiftId).toBeNull();
+    expect(await prisma.auditLog.count({ where: { action: { in: ['retail_shift.open', 'retail_shift.close'] } } })).toBe(2);
+  });
+
+  it('đồng thời: hai người cùng mở ca một quỹ thì một ca; bán và kết ca cùng lúc thì ca kết không sót tiền', async () => {
+    const opened = await Promise.all([open(), open()]);
+    expect(opened.map((r) => r.status).sort()).toEqual([201, 409]);
+    const id = opened.find((r) => r.status === 201)!.body.id as string;
+    const [sold, closed] = await Promise.all([
+      sell({ date: TODAY, amount: 110_000, lines: [line(goods, 1)], shiftId: id }), close(id, 200_000, 'Kiểm thử chạy cùng lúc'),
+    ]);
+    expect(closed.status).toBe(200);
+    expect([201, 400]).toContain(sold.status);
+    const inShift = await prisma.salesOrder.count({ where: { retailShiftId: id } });
+    expect(inShift).toBe(sold.status === 201 ? 1 : 0);
+    expect(closed.body.expectedAmount).toBe(200_000 + inShift * 110_000);
+  });
+
   const statuses = (rs: request.Response[]) => rs.map((r) => r.status).sort();
 
   it('đồng thời: hai quầy cùng bán món chỉ còn một cái khi công ty không cho xuất quá tồn, đúng một lần bán thành công', async () => {

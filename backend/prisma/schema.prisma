@@ -210,6 +210,8 @@ model Product {
   baseUnit           String
   measureMode        MeasureMode?
   crossRefCode       String?
+  /// Mã vạch in trên hàng (EAN, UPC, mã tự in), theo ĐVT chính; quét ở quầy bán lẻ và mọi ô tìm hàng.
+  barcode            String?          @unique
   categoryId         String?
   category           ProductCategory? @relation(fields: [categoryId], references: [id])
   defaultWarehouseId String?
@@ -1169,6 +1171,8 @@ model SalesOrder {
   status          SalesOrderStatus @default(CHO_SAN_XUAT)
   saleType        SaleType         @default(TRONG_NUOC)
   isRetail        Boolean          @default(false) // bán lẻ tại quầy: lập, giao và thu tiền trong một lần
+  retailShiftId   String? // ca bán tại quầy đang mở lúc bán
+  retailShift     RetailShift?     @relation(fields: [retailShiftId], references: [id], onDelete: SetNull)
   invoiceBuyer    Json? // người mua ghi trên hoá đơn của đơn bán lẻ (khách lẻ dùng chung một bản ghi); trống = lấy từ khách
   // Xuất khẩu thu bằng ngoại tệ: mã tiền (USD…) và tỷ giá quy đổi ra VND. Số tiền trên đơn vẫn là VND.
   currency        String?
@@ -1205,6 +1209,37 @@ model SalesOrder {
 
   @@index([customerId])
   @@index([orderDate])
+  @@index([retailShiftId])
+}
+
+/**
+ * Ca bán tại quầy: tiền đầu ca, các đơn bán trong ca, tiền đếm lúc kết ca. Mỗi quỹ tiền mặt một ca đang mở (chỉ mục duy nhất một phần
+ * RetailShift_open_account_key trong migration). Các số tiền còn lại chốt lúc kết ca.
+ */
+model RetailShift {
+  id             String      @id @default(uuid())
+  code           String      @unique // CA + seq
+  accountId      String
+  account        CashAccount @relation(fields: [accountId], references: [id])
+  openedAt       DateTime    @default(now())
+  openedById     String
+  openedByName   String
+  openingAmount  Decimal
+  closedAt       DateTime?
+  closedById     String?
+  closedByName   String?
+  salesAmount    Decimal? // tiền mặt bán hàng của ca
+  otherIn        Decimal?
+  otherOut       Decimal?
+  expectedAmount Decimal?
+  countedAmount  Decimal?
+  difference     Decimal? // đếm được − phải có
+  denominations  Json? // [{ value, count }]
+  note           String?
+
+  orders SalesOrder[]
+
+  @@index([openedAt])
 }
 
 /**
@@ -1449,6 +1484,7 @@ model CashAccount {
 
   vouchers          CashVoucher[]
   payNowSalesOrders SalesOrder[]
+  retailShifts      RetailShift[]
   transfersFrom     CashTransfer[]      @relation("TransferFrom")
   transfersTo       CashTransfer[]      @relation("TransferTo")
   counts            CashCount[]

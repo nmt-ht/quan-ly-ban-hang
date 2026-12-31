@@ -53,6 +53,11 @@
         <span class="hint">Mã cũ bên MISA. Dùng để tra cứu và khớp bản ghi khi nhập lại Excel.</span>
       </div>
       <div class="field">
+        <label for="pf-barcode">Mã vạch</label>
+        <input id="pf-barcode" type="text" class="num" maxlength="50" autocomplete="off" formControlName="barcode" (keydown.enter)="$event.preventDefault()" />
+        <span class="hint">Bấm vào ô rồi quét, hoặc gõ tay. Mã tính theo đơn vị tính chính.</span>
+      </div>
+      <div class="field">
         <label for="pf-aliases">Tên gọi khác</label>
         <input id="pf-aliases" type="text" formControlName="aliases" placeholder="VD: khuôn vàng; nẹp 2 phân" />
         <span class="hint">Tên khách quen gọi, cách nhau bằng dấu chấm phẩy. Ô tìm hàng tìm được theo các tên này.</span>

@@ -9,15 +9,13 @@ import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { DataTableColumn, DataTableComponent } from '../../shared/data-table/data-table.component';
 import { formatVnd } from '../../shared/format.util';
 import { formatDay, isoDay } from '../../shared/period';
+import { CASH_NOTES as NOTES } from '../../shared/cash-notes';
 import { CashOpsService } from './cash-ops.service';
 import { DateInputDirective } from '../../shared/date-input/date-input.directive';
 import { MoneyInputDirective } from '../../shared/money-input.directive';
 import { ConfirmService } from '../../shared/confirm/confirm.service';
 import { newestFirst } from '../../shared/column-sort';
 import { ToastService } from '../../core/services/toast.service';
-
-/** Mệnh giá tiền Việt Nam đang lưu hành, từ cao xuống thấp. */
-const NOTES = [500_000, 200_000, 100_000, 50_000, 20_000, 10_000, 5_000, 2_000, 1_000, 500];
 
 interface SettleForm { id: string; kind: CountSettlementKind; date: string; amount: number | null; personName: string; note: string }
 

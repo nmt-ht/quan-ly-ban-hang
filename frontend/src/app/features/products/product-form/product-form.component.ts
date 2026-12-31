@@ -53,6 +53,7 @@ export class ProductFormComponent implements HasUnsavedChanges {
     type: ['VAT_TU', Validators.required],
     baseUnit: ['', Validators.required],
     crossRefCode: [''],
+    barcode: [''],
     aliases: [''],
     stockAccount: [''],
     taxGroup: [''],
@@ -143,6 +144,7 @@ export class ProductFormComponent implements HasUnsavedChanges {
       this.form.patchValue({
         ...p,
         crossRefCode: p.crossRefCode ?? '',
+        barcode: p.barcode ?? '',
         aliases: (p.aliases ?? []).join('; '),
         stockAccount: p.stockAccount ?? '',
         taxGroup: p.taxGroup ?? '',
@@ -286,6 +288,7 @@ export class ProductFormComponent implements HasUnsavedChanges {
       baseUnit: v.baseUnit!,
       measureMode: type === 'THANH_PHAM' ? (v.measureMode ?? undefined) : undefined,
       crossRefCode: v.crossRefCode || undefined,
+      barcode: v.barcode?.trim() || null,
       aliases: splitAliases(v.aliases ?? ''),
       ...(type !== 'DICH_VU' && { trackMode: v.trackMode ?? 'KHONG', ...(this.canSetAccount && { stockAccount: v.stockAccount || null }) }),
       taxGroup: (v.taxGroup || null) as TaxGroupKey | null,

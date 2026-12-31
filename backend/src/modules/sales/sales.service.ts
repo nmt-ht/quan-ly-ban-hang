@@ -107,6 +107,12 @@ export interface DeliveryInput {
   items: { lineIndex: number; quantity: number; warehouseId?: string }[];
 }
 
+/** Thu tiền ngay vào hai quỹ: phần `amount` vào quỹ thứ hai này, phần còn lại vào quỹ của đơn (payNowAccountId). */
+export interface PaySplit {
+  accountId: string;
+  amount: number;
+}
+
 const ORDER_INCLUDE = {
   lines: { orderBy: { sortOrder: 'asc' } },
   tags: { select: { tagId: true } },
@@ -531,7 +537,7 @@ export class SalesService {
   }
 
   /** Giao hàng trong transaction của người gọi (bán lẻ: lập đơn rồi giao ngay). */
-  async deliverIn(tx: Tx, id: string, input: DeliveryInput, user: AuthUser) {
+  async deliverIn(tx: Tx, id: string, input: DeliveryInput, user: AuthUser, split?: PaySplit) {
     const o = await this.lockedFor(tx, id, user);
     if (!canDeliver(this.state(o))) throw new BadRequestException('Đơn này không ở trạng thái giao hàng được.');
     await assertOpenPeriod(tx, input.date, 'Giao hàng');
@@ -592,7 +598,7 @@ export class SalesService {
         }) },
       },
     });
-    const { receipts } = await this.syncPayNow(tx, o, delta, input.date, user, { deliveryId: delivery.id });
+    const { receipts } = await this.syncPayNow(tx, o, delta, input.date, user, { deliveryId: delivery.id, split });
 
     // Kế toán: ghi doanh thu + VAT + giá vốn cho đợt giao (nếu sổ cái đã bật)
     if (await this.ledger.isLedgerActive(tx, input.date)) {
@@ -652,31 +658,15 @@ export class SalesService {
    */
   async syncPayNow(
     tx: Tx, o: { id: string; code: string; customerId: string; payNowAccountId: string | null; status: SalesOrderStatus },
-    delta: number, date: string, user: AuthUser, link: { deliveryId?: string; removedDeliveryIds?: string[] } = {},
+    delta: number, date: string, user: AuthUser, link: { deliveryId?: string; removedDeliveryIds?: string[]; split?: PaySplit } = {},
   ) {
     const out = { receipts: [] as ReturnType<typeof cashToApi>[], cancelled: [] as string[] };
     if (!o.payNowAccountId || o.status === 'HUY' || !delta) return out;
     await assertOpenPeriod(tx, date, 'Phiếu thu tiền ngay');
     if (delta > 0) {
-      const payTo = await tx.cashAccount.findUnique({ where: { id: o.payNowAccountId }, select: { name: true, currency: true } });
-      if (payTo?.currency) throw new BadRequestException(`${payTo.name} là quỹ ${payTo.currency}, không thu tiền ngay bằng VND được. Chọn quỹ VND hoặc thu ở Kế toán › Ngoại tệ.`);
-      const description = `Thu tiền ngay đơn ${o.code}`;
-      const v = await tx.cashVoucher.create({
-        data: {
-          code: await this.sequences.nextCode('PT', tx), date: fromDay(date)!, kind: 'THU', category: 'Thu tiền khách hàng',
-          partnerType: 'KHACH_HANG', customerId: o.customerId, accountId: o.payNowAccountId, amount: delta, settledAmount: delta,
-          salesOrderId: o.id, salesOrderDeliveryId: link.deliveryId ?? null,
-          description, createdById: user.id, allocations: { create: [{ ref: o.code, amount: delta }] },
-        },
-        include: CASH_INCLUDE,
-      });
-      const account = await tx.cashAccount.findUnique({ where: { id: o.payNowAccountId }, select: { name: true } });
-      await this.audit.log(tx, {
-        action: 'cash_voucher.create', entityType: 'CashVoucher', entityId: v.id, entityCode: v.code,
-        summary: `Tự lập phiếu thu ${v.code}: ${vnd(delta)} · ${description} · ${account?.name ?? ''}`, related: [o.code],
-      });
-      await this.ledger.postCashVoucher(tx, v.id, user.id); // bút toán thu tiền ngay
-      return { ...out, receipts: [cashToApi(v)] };
+      const parts = link.split ? [{ accountId: o.payNowAccountId, amount: delta - link.split.amount }, link.split] : [{ accountId: o.payNowAccountId, amount: delta }];
+      for (const p of parts) out.receipts.push(await this.payNowReceipt(tx, o, p, date, user, link.deliveryId));
+      return out;
     }
     const removed = link.removedDeliveryIds ?? [];
     const own = removed.length
@@ -702,6 +692,30 @@ export class SalesService {
       left -= amount;
     }
     return out;
+  }
+
+  /** Một phiếu thu tự lập của "Thu tiền ngay", đối trừ thẳng vào đơn, kèm bút toán. */
+  private async payNowReceipt(
+    tx: Tx, o: { id: string; code: string; customerId: string }, pay: PaySplit, date: string, user: AuthUser, deliveryId?: string,
+  ) {
+    const payTo = await tx.cashAccount.findUnique({ where: { id: pay.accountId }, select: { name: true, currency: true } });
+    if (payTo?.currency) throw new BadRequestException(`${payTo.name} là quỹ ${payTo.currency}, không thu tiền ngay bằng VND được. Chọn quỹ VND hoặc thu ở Kế toán › Ngoại tệ.`);
+    const description = `Thu tiền ngay đơn ${o.code}`;
+    const v = await tx.cashVoucher.create({
+      data: {
+        code: await this.sequences.nextCode('PT', tx), date: fromDay(date)!, kind: 'THU', category: 'Thu tiền khách hàng',
+        partnerType: 'KHACH_HANG', customerId: o.customerId, accountId: pay.accountId, amount: pay.amount, settledAmount: pay.amount,
+        salesOrderId: o.id, salesOrderDeliveryId: deliveryId ?? null,
+        description, createdById: user.id, allocations: { create: [{ ref: o.code, amount: pay.amount }] },
+      },
+      include: CASH_INCLUDE,
+    });
+    await this.audit.log(tx, {
+      action: 'cash_voucher.create', entityType: 'CashVoucher', entityId: v.id, entityCode: v.code,
+      summary: `Tự lập phiếu thu ${v.code}: ${vnd(pay.amount)} · ${description} · ${payTo?.name ?? ''}`, related: [o.code],
+    });
+    await this.ledger.postCashVoucher(tx, v.id, user.id); // bút toán thu tiền ngay
+    return cashToApi(v);
   }
 
   // ---------- lệnh sản xuất ----------

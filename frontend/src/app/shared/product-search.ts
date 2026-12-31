@@ -3,7 +3,7 @@
 import { Product } from '../core/models/domain.models';
 import { foldVi } from './format.util';
 
-type Searchable = Pick<Product, 'code' | 'name' | 'crossRefCode' | 'aliases'>;
+type Searchable = Pick<Product, 'code' | 'name' | 'crossRefCode' | 'barcode' | 'aliases'>;
 interface Entry { codes: string[]; names: string[]; hay: string; compact: string; words: string[] }
 
 /** "khuôn vàng; nẹp 2 phân" → từng tên, bỏ chỗ trống và tên lặp. */
@@ -26,7 +26,7 @@ const cache = new WeakMap<object, Entry>();
 function entryOf(p: Searchable): Entry {
   let e = cache.get(p);
   if (!e) {
-    const codes = [p.code, p.crossRefCode ?? ''].map(searchText).filter(Boolean);
+    const codes = [p.code, p.crossRefCode ?? '', p.barcode ?? ''].map(searchText).filter(Boolean);
     const names = [p.name, ...(p.aliases ?? [])].map(searchText).filter(Boolean);
     const hay = [...codes, ...names].join(' | ');
     e = { codes, names, hay, compact: hay.replace(/ /g, ''), words: [...new Set(hay.split(/[ |]+/).filter(Boolean))] };

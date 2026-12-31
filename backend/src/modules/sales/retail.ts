@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsNumber, IsOptional, IsPositive, Max, Min, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsInt, IsNumber, IsOptional, IsPositive, Max, Min, ValidateNested } from 'class-validator';
 import { Prisma } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
@@ -13,6 +13,7 @@ import { SequenceService } from '../../prisma/sequence.service.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { Buyer, buyerLabel, isLive, retailBuyerIssue, storedBuyer } from '../einvoice/einvoice.rules.js';
+import { RetailShiftsService } from './retail-shifts.js';
 import { SalesService } from './sales.service.js';
 
 type Tx = Prisma.TransactionClient;
@@ -53,10 +54,20 @@ function checkedBuyer(dto: RetailBuyerDto): Buyer {
   return b!;
 }
 
+/** Phần khách trả vào quỹ thứ hai: ví dụ một ít tiền mặt, còn lại chuyển khoản. */
+export class SecondPaymentDto {
+  @Text(60) accountId!: string;
+  @IsInt() @IsPositive({ message: 'Số tiền trả bằng cách thứ hai phải lớn hơn 0' }) amount!: number;
+}
+
 export class RetailSaleDto {
   @Text(60) warehouseId!: string;
   /** Quỹ nhận tiền (tiền mặt tại quầy, hoặc tài khoản ngân hàng khi khách chuyển khoản). */
   @Text(60) accountId!: string;
+  /** Khách trả hai cách: phần này vào quỹ thứ hai, phần còn lại vào `accountId`. */
+  @IsOptional() @ValidateNested() @Type(() => SecondPaymentDto) second?: SecondPaymentDto;
+  /** Ca đang mở của quầy; trống = ca đang mở của quỹ tiền mặt nhận tiền, nếu có. */
+  @OptionalText(60) shiftId?: string;
   @IsOptional() @IsNumber() @Min(0) discountAmount?: number;
   /** Tổng tiền màn hình đã báo khách: máy chủ tính lại, lệch (giá vừa đổi) thì từ chối thay vì thu sai. */
   @IsNumber() @Min(0) amount!: number;
@@ -79,6 +90,7 @@ export class RetailService {
     private readonly sequences: SequenceService,
     private readonly audit: AuditService,
     private readonly sales: SalesService,
+    private readonly shifts: RetailShiftsService,
   ) {}
 
   /** Khách lẻ dùng chung; tạo khi chưa có (mỗi doanh nghiệp một dòng, chỉ mục duy nhất giữ việc này). */
@@ -98,7 +110,7 @@ export class RetailService {
 
   async config() {
     const customer = await this.walkIn();
-    const [list, warehouses, accounts] = await Promise.all([
+    const [list, warehouses, accounts, openShifts] = await Promise.all([
       customer.priceListId
         ? this.prisma.priceList.findUnique({ where: { id: customer.priceListId }, select: { isActive: true, items: { select: { productId: true, unitName: true, price: true } } } })
         : null,
@@ -109,10 +121,11 @@ export class RetailService {
         select: { id: true, name: true, type: true, isDefault: true, bankName: true, bankBin: true, accountNumber: true, accountHolder: true },
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       }),
+      this.shifts.openShifts(),
     ]);
     // Bảng giá riêng của khách lẻ (nếu gán): màn quầy tính giá giống máy chủ mà không cần quyền xem bảng giá.
     const priceItems = list?.isActive ? list.items.map((x) => ({ productId: x.productId, unitName: x.unitName, price: x.price.toNumber() })) : [];
-    return { customer, priceItems, warehouses, accounts };
+    return { customer, priceItems, warehouses, accounts, openShifts };
   }
 
   async sell(dto: RetailSaleDto, user: AuthUser) {
@@ -120,12 +133,15 @@ export class RetailService {
     const date = dto.date ?? vnDay();
     const buyer = dto.buyer ? checkedBuyer(dto.buyer) : null;
     return this.prisma.$transaction(async (tx) => {
-      const [warehouse, account] = await Promise.all([
-        tx.warehouse.findUnique({ where: { id: dto.warehouseId }, select: { isActive: true } }),
-        tx.cashAccount.findUnique({ where: { id: dto.accountId }, select: { isActive: true } }),
-      ]);
+      const second = dto.second;
+      if (second && second.accountId === dto.accountId) throw new BadRequestException('Hai cách trả phải vào hai quỹ khác nhau.');
+      if (second && !(second.amount < dto.amount)) throw new BadRequestException('Phần trả bằng cách thứ hai phải nhỏ hơn tổng tiền.');
+      const accountIds = [dto.accountId, ...(second ? [second.accountId] : [])];
+      const warehouse = await tx.warehouse.findUnique({ where: { id: dto.warehouseId }, select: { isActive: true } });
+      const accounts = await tx.cashAccount.findMany({ where: { id: { in: accountIds }, isActive: true }, select: { id: true, type: true } });
       if (!warehouse?.isActive) throw new BadRequestException('Kho bán không tồn tại hoặc đã ngừng dùng.');
-      if (!account?.isActive) throw new BadRequestException('Quỹ nhận tiền không tồn tại hoặc đã ngừng dùng.');
+      if (accounts.length !== accountIds.length) throw new BadRequestException('Quỹ nhận tiền không tồn tại hoặc đã ngừng dùng.');
+      const retailShiftId = await this.shifts.attach(tx, dto.shiftId, accounts.filter((a) => a.type === 'TIEN_MAT').map((a) => a.id));
       const customer = await this.walkIn(tx);
 
       const order = await this.sales.createIn(tx, {
@@ -136,10 +152,12 @@ export class RetailService {
       if (order.totalOrder !== dto.amount) {
         throw new BadRequestException(`Tổng tiền tính lại là ${vnd(order.totalOrder)}, khác số trên màn hình ${vnd(dto.amount)} — tải lại giá rồi thanh toán lại.`);
       }
-      if (buyer) await tx.salesOrder.update({ where: { id: order.id }, data: { invoiceBuyer: buyer as unknown as Prisma.InputJsonValue } });
+      if (buyer || retailShiftId) {
+        await tx.salesOrder.update({ where: { id: order.id }, data: { retailShiftId, ...(buyer && { invoiceBuyer: buyer as unknown as Prisma.InputJsonValue }) } });
+      }
 
       const items = order.lines.map((l, lineIndex) => ({ lineIndex, quantity: l.quantity.toNumber(), warehouseId: dto.warehouseId }));
-      return this.sales.deliverIn(tx, order.id, { date, items }, user);
+      return this.sales.deliverIn(tx, order.id, { date, items }, user, second);
     });
   }
 
