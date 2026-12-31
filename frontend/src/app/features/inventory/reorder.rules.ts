@@ -75,4 +75,6 @@ export function reorderLines(d: ReorderInput): ReorderLine[] {
 /** What /mua-hang/them reads from history.state to start a đơn nhập with these lines. */
 export interface ReorderDraft {
   reorder: { productId: string; quantity: number }[];
+  /** 'production': từ màn Nhu cầu vật tư; bỏ trống: từ gợi ý theo tồn tối thiểu. */
+  reorderSource?: 'production';
 }

@@ -48,6 +48,7 @@ export const routes: Routes = [
       { path: 'san-xuat', loadComponent: () => import('./features/production-orders/production-orders.component').then((m) => m.ProductionOrdersComponent) },
       { path: 'san-xuat/cong-doan', loadComponent: () => import('./features/production-orders/production-board.component').then((m) => m.ProductionBoardComponent) },
       { path: 'san-xuat/lich', loadComponent: () => import('./features/production-orders/production-schedule.component').then((m) => m.ProductionScheduleComponent) },
+      { path: 'san-xuat/vat-tu', loadComponent: () => import('./features/production-orders/material-needs.component').then((m) => m.MaterialNeedsComponent) },
       { path: 'san-xuat/quy-trinh', loadComponent: () => import('./features/production-orders/production-routings.component').then((m) => m.ProductionRoutingsComponent) },
       { path: 'san-xuat/:id', loadComponent: () => import('./features/production-orders/production-order-detail/production-order-detail.component').then((m) => m.ProductionOrderDetailComponent) },
 

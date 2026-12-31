@@ -185,6 +185,8 @@ export interface Supplier {
   address?: string;
   /** Số ngày được nợ: hạn thanh toán = ngày nhập kho + số ngày này (0 = trả ngay). */
   creditDays: number;
+  /** Số ngày từ lúc đặt đến lúc hàng về; để tính ngày phải đặt vật tư. */
+  leadDays?: number;
   note?: string;
   isActive: boolean;
   createdAt?: string;
@@ -233,6 +235,7 @@ export interface PurchaseOrder {
   receivedDate?: string;
   note?: string;
   sentDate?: string; // ngày gửi NCC
+  expectedDate?: string; // ngày NCC hẹn giao
   cancelReason?: string;
   updatedAt?: string;
   /** Trả lại hàng mua TLM… of this đơn (huỷ ones included). */

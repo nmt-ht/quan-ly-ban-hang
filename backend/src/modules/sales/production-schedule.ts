@@ -8,6 +8,8 @@ import { AuditService } from '../../audit/audit.service.js';
 import { OptionalText, Text } from '../../common/dto.js';
 import { fromDay, toDay, vnDay } from '../../common/text.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { allocate, type MaterialDemand } from './material-needs.rules.js';
+import { linesNeedingLsx, round4 } from './sales-order.rules.js';
 import { HORIZON, byPriority, planJobs, remainingOf, teamKey, workingDays, type PlanJob } from './production-schedule.rules.js';
 
 const DEFAULT_WORKDAYS = [1, 2, 3, 4, 5, 6];
@@ -94,7 +96,7 @@ export class ProductionScheduleService {
   }
 
   async schedule() {
-    const { rows, jobs, days, capacity, teams } = await this.load();
+    const { rows, jobs, days, capacity, teams, materials, products } = await this.load();
     const plan = planJobs(jobs, capacity, days);
     const planned = new Map(plan.jobs.map((p) => [p.id, p]));
     const shown = days.slice(0, BOARD_DAYS);
@@ -111,9 +113,15 @@ export class ProductionScheduleService {
         }),
       };
     });
+    // Lệnh đang làm đã xuất vật tư lúc bắt đầu nên không còn trong danh sách.
+    const materialOf = (id: string) => {
+      const m = materials.find((r) => r.id === id);
+      return m && { status: m.status, ready: m.ready, missing: m.lines.filter((l) => l.short > 0 || l.undated > 0).map((l) => ({ code: products.get(l.productId)!.code, name: products.get(l.productId)!.name, unit: products.get(l.productId)!.baseUnit, short: l.short, undated: l.undated })) };
+    };
     const info = (x: (typeof rows)[number]) => ({
       id: x.id, code: x.code, status: x.status, urgent: x.urgent, productName: x.product.name, unit: x.product.baseUnit, quantity: x.quantity.toNumber(),
       customerName: x.sourceOrder.customer.name, neededByDate: toDay(x.sourceOrder.neededByDate),
+      material: materialOf(x.id),
     });
     return {
       today: vnDay(), days: shown, teams: teamRows,
@@ -139,7 +147,7 @@ export class ProductionScheduleService {
     const pick = (l: typeof before) => { const p = l.find((x) => x.id === 'new')!; return { finish: p.finish, gaps: p.gaps, heldBy: p.heldBy, steps: p.steps.map((s) => ({ ...s, hours: round1(s.hours) })) }; };
     const was = new Map(before.map((p) => [p.id, p]));
     return {
-      productName: product.name, unit: product.baseUnit, quantity, openOrders: jobs.length, withoutSteps: rows.length - jobs.length,
+      productName: product.name, unit: product.baseUnit, quantity, openOrders: jobs.length, withoutSteps: rows.filter((x) => !x.steps.length).length,
       normal: pick(before),
       urgent: {
         ...pick(after),
@@ -152,8 +160,12 @@ export class ProductionScheduleService {
     };
   }
 
-  private async load() {
-    const [rows, teams, cal, holidays] = await Promise.all([
+  /**
+   * Lệnh đang mở, năng lực, và vật tư chia cho từng lệnh chưa bắt đầu theo thứ tự ưu tiên. `withOrders`: tính thêm các dòng thành phẩm của đơn bán
+   * chưa lập lệnh như thể đã lập, theo định mức và quy trình hiện tại.
+   */
+  async load(withOrders = false) {
+    const [rows, teams, cal, holidays, waiting] = await Promise.all([
       this.prisma.productionOrder.findMany({
         where: { status: { in: ['NHAP', 'DANG_SAN_XUAT'] } }, orderBy: { code: 'asc' },
         include: {
@@ -165,8 +177,14 @@ export class ProductionScheduleService {
       this.prisma.productionTeam.findMany({ orderBy: { name: 'asc' } }),
       this.prisma.workshopCalendar.findUnique({ where: { id: 1 } }),
       this.prisma.workshopHoliday.findMany(),
+      withOrders
+        ? this.prisma.salesOrder.findMany({
+            where: { status: { in: ['CHO_SAN_XUAT', 'DANG_SAN_XUAT'] }, closedDate: null }, orderBy: { code: 'asc' },
+            include: { customer: { select: { name: true } }, lines: { orderBy: { sortOrder: 'asc' }, include: { product: { select: { name: true, type: true, steps: { orderBy: { sortOrder: 'asc' } } } } } }, productionOrders: { select: { productId: true, status: true } } },
+          })
+        : [],
     ]);
-    const jobs = rows.filter((x) => x.steps.length).map((x): PlanJob => {
+    const orderJobs = rows.map((x): PlanJob => {
       const quantity = x.quantity.toNumber();
       const left = remainingOf(quantity, x.steps.map((s) => ({ done: s.entries.reduce((n, e) => n + e.quantity.toNumber(), 0), scrap: s.entries.reduce((n, e) => n + e.scrap.toNumber(), 0) })));
       // Lệnh lập trước khi có định mức: lấy phút công của công đoạn cùng tên trong quy trình hiện tại.
@@ -176,8 +194,58 @@ export class ProductionScheduleService {
         steps: x.steps.map((s, i) => ({ name: s.name, team: s.team, remaining: left[i], minutes: s.minutes.toNumber() || (routed.get(s.name) ?? 0), days: s.days })),
       };
     });
+    // Dòng bán chưa có lệnh: việc tạm, chỉ để tính vật tư và chỗ trong lịch.
+    const pending = waiting.flatMap((o) => linesNeedingLsx(
+      { status: o.status, receivedValue: 0, lines: o.lines.map((l) => ({ productId: l.productId, receivedQuantity: l.receivedQuantity.toNumber() })) }, o.productionOrders, (id) => o.lines.some((l) => l.productId === id && l.product.type === 'THANH_PHAM'),
+    ).map((i) => {
+      const l = o.lines[i], quantity = round4(l.quantity.toNumber() * l.ratioToBase.toNumber());
+      return {
+        orderId: o.id, productId: l.productId, productName: l.product.name, customerName: o.customer.name,
+        job: { id: l.id, code: o.code, quantity, urgent: false, needed: toDay(o.neededByDate), steps: l.product.steps.map((s) => ({ name: s.name, team: s.team, remaining: quantity, minutes: s.minutes.toNumber(), days: s.days })) } satisfies PlanJob,
+      };
+    }));
+
+    // Lệnh đã bắt đầu thì vật tư đã xuất kho; chỉ lệnh Nháp và dòng chưa lập lệnh còn cần.
+    const drafts = rows.flatMap((x, i) => (x.status === 'NHAP' ? [{ job: orderJobs[i], productId: x.productId, snapshot: x.bomSnapshot }] : []));
+    const needing = [...drafts, ...pending.map((p) => ({ job: p.job, productId: p.productId, snapshot: null }))].sort((a, b) => byPriority(a.job, b.job));
+    const boms = await this.prisma.bomLine.findMany({ where: { finishedProductId: { in: [...new Set(needing.map((n) => n.productId))] } } });
+    const bomOf = (n: (typeof needing)[number]) => {
+      const snap = Array.isArray(n.snapshot) ? (n.snapshot as { componentId: string; quantityPerUnit: number }[]) : [];
+      return snap.length ? snap.map((b) => ({ id: b.componentId, per: Number(b.quantityPerUnit) })) : boms.filter((b) => b.finishedProductId === n.productId).map((b) => ({ id: b.componentId, per: b.quantityPerUnit.toNumber() }));
+    };
+    const parts = needing.map((n) => ({ id: n.job.id, quantity: n.job.quantity, bom: bomOf(n) }));
+    const ids = [...new Set(parts.flatMap((p) => p.bom.map((b) => b.id)))];
+    const [components, levels, buying] = await Promise.all([
+      this.prisma.product.findMany({ where: { id: { in: ids }, type: { not: 'DICH_VU' } }, select: { id: true, code: true, name: true, type: true, baseUnit: true, minStock: true, defaultWarehouseId: true } }),
+      this.prisma.stockLevel.findMany({ where: { productId: { in: ids } } }),
+      this.prisma.purchaseOrderLine.findMany({
+        where: { productId: { in: ids }, order: { status: { in: ['NHAP', 'DA_GUI_NCC', 'NHAN_MOT_PHAN'] } } },
+        select: { productId: true, quantity: true, receivedQuantity: true, ratioToBase: true, order: { select: { id: true, code: true, status: true, expectedDate: true } } },
+      }),
+    ]);
+    const products = new Map(components.map((p) => [p.id, p]));
+    const demands = parts.map((p): MaterialDemand => {
+      const needs = new Map<string, number>();
+      for (const b of p.bom) if (products.has(b.id) && b.per > 0) needs.set(b.id, round4((needs.get(b.id) ?? 0) + b.per * p.quantity));
+      return { id: p.id, needs };
+    });
+    const today = vnDay();
+    const incoming = buying.map((l) => {
+      const expected = toDay(l.order.expectedDate);
+      return {
+        productId: l.productId, quantity: round4(Math.max(0, l.quantity.toNumber() - l.receivedQuantity.toNumber()) * l.ratioToBase.toNumber()),
+        orderId: l.order.id, code: l.order.code, draft: l.order.status === 'NHAP', expectedDate: expected,
+        // Đơn nháp chưa gửi hoặc đã quá hẹn mà chưa về: không dựa vào ngày đó được.
+        date: l.order.status !== 'NHAP' && expected && expected >= today ? expected : null,
+      };
+    }).filter((i) => i.quantity > 0);
+    const stock = new Map<string, number>();
+    for (const l of levels) stock.set(l.productId, round4((stock.get(l.productId) ?? 0) + l.quantity.toNumber()));
+    const materials = allocate(demands, stock, incoming);
+    const ready = new Map(materials.map((m) => [m.id, m.ready]));
+    const jobs = [...orderJobs, ...pending.map((p) => p.job)].filter((j) => j.steps.length).map((j): PlanJob => ({ ...j, notBefore: ready.get(j.id) ?? null }));
     return {
-      rows, jobs, teams, capacity: new Map(teams.map((t) => [teamKey(t.name), t.workers * t.hours.toNumber()])),
+      rows, pending, materials, products, levels, stock, incoming, jobs, teams, capacity: new Map(teams.map((t) => [teamKey(t.name), t.workers * t.hours.toNumber()])),
       days: workingDays(vnDay(), HORIZON, { workdays: cal?.workdays ?? DEFAULT_WORKDAYS, holidays: new Set(holidays.map((h) => toDay(h.date)!)) }),
     };
   }

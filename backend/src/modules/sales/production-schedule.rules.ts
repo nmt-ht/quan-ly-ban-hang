@@ -10,7 +10,8 @@ export interface PlanStep {
   /** Số ngày dự kiến cho cả lệnh, dùng khi không có phút công hoặc tổ chưa khai năng lực. */
   days: number;
 }
-export interface PlanJob { id: string; quantity: number; urgent: boolean; needed: string | null; code: string; steps: PlanStep[] }
+/** `notBefore`: chưa đủ vật tư trước ngày này nên chưa bắt đầu được. */
+export interface PlanJob { id: string; quantity: number; urgent: boolean; needed: string | null; code: string; steps: PlanStep[]; notBefore?: string | null }
 export interface PlanCalendar { workdays: number[]; holidays: Set<string> }
 
 export interface PlannedStep { name: string; team: string | null; start: string; end: string; hours: number; waitDays: number }
@@ -62,10 +63,12 @@ export function planJobs(jobs: PlanJob[], capacity: Map<string, number>, days: s
   const used = new Map<string, number[]>();
   const slots: TeamSlot[] = [];
   const planned = [...jobs].sort(byPriority).map((job): PlannedJob => {
-    let pos = 0, last = 0, beyond = false;
+    const from = job.notBefore ? days.findIndex((d) => d >= job.notBefore!) : 0;
+    let pos = Math.max(0, from), last = pos, beyond = from < 0;
     const steps: PlannedStep[] = [], gaps = new Set<string>();
     let held: PlannedJob['heldBy'] = null;
     for (const s of job.steps) {
+      if (beyond) break;
       if (s.remaining <= EPS) continue;
       const key = teamKey(s.team), cap = capacity.get(key) ?? 0, hours = (s.remaining * s.minutes) / 60;
       const ready = Math.floor(pos + EPS);

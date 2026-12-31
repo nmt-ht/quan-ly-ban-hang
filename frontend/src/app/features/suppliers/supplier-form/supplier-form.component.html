@@ -74,6 +74,15 @@
             </span>
           }
         </div>
+        <div class="field">
+          <label for="sf-lead">Số ngày giao hàng <span class="required-mark">*</span></label>
+          <input id="sf-lead" type="number" min="0" max="365" step="1" formControlName="leadDays" class="num" />
+          @if (showError('leadDays')) {
+            <span class="hint text-danger">Nhập số ngày từ 0 đến 365.</span>
+          } @else {
+            <span class="hint">Từ lúc đặt đến lúc hàng về, để tính ngày phải đặt vật tư.</span>
+          }
+        </div>
         <div class="field span-2">
           <label for="sf-address">Địa chỉ</label>
           <input id="sf-address" type="text" formControlName="address" placeholder="Số nhà, ngõ, đường, phường/xã, tỉnh/TP" autocomplete="street-address" />

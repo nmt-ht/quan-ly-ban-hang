@@ -9,6 +9,8 @@ import { onDemand, pageQuery } from '../../core/api/on-demand';
 export interface OrderDraft {
   supplierId: string;
   date: string;
+  /** Ngày nhà cung cấp hẹn giao. */
+  expectedDate?: string;
   note?: string;
   /** Hợp đồng mua mà đơn này thực hiện (bỏ trống = không gắn). */
   contractId?: string;
@@ -97,6 +99,11 @@ export class PurchaseOrderService {
     if (!canEdit(o.status)) throw new Error('Chỉ sửa được đơn ở trạng thái Nháp.');
     // updatedAt: the server refuses the save if someone else changed the order since it was loaded.
     return this.keep(await this.api.put<PurchaseOrder>(`/purchase-orders/${id}`, { ...d, updatedAt: o.updatedAt }));
+  }
+
+  /** Hẹn hoặc dời ngày giao, cả khi đơn đã gửi. */
+  async setExpectedDate(id: string, date: string): Promise<void> {
+    this.keep(await this.api.put<PurchaseOrder>(`/purchase-orders/${id}/expected-date`, { date: date || undefined }));
   }
 
   async send(id: string): Promise<void> {

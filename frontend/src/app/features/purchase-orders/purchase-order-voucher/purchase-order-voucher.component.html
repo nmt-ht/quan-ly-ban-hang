@@ -50,6 +50,16 @@
             <p class="field-value num">{{ day(date()) }}</p>
           }
         </div>
+        <div class="field">
+          <label for="v-expected">Ngày hẹn giao</label>
+          @if (editable() || canSetExpected()) {
+            <input id="v-expected" appDate [ngModel]="expectedDate()" (ngModelChange)="expectedDate.set($event)" />
+            @if (!editable() && expectedDate() !== (order()?.expectedDate ?? '')) { <button type="button" class="btn btn-sm" [disabled]="busy()" (click)="saveExpected()">Lưu ngày hẹn</button> }
+            @if (expectedLate()) { <span class="hint text-danger">Đã quá ngày hẹn mà chưa nhận đủ hàng.</span> }
+          } @else {
+            <p class="field-value num">{{ order()?.expectedDate ? day(order()!.expectedDate!) : '—' }}</p>
+          }
+        </div>
 
         <div class="field">
           <span class="field-label">Mã số thuế</span>

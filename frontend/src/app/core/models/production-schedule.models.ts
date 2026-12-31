@@ -1,9 +1,13 @@
+import { MaterialStatus } from './material-needs.models';
+
 /** Lịch sản xuất theo năng lực tổ. API bỏ các giá trị null: `finish` vắng = quá tầm xếp lịch (hơn hai năm). */
 export interface PlannedStep { name: string; team?: string; start: string; end: string; hours: number; waitDays: number }
 export interface PlanResult { finish?: string; gaps: string[]; heldBy?: { team: string; days: number }; steps: PlannedStep[] }
 
 export interface ScheduleOrderInfo {
   id: string; code: string; status: 'NHAP' | 'DANG_SAN_XUAT'; urgent: boolean; productName: string; unit: string; quantity: number; customerName: string; neededByDate?: string;
+  /** Vắng = lệnh đang làm, vật tư đã xuất. */
+  material?: { status: MaterialStatus; ready?: string; missing: { code: string; name: string; unit: string; short: number; undated: number }[] };
 }
 export interface ScheduledOrder extends ScheduleOrderInfo, PlanResult { late: boolean }
 export interface TeamDay { hours: number; jobs: { orderId: string; code: string; productName: string; step: string; hours: number }[] }

@@ -59,6 +59,7 @@
                 </dd>
               </div>
               <div><dt>Số ngày được nợ</dt><dd>{{ creditLabel(s.creditDays) }}</dd></div>
+              <div><dt>Số ngày giao hàng</dt><dd>{{ s.leadDays ? s.leadDays + ' ngày' : 'Chưa khai' }}</dd></div>
               <div><dt>Số đơn mua hàng đã lập</dt><dd class="num">{{ stats().orderCount }}</dd></div>
               <div><dt>Địa chỉ</dt><dd>{{ s.address || '—' }}</dd></div>
               <div><dt>Ghi chú</dt><dd>{{ s.note || '—' }}</dd></div>

@@ -35,6 +35,8 @@ export interface OrderInput {
   supplierId: string;
   date: string; // YYYY-MM-DD
   note?: string;
+  /** Ngày nhà cung cấp hẹn giao. */
+  expectedDate?: string;
   /** Hợp đồng mua mà đơn này thực hiện; phải của đúng nhà cung cấp và còn đang thực hiện. */
   contractId?: string;
   /** Mua bằng ngoại tệ: mã tiền và tỷ giá; cùng có hoặc cùng không. */
@@ -69,7 +71,7 @@ const numbers = (l: Row['lines'][number]): LineNumbers => ({
 });
 
 /** The frontend's PurchaseOrder: day-only dates, creator e-mail, totals derived from the lines. */
-export function orderToApi({ lines, createdBy, createdById: _c, date, sentDate, receivedDate, returns, receipts, ...o }: Row) {
+export function orderToApi({ lines, createdBy, createdById: _c, date, sentDate, expectedDate, receivedDate, returns, receipts, ...o }: Row) {
   const nums = lines.map(numbers);
   return {
     ...o,
@@ -80,6 +82,7 @@ export function orderToApi({ lines, createdBy, createdById: _c, date, sentDate, 
     })),
     date: toDay(date)!,
     sentDate: toDay(sentDate),
+    expectedDate: toDay(expectedDate),
     receivedDate: toDay(receivedDate),
     createdBy: createdBy.email,
     totalValue: totalValueOf(nums),
@@ -89,6 +92,12 @@ export function orderToApi({ lines, createdBy, createdById: _c, date, sentDate, 
     returnedValue: returns.filter((r) => !r.isCancelled).reduce((s, r) => s + r.amount.toNumber(), 0) as number | null,
     lines: lines.map(({ orderId: _o, sortOrder: _s, ...l }) => l),
   };
+}
+
+function assertExpected(expected: string | undefined, ordered: string) {
+  if (!expected) return;
+  if (toDay(fromDay(expected)) !== expected) throw new BadRequestException('Ngày hẹn giao không hợp lệ.');
+  if (expected < ordered) throw new BadRequestException('Ngày hẹn giao không được trước ngày đặt hàng.');
 }
 
 /** A đơn nhập without giá nhập: đơn giá and the money totals are null. */
@@ -112,7 +121,7 @@ export class PurchaseOrdersService {
 
   /** An order as the edit diff compares it: NCC by name, lines as "VT0000001 × 10 Cái @ 50.000 ₫ · VAT 8%". */
   private async described(tx: Tx, o: {
-    supplierId: string; date: Date | string; note: string | null; contractId?: string | null; currency?: string | null; exchangeRate?: unknown;
+    supplierId: string; date: Date | string; expectedDate?: Date | string | null; note: string | null; contractId?: string | null; currency?: string | null; exchangeRate?: unknown;
     lines: { productId: string; quantity: unknown; unitPrice: unknown; unitName?: string | null; vatRate?: unknown }[];
   }) {
     const [supplier, products, contract] = await Promise.all([
@@ -124,6 +133,7 @@ export class PurchaseOrdersService {
     return {
       supplier: supplier ? `${supplier.code} · ${supplier.name}` : o.supplierId,
       date: typeof o.date === 'string' ? o.date : toDay(o.date),
+      expected: !o.expectedDate ? null : typeof o.expectedDate === 'string' ? o.expectedDate : toDay(o.expectedDate),
       note: o.note,
       contract: contract?.code ?? null,
       currency: o.currency ? `${o.currency}, tỷ giá ${Number(o.exchangeRate).toLocaleString('vi-VN')}` : null,
@@ -173,12 +183,13 @@ export class PurchaseOrdersService {
 
   create(input: OrderInput, userId: string) {
     return this.prisma.$transaction(async (tx) => {
+      assertExpected(input.expectedDate, input.date);
       await this.checkRefs(tx, input);
       await checkContractLink(tx, input.contractId, 'MUA', input.supplierId);
       const o = await tx.purchaseOrder.create({
         data: {
           code: await this.sequences.nextCode('DN', tx),
-          supplierId: input.supplierId, date: fromDay(input.date)!, note: input.note ?? null, contractId: input.contractId ?? null, currency: input.currency ?? null, exchangeRate: input.exchangeRate ?? null, status: 'NHAP', createdById: userId,
+          supplierId: input.supplierId, date: fromDay(input.date)!, expectedDate: fromDay(input.expectedDate), note: input.note ?? null, contractId: input.contractId ?? null, currency: input.currency ?? null, exchangeRate: input.exchangeRate ?? null, status: 'NHAP', createdById: userId,
           lines: { create: lineRows(input.lines) },
         },
       });
@@ -200,18 +211,34 @@ export class PurchaseOrdersService {
         throw new ConflictException(`${o.code} vừa được người khác lưu — tải lại để xem bản mới rồi sửa tiếp.`);
       }
       if (!canEdit(o.status)) throw new BadRequestException('Chỉ sửa được đơn ở trạng thái Nháp.');
+      assertExpected(input.expectedDate, input.date);
       await this.checkRefs(tx, input);
       await checkContractLink(tx, input.contractId, 'MUA', input.supplierId, o.contractId);
       const before = await this.described(tx, o);
       await tx.purchaseOrderLine.deleteMany({ where: { orderId: id } });
       await tx.purchaseOrder.update({
         where: { id },
-        data: { supplierId: input.supplierId, date: fromDay(input.date)!, note: input.note ?? null, contractId: input.contractId ?? null, currency: input.currency ?? null, exchangeRate: input.exchangeRate ?? null, lines: { create: lineRows(input.lines) } },
+        data: { supplierId: input.supplierId, date: fromDay(input.date)!, expectedDate: fromDay(input.expectedDate), note: input.note ?? null, contractId: input.contractId ?? null, currency: input.currency ?? null, exchangeRate: input.exchangeRate ?? null, lines: { create: lineRows(input.lines) } },
       });
       const after = await this.described(tx, { ...input, note: input.note ?? null });
       await this.audit.log(tx, {
         action: 'purchase_order.update', entityType: 'PurchaseOrder', entityId: id, entityCode: o.code, summary: `Sửa đơn nhập hàng ${o.code}`,
-        changes: diff(before, after, { supplier: 'Nhà cung cấp', date: 'Ngày đặt', note: 'Diễn giải', contract: 'Hợp đồng', currency: 'Loại tiền', lines: 'Dòng hàng' }),
+        changes: diff(before, after, { supplier: 'Nhà cung cấp', date: 'Ngày đặt', expected: 'Ngày hẹn giao', note: 'Diễn giải', contract: 'Hợp đồng', currency: 'Loại tiền', lines: 'Dòng hàng' }),
+      });
+      return this.findOne(id, tx);
+    });
+  }
+
+  /** Nhà cung cấp hẹn hoặc dời ngày giao: sửa được cả khi đơn đã gửi, tới lúc nhận đủ. */
+  setExpectedDate(id: string, date: string | undefined) {
+    return this.prisma.$transaction(async (tx) => {
+      const o = await this.locked(tx, id);
+      if (!canSend(o.status) && !canReceive(o.status)) throw new BadRequestException(`Đơn ${STATUS_LABEL[o.status].toLowerCase()}, không còn hàng để hẹn giao.`);
+      assertExpected(date, toDay(o.date)!);
+      await tx.purchaseOrder.update({ where: { id }, data: { expectedDate: fromDay(date) } });
+      await this.audit.log(tx, {
+        action: 'purchase_order.expected', entityType: 'PurchaseOrder', entityId: id, entityCode: o.code, summary: `Ngày hẹn giao của ${o.code}`,
+        changes: diff({ expected: toDay(o.expectedDate) }, { expected: date ?? null }, { expected: 'Ngày hẹn giao' }),
       });
       return this.findOne(id, tx);
     });

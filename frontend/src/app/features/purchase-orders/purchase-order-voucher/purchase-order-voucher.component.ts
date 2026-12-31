@@ -134,6 +134,7 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
   // ---------- draft (create / edit) ----------
   readonly supplierId = signal('');
   readonly date = signal(isoDay(new Date()));
+  readonly expectedDate = signal('');
   readonly note = signal('');
   // ---------- hợp đồng ----------
   readonly contractId = signal('');
@@ -193,19 +194,21 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
         const preset = !id && this.data.suppliers().some((s) => s.id === fromQuery && s.isActive) ? fromQuery : '';
         this.supplierId.set(o?.supplierId ?? preset);
         this.date.set(o ? o.date.slice(0, 10) : isoDay(new Date()));
+        this.expectedDate.set(o?.expectedDate ?? '');
         this.note.set(o?.note ?? '');
         this.currency.set(o?.currency ?? '');
         this.exchangeRate.set(o?.exchangeRate ?? null);
         this.contractId.set(o?.contractId ?? fromContract?.id ?? '');
         // "Gợi ý lập đơn nhập" (Tồn kho) hands over the lines to buy in history.state — nothing is saved until Lập đơn.
-        const reorder = id ? [] : ((history.state as Partial<ReorderDraft> | null)?.reorder ?? []);
+        const handed = id ? null : (history.state as Partial<ReorderDraft> | null);
+        const reorder = handed?.reorder ?? [];
         this.baseline = '';
         this.lines.set(o ? o.lines.map((l) => this.toDraft(l)) : reorder.length ? reorder.map((r) => this.suggested(r.productId, r.quantity)) : [emptyLine()]);
         this.attempted.set(false);
         this.tab.set('hang');
         this.page.set(1);
         if (id) this.toast.fromNavigation();
-        else if (reorder.length) this.toast.success(`Đã điền ${reorder.length} vật tư dưới tồn tối thiểu theo gợi ý — xem lại số lượng, giá rồi Lập đơn mua hàng.`);
+        else if (reorder.length) this.toast.success(`Đã điền ${reorder.length} vật tư ${handed?.reorderSource === 'production' ? 'sản xuất còn thiếu' : 'dưới tồn tối thiểu theo gợi ý'}. Xem lại số lượng, giá rồi bấm Tạo đơn mua hàng.`);
         // A suggested order counts as unsaved work: leaving asks first.
         if (!reorder.length) this.baseline = this.snapshot();
       });
@@ -454,6 +457,7 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
     const draft = {
       supplierId: this.supplierId(),
       date: this.date(),
+      expectedDate: this.expectedDate() || undefined,
       note: this.note().trim(),
       contractId: this.effectiveContract(),
       currency: this.currency() || undefined,
@@ -494,6 +498,15 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
   readonly canComplete = computed(() => !!this.order() && canComplete(this.order()!.status));
   readonly canCancel = computed(() => !!this.order() && canCancel(this.order()!));
   readonly percent = computed(() => (this.order() ? receivedPercent(this.order()!) : 0));
+
+  /** Đơn chưa nhận đủ thì nhà cung cấp còn hẹn hoặc dời ngày giao được. */
+  readonly canSetExpected = computed(() => this.auth.can('purchase.update') && (this.canEdit() || this.canReceive()));
+  readonly expectedLate = computed(() => { const o = this.order(); return !!o?.expectedDate && canReceive(o.status) && o.expectedDate < isoDay(new Date()); });
+
+  async saveExpected(): Promise<void> {
+    if ((await this.attempt(() => this.orders.setExpectedDate(this.id()!, this.expectedDate()).then(() => true))) === null) return;
+    this.toast.success(this.expectedDate() ? 'Đã lưu ngày hẹn giao.' : 'Đã bỏ ngày hẹn giao.');
+  }
 
   async send(): Promise<void> {
     if ((await this.attempt(() => this.orders.send(this.id()!).then(() => true))) === null) return;
@@ -615,7 +628,7 @@ export class PurchaseOrderVoucherComponent implements HasUnsavedChanges {
   private baseline = '';
 
   private snapshot(): string {
-    return JSON.stringify([this.supplierId(), this.date(), this.note(), this.contractId(), this.currency(), this.exchangeRate(), this.lines().map(({ key, ...line }) => line)]);
+    return JSON.stringify([this.supplierId(), this.date(), this.expectedDate(), this.note(), this.contractId(), this.currency(), this.exchangeRate(), this.lines().map(({ key, ...line }) => line)]);
   }
 
   hasUnsavedChanges(): boolean {

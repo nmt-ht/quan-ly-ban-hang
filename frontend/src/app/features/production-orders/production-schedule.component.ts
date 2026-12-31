@@ -51,7 +51,7 @@ const WEEK = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 
       @if (s.orders.length) {
         <div class="rp-surface rp-grid">
           <table class="book-table">
-            <thead><tr><th scope="col">Lệnh</th><th scope="col">Thành phẩm</th><th scope="col">Công đoạn còn lại</th><th scope="col">Cần giao</th><th scope="col">Dự kiến xong</th><th scope="col">So với hẹn</th>@if (canPrioritise) { <th scope="col"><span class="visually-hidden">Ưu tiên</span></th> }</tr></thead>
+            <thead><tr><th scope="col">Lệnh</th><th scope="col">Thành phẩm</th><th scope="col">Công đoạn còn lại</th><th scope="col">Cần giao</th><th scope="col">Dự kiến xong</th><th scope="col">Vật tư</th><th scope="col">So với hẹn</th>@if (canPrioritise) { <th scope="col"><span class="visually-hidden">Ưu tiên</span></th> }</tr></thead>
             <tbody>
               @for (o of orders(); track o.id) {
                 <tr>
@@ -63,14 +63,20 @@ const WEEK = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 
                   </td>
                   <td class="num">{{ o.neededByDate ? day(o.neededByDate) : '—' }}</td>
                   <td class="num"><b>{{ o.finish ? day(o.finish) : 'Hơn 2 năm' }}</b></td>
+                  <td class="ps-mat">
+                    @if (o.material; as m) {
+                      @if (m.status === 'DU') { Đủ } @else if (m.status === 'CHO_HANG') { Chờ hàng về {{ day(m.ready!) }} }
+                      @else { <a class="code-link" [class.amt-neg]="m.status === 'THIEU'" routerLink="/san-xuat/vat-tu">{{ m.status === 'THIEU' ? 'Thiếu' : 'Chưa rõ ngày về' }}</a><small class="ps-sub">{{ missing(o) }}</small> }
+                    } @else { Đã xuất }
+                  </td>
                   <td [class.amt-neg]="o.late">{{ slack(o.finish, o.neededByDate) }}@if (o.heldBy; as h) { <small class="ps-sub">Chờ {{ h.team }} {{ h.days }} ngày</small> }</td>
                   @if (canPrioritise) { <td><button type="button" class="btn row-act-btn" [attr.aria-pressed]="o.urgent" [disabled]="busy()" (click)="toggleUrgent(o)">{{ o.urgent ? 'Bỏ gấp' : 'Làm gấp' }}<span class="visually-hidden"> {{ o.code }}</span></button></td> }
                 </tr>
-              } @empty { <tr><td class="book-none" [attr.colspan]="canPrioritise ? 7 : 6">Không còn lệnh trễ.</td></tr> }
+              } @empty { <tr><td class="book-none" [attr.colspan]="canPrioritise ? 8 : 7">Không còn lệnh trễ.</td></tr> }
             </tbody>
           </table>
         </div>
-        <p class="hint">Lệnh làm gấp xếp trước, rồi đến lệnh có ngày cần giao sớm hơn. Công đoạn sau chỉ bắt đầu khi công đoạn trước xong cả lệnh. Chưa xét vật tư còn thiếu và đơn bán chưa lập lệnh.</p>
+        <p class="hint">Lệnh làm gấp xếp trước, rồi đến lệnh có ngày cần giao sớm hơn. Công đoạn sau chỉ bắt đầu khi công đoạn trước xong cả lệnh. Lệnh chờ hàng về bắt đầu từ ngày nhà cung cấp hẹn giao; lệnh thiếu vật tư vẫn xếp như đủ, nên ngày xong chỉ đúng nếu mua kịp. Chưa tính đơn bán chưa lập lệnh.</p>
       } @else {
         <div class="card empty-state"><h3>Chưa có lệnh để xếp lịch</h3><p>Lệnh sản xuất chưa xong và có công đoạn sẽ hiện ở đây. Khai công đoạn ở <a class="code-link" routerLink="/san-xuat/quy-trinh">Quy trình sản xuất</a>.</p></div>
       }
@@ -175,6 +181,7 @@ const WEEK = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 
     .ps-sub { display: block; color: var(--color-muted); }
     .ps-sub.text-warning { color: var(--color-warning); }
     .ps-name { min-width: 12rem; }
+    .ps-mat { min-width: 9rem; }
     .ps-steps { min-width: 13rem; }
     .ps-steps > span, .ps-late { display: block; }
     .ps-load th[scope='row'] { min-width: 11rem; font-weight: 600; }
@@ -221,6 +228,8 @@ export class ProductionScheduleComponent {
   readonly weekday = (d: string) => ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][new Date(d).getUTCDay()];
   readonly pct = (d: TeamDay, t: TeamSchedule) => loadPercent(d, t.capacity);
   readonly without = <T>(l: T[], i: number) => l.filter((_, k) => k !== i);
+
+  readonly missing = (o: ScheduledOrder) => (o.material?.missing ?? []).map((m) => `${m.name} ${this.n(m.short || m.undated)} ${m.unit}`).join(', ');
 
   readonly lateCount = computed(() => (this.schedule()?.orders ?? []).filter((o) => o.late).length);
   readonly orders = computed(() => (this.schedule()?.orders ?? []).filter((o) => !this.lateOnly() || o.late));
@@ -282,9 +291,10 @@ export class ProductionScheduleComponent {
       const day = (d?: string) => (d ? formatDay(d) : '');
       await downloadWorkbook(exportFileName('Lịch sản xuất'), [{
         name: 'Lịch sản xuất',
-        columns: ['Lệnh', 'Khách hàng', 'Thành phẩm', 'Số lượng', 'Làm gấp', 'Cần giao', 'Dự kiến xong', 'So với hẹn', 'Công đoạn còn lại', 'Lưu ý'].map((header, i) => ({ header, width: [12, 26, 30, 12, 10, 13, 14, 16, 50, 40][i] })),
+        columns: ['Lệnh', 'Khách hàng', 'Thành phẩm', 'Số lượng', 'Làm gấp', 'Cần giao', 'Dự kiến xong', 'So với hẹn', 'Công đoạn còn lại', 'Vật tư', 'Lưu ý'].map((header, i) => ({ header, width: [12, 26, 30, 12, 10, 13, 14, 16, 50, 36, 40][i] })),
         rows: this.orders().map((o) => [
           o.code, o.customerName, o.productName, o.quantity, o.urgent ? 'x' : '', day(o.neededByDate), day(o.finish) || 'Hơn 2 năm', slackText(o.finish, o.neededByDate), o.steps.map((p) => `${p.name} ${this.span(p.start, p.end)}`).join('; '),
+          !o.material ? 'Đã xuất' : o.material.status === 'DU' ? 'Đủ' : o.material.status === 'CHO_HANG' ? `Chờ hàng về ${day(o.material.ready)}` : `${o.material.status === 'THIEU' ? 'Thiếu' : 'Chưa rõ ngày về'}: ${this.missing(o)}`,
           [o.heldBy && `Chờ ${o.heldBy.team} ${o.heldBy.days} ngày`, ...o.gaps].filter(Boolean).join('; '),
         ]),
       }]);

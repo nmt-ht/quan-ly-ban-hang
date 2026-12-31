@@ -1048,6 +1048,7 @@ model Supplier {
   taxCode      String?
   address      String?
   creditDays   Int      @default(0) // hạn thanh toán = ngày nhập kho + số ngày này (0 = trả ngay)
+  leadDays     Int      @default(0) // từ lúc đặt đến lúc hàng về, để tính ngày phải đặt
   note         String?
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
@@ -1095,6 +1096,7 @@ model PurchaseOrder {
   currency     String?
   exchangeRate Decimal?
   sentDate     DateTime?           @db.Date
+  expectedDate DateTime?           @db.Date // ngày NCC hẹn giao, để biết lệnh sản xuất nào chờ hàng
   receivedDate DateTime?           @db.Date
   cancelReason String?
   createdById  String

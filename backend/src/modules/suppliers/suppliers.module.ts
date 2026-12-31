@@ -1,7 +1,7 @@
 import {
   Body, Controller, Delete, Get, HttpCode, HttpStatus, Injectable, Module, NotFoundException, Param, Patch, Post, Put, UseGuards,
 } from '@nestjs/common';
-import { IsBoolean, IsInt, IsNumber, IsOptional, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsNumber, IsOptional, Max, Min } from 'class-validator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
 import { CurrentUser, RequireAnyPermission, RequirePermissions } from '../../auth/permissions.decorator.js';
@@ -22,6 +22,8 @@ export class SupplierDto {
   @OptionalText(20) taxCode?: string;
   @OptionalText(300) address?: string;
   @IsInt() @Min(0) creditDays!: number;
+  /** Số ngày từ lúc đặt đến lúc hàng về; bỏ trống = giữ số cũ. */
+  @IsOptional() @IsInt({ message: 'Số ngày giao hàng phải là số nguyên' }) @Min(0) @Max(365, { message: 'Số ngày giao hàng tối đa 365' }) leadDays?: number;
   @OptionalText(1000) note?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
@@ -37,7 +39,7 @@ export class SupplierProductDto {
 
 const SUPPLIER_FIELDS = {
   name: 'Tên', contactPhone: 'Điện thoại', email: 'Email', taxCode: 'Mã số thuế', address: 'Địa chỉ',
-  creditDays: 'Số ngày được nợ', note: 'Ghi chú', isActive: 'Còn hợp tác',
+  creditDays: 'Số ngày được nợ', leadDays: 'Số ngày giao hàng', note: 'Ghi chú', isActive: 'Còn hợp tác',
 };
 
 @Injectable()
@@ -55,7 +57,7 @@ export class SuppliersService {
   private data(dto: SupplierDto) {
     return {
       name: dto.name, contactPhone: dto.contactPhone ?? null, email: dto.email ?? null, taxCode: dto.taxCode ?? null,
-      address: dto.address ?? null, creditDays: dto.creditDays, note: dto.note ?? null, isActive: dto.isActive ?? true,
+      address: dto.address ?? null, creditDays: dto.creditDays, leadDays: dto.leadDays, note: dto.note ?? null, isActive: dto.isActive ?? true,
     };
   }
 
@@ -80,7 +82,7 @@ export class SuppliersService {
   async updateIn(tx: Prisma.TransactionClient, id: string, dto: SupplierDto, source: 'form' | 'excel' = 'form') {
     const before = await tx.supplier.findUnique({ where: { id } });
     if (!before) throw new NotFoundException('Không tìm thấy nhà cung cấp');
-    const data = this.data(dto);
+    const data = { ...this.data(dto), leadDays: dto.leadDays ?? before.leadDays };
     const s = await tx.supplier.update({ where: { id }, data });
     await this.audit.log(tx, {
       action: 'supplier.update', entityType: 'Supplier', entityId: id, entityCode: s.code,
@@ -149,7 +151,7 @@ export class SuppliersService {
 
 const SUPPLIER_IMPORT_LABELS: Record<string, string> = {
   code: 'Mã NCC', name: 'Tên nhà cung cấp', contactPhone: 'Điện thoại', email: 'Email', taxCode: 'Mã số thuế', address: 'Địa chỉ',
-  creditDays: 'Số ngày được nợ', note: 'Ghi chú', isActive: 'Còn hợp tác',
+  creditDays: 'Số ngày được nợ', leadDays: 'Số ngày giao hàng', note: 'Ghi chú', isActive: 'Còn hợp tác',
 };
 
 const digits = (s: string) => s.replace(/\D/g, '');
@@ -191,19 +193,20 @@ export class SupplierImportService {
       const twin = existing ? undefined : (taxCode && byTax.get(fold(taxCode))) || (phone && byPhone.get(digits(phone))) || undefined;
       if (twin) errors.push(`trùng mã số thuế / điện thoại với ${twin.code} · ${twin.name} — ghi Mã NCC ${twin.code} để cập nhật`);
 
-      let creditDays = existing?.creditDays ?? 0;
-      if (has('creditDays')) {
-        const n = cellNumber(c.creditDays);
-        if (n !== null && (Number.isNaN(n) || n < 0 || !Number.isInteger(n))) errors.push('Số ngày được nợ phải là số nguyên không âm');
-        else creditDays = n ?? 0;
-      }
+      const wholeDays = (k: 'creditDays' | 'leadDays') => {
+        if (!has(k)) return existing?.[k] ?? 0;
+        const n = cellNumber(c[k]);
+        if (n !== null && (Number.isNaN(n) || n < 0 || !Number.isInteger(n))) errors.push(`${SUPPLIER_IMPORT_LABELS[k]} phải là số nguyên không âm`);
+        return n ?? 0;
+      };
+      const creditDays = wholeDays('creditDays'), leadDays = wholeDays('leadDays');
       const isActive = has('isActive') ? cellBool(c.isActive, true) : existing?.isActive ?? true;
       if (isActive === null) errors.push('Còn hợp tác phải là Có / Không');
       if (errors.length) throw new RowError(errors);
 
       const next = await validateRow(SupplierDto, {
         name: text('name', existing?.name), contactPhone: phone, email: text('email', existing?.email), taxCode,
-        address: text('address', existing?.address), creditDays, note: text('note', existing?.note), isActive,
+        address: text('address', existing?.address), creditDays, leadDays, note: text('note', existing?.note), isActive,
       }, SUPPLIER_IMPORT_LABELS);
       if (!existing) {
         const s = await this.suppliers.createIn(tx, next, 'excel');

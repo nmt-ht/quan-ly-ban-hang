@@ -136,7 +136,8 @@ export function deriveStatus(o: OrderState, lsx: LsxState[], isTp: (productId: s
   return 'CHO_SAN_XUAT';
 }
 
-const isDelivered = (o: OrderState) => o.lines.some((l) => l.receivedQuantity > 0) || o.receivedValue > 0;
+interface Delivered { receivedValue: number; lines: Pick<SaleLine, 'receivedQuantity'>[] }
+const isDelivered = (o: Delivered) => o.lines.some((l) => l.receivedQuantity > 0) || o.receivedValue > 0;
 
 export const canEdit = (o: OrderState, lsx: LsxState[]) =>
   (o.status === 'CHO_SAN_XUAT' || o.status === 'CHO_GIAO_HANG') && !isDelivered(o) &&
@@ -152,7 +153,7 @@ export const canDeliver = (o: OrderState) =>
 export const canClose = (o: OrderState) => o.status === 'GIAO_MOT_PHAN' && !o.closedDate;
 
 /** Indexes of thành phẩm lines that have no (non-cancelled) lệnh sản xuất yet. */
-export function linesNeedingLsx(o: OrderState, lsx: LsxState[], isTp: (productId: string) => boolean): number[] {
+export function linesNeedingLsx(o: { status: SalesOrderStatus; receivedValue: number; lines: Pick<SaleLine, 'productId' | 'receivedQuantity'>[] }, lsx: LsxState[], isTp: (productId: string) => boolean): number[] {
   if (o.status === 'HUY' || isDelivered(o)) return [];
   const active = activeLsx(lsx);
   return o.lines.flatMap((l, i) => (isTp(l.productId) && !active.some((x) => x.productId === l.productId) ? [i] : []));

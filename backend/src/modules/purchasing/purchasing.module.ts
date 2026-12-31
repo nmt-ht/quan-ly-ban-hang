@@ -5,7 +5,7 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
 import { CurrentUser, RequireAnyPermission, RequirePermissions } from '../../auth/permissions.decorator.js';
 import type { AuthUser } from '../../auth/auth.service.js';
-import { OptionalText, Text } from '../../common/dto.js';
+import { OptionalDay, OptionalText, Text } from '../../common/dto.js';
 import { SupplierInvoiceDto } from './supplier-invoice.dto.js';
 import { PurchaseBillsController, PurchaseBillsService } from './purchase-bills.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
@@ -35,6 +35,8 @@ export class OrderLineDto {
 export class OrderDto {
   @Text(60) supplierId!: string;
   @Matches(DAY, DAY_MESSAGE) date!: string;
+  /** Ngày nhà cung cấp hẹn giao. */
+  @OptionalDay() expectedDate?: string;
   @OptionalText(1000) note?: string;
   /** Hợp đồng mua mà đơn thực hiện. */
   @OptionalText(60) contractId?: string;
@@ -55,6 +57,10 @@ export class ReceiptDto extends SupplierInvoiceDto {
   @Matches(DAY, DAY_MESSAGE) date!: string;
   @OptionalText(300) note?: string;
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => ReceiptItemDto) items!: ReceiptItemDto[];
+}
+
+export class ExpectedDateDto {
+  @OptionalDay() date?: string;
 }
 
 export class CancelDto {
@@ -104,6 +110,12 @@ export class PurchaseOrdersController {
   @Put(':id')
   update(@Param('id') id: string, @Body() dto: OrderDto) {
     return this.orders.update(id, dto);
+  }
+
+  @RequirePermissions('purchase.update')
+  @Put(':id/expected-date')
+  setExpectedDate(@Param('id') id: string, @Body() dto: ExpectedDateDto) {
+    return this.orders.setExpectedDate(id, dto.date);
   }
 
   // Gửi NCC is the approval step ("Duyệt đơn nhập hàng").
