@@ -128,6 +128,7 @@ export const routes: Routes = [
       { path: 'ke-toan/gia-thanh', loadComponent: () => import('./features/accounting/production-costs.component').then((m) => m.AccountingProductionCostsComponent) },
       { path: 'ke-toan/nhan-vien', loadComponent: () => import('./features/accounting/employees.component').then((m) => m.AccountingEmployeesComponent) },
       { path: 'ke-toan/cham-cong', loadComponent: () => import('./features/accounting/timesheets.component').then((m) => m.AccountingTimesheetsComponent) },
+      { path: 'ke-toan/bao-hiem', loadComponent: () => import('./features/accounting/insurance.component').then((m) => m.AccountingInsuranceComponent) },
       { path: 'ke-toan/luong', loadComponent: () => import('./features/accounting/payroll.component').then((m) => m.AccountingPayrollComponent) },
       { path: 'ke-toan/cong-cu-dung-cu', loadComponent: () => import('./features/accounting/prepaid-items.component').then((m) => m.AccountingPrepaidItemsComponent) },
       { path: 'ke-toan/luu-chuyen-tien-te', loadComponent: () => import('./features/accounting/cash-flow.component').then((m) => m.AccountingCashFlowComponent) },

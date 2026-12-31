@@ -1,5 +1,6 @@
 // Domain model interfaces mirrored from the Ninh Trang ERP crawl.
 // Money fields are VND integers (no decimals), dates are ISO strings.
+import type { InsuranceProfile } from './insurance.models';
 import type { BuyerView } from './einvoice.models';
 import type { TaxGroupKey } from './household.models';
 
@@ -759,7 +760,7 @@ export interface BalanceSheetView {
   totalAssets: number; totalResources: number; balanced: boolean;
 }
 export type PayrollCenterKey = 'QUAN_LY' | 'BAN_HANG' | 'SAN_XUAT';
-export interface EmployeeView {
+export interface EmployeeView extends InsuranceProfile {
   id: string; code: string; name: string; center: PayrollCenterKey; baseSalary: number; allowance: number;
   insuranceSalary?: number; dependents: number; isActive: boolean; note?: string;
   payType: 'THANG' | 'KHOAN'; taxMode: 'LUY_TIEN' | 'KHAU_TRU'; taxCode?: string; bankName?: string; bankAccount?: string;

@@ -10,11 +10,12 @@ import {
 import { PartnerOpeningsView, StockBookView, StockSummaryView } from '../models/stock-book.models';
 import { AllocationInput, AllocationView, CostingMethod, CostingOverview, CostingSheet, ProductionSheet } from '../models/costing.models';
 import { HouseholdIncomeView, HouseholdMoneyView, HouseholdRevenueView, HouseholdSettingsView, HouseholdSetup } from '../models/household.models';
+import { InsuranceDeclaration, InsuranceDeclarationInput, InsuranceMonth, InsuranceProfile, InsuranceUnit } from '../models/insurance.models';
 import { ClosingOverview, ClosingPreviewView } from '../models/closing.models';
 import { CitInput, CitOverview, CitPreview } from '../models/cit.models';
 import { FinancialNotesView, FinancialPositionView, IncomeStatementTt133View, JournalBookView } from '../models/statements.models';
 
-export interface EmployeeInput {
+export interface EmployeeInput extends InsuranceProfile {
   name: string; center: PayrollCenterKey; baseSalary: number; allowance?: number; insuranceSalary?: number | null; dependents?: number; note?: string;
   payType?: 'THANG' | 'KHOAN'; taxMode?: 'LUY_TIEN' | 'KHAU_TRU'; taxCode?: string; bankName?: string; bankAccount?: string;
   dependentList?: DependentView[];
@@ -342,6 +343,26 @@ export class AccountingService {
 
   removePiecework(id: string) {
     return this.api.delete<{ ok: boolean }>('/accounting/piecework/' + id);
+  }
+
+  insuranceMonth(period: string) {
+    return this.api.get<InsuranceMonth>('/accounting/insurance/months/' + period);
+  }
+
+  insuranceDeclarations() {
+    return this.api.get<InsuranceDeclaration[]>('/accounting/insurance/declarations');
+  }
+
+  addInsuranceDeclaration(dto: InsuranceDeclarationInput) {
+    return this.api.post<{ id: string }>('/accounting/insurance/declarations', dto);
+  }
+
+  removeInsuranceDeclaration(id: string) {
+    return this.api.delete<{ ok: boolean }>('/accounting/insurance/declarations/' + id);
+  }
+
+  saveInsuranceUnit(dto: InsuranceUnit) {
+    return this.api.put<InsuranceUnit>('/accounting/insurance/unit', dto);
   }
 
   payrollPayments() {

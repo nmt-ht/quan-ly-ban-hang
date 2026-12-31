@@ -594,8 +594,17 @@ model Employee {
   bankName        String?
   bankAccount     String? // tài khoản nhận lương
   note            String?
+  // Thông tin tham gia bảo hiểm (cột 1–3, 10–13, 16 của D02-LT).
+  socialNo        String? // mã số BHXH hoặc số định danh cá nhân
+  birthDate       DateTime?      @db.Date
+  jobTitle        String? // chức vụ, chức danh nghề
+  workplace       String? // nơi làm việc
+  laborContract   LaborContract?
+  contractDate    DateTime?      @db.Date // hợp đồng có hiệu lực từ ngày
+  clinic          String? // nơi đăng ký khám chữa bệnh ban đầu
   createdAt       DateTime       @default(now())
 
+  insuranceLines    InsuranceDeclarationLine[]
   payrollLines      PayrollLine[]
   advances          Advance[]
   timesheetLines    TimesheetLine[]
@@ -839,6 +848,76 @@ model PayrollSettings {
   brackets           Json // [{ upTo: số | null, rate: % }] biểu thuế luỹ tiến theo thu nhập tính thuế tháng
 }
 
+enum LaborContract {
+  KHONG_THOI_HAN
+  CO_THOI_HAN
+  KHAC // thoả thuận khác
+}
+
+enum InsuranceChange {
+  TANG_MOI
+  TANG_LAI // đi làm lại sau ốm đau, thai sản, không lương, tạm hoãn
+  DIEU_CHINH_LUONG
+  DIEU_CHINH_CHUC_DANH
+  GIAM_NGHI_VIEC
+  GIAM_NGHI_HUU
+  GIAM_OM_DAU
+  GIAM_THAI_SAN
+  GIAM_KHONG_LUONG
+  GIAM_TAM_HOAN
+  GIAM_KHAC
+}
+
+// Phần A của D02-LT: thông tin đơn vị với cơ quan BHXH (một dòng, id = 1).
+model InsuranceUnit {
+  id               Int     @id @default(1)
+  code             String? // mã đơn vị
+  office           String? // cơ quan BHXH quản lý
+  representative   String?
+  representativeNo String? // số định danh của người đại diện
+  businessKind     String? // loại hình đơn vị
+  industry         String?
+  payMethod        String?
+  subject          String? // đối tượng tham gia
+}
+
+// Một lần báo tăng, giảm, điều chỉnh bảo hiểm (D02-LT). isOpening = người đã tham gia từ trước khi dùng phần mềm, không phải tờ khai.
+model InsuranceDeclaration {
+  id            String   @id @default(uuid())
+  period        String // YYYY-MM, tháng kê khai
+  date          DateTime @db.Date
+  no            String? // số văn bản hoặc mã hồ sơ
+  note          String?
+  isOpening     Boolean  @default(false)
+  createdById   String
+  createdByName String
+  createdAt     DateTime @default(now())
+
+  lines InsuranceDeclarationLine[]
+
+  @@index([period])
+}
+
+model InsuranceDeclarationLine {
+  id             String               @id @default(uuid())
+  declarationId  String
+  declaration    InsuranceDeclaration @relation(fields: [declarationId], references: [id], onDelete: Cascade)
+  employeeId     String
+  employee       Employee             @relation(fields: [employeeId], references: [id])
+  sortOrder      Int                  @default(0)
+  kind           InsuranceChange
+  salary         Decimal // lương đóng bảo hiểm; dòng giảm = mức đang đóng trước khi giảm
+  previousSalary Decimal?
+  jobTitle       String?
+  fromMonth      String // YYYY-MM
+  toMonth        String?
+  effectiveDate  DateTime?            @db.Date // ngày hợp đồng, quyết định có hiệu lực
+  note           String?
+
+  @@unique([declarationId, employeeId])
+  @@index([employeeId, fromMonth])
+}
+
 // Một bảng lương của một tháng (period = 'YYYY-MM', mỗi tháng một bảng).
 model PayrollRun {
   id          String   @id @default(uuid())
@@ -853,32 +932,33 @@ model PayrollRun {
 }
 
 model PayrollLine {
-  id         String         @id @default(uuid())
-  runId      String
-  run        PayrollRun     @relation(fields: [runId], references: [id], onDelete: Cascade)
-  employeeId String
-  employee   Employee       @relation(fields: [employeeId], references: [id])
-  center     PayrollCenter // chốt theo lúc tính lương
-  gross      Decimal // tổng thu nhập: lương + phụ cấp + điều chỉnh tháng
-  adjustment Decimal        @default(0) // thưởng / phụ cấp phát sinh tháng này
-  bhxhEe     Decimal
-  bhytEe     Decimal
-  bhtnEe     Decimal
-  taxable    Decimal // thu nhập tính thuế
-  pit        Decimal // thuế TNCN
-  net        Decimal // thực lĩnh
-  bhxhEr     Decimal
-  bhytEr     Decimal
-  bhtnEr     Decimal
-  kpcd       Decimal
-  timePay    Decimal        @default(0) // lương theo thời gian (đã nhân ngày công)
-  allowance  Decimal        @default(0)
-  piecework  Decimal        @default(0)
-  overtime   Decimal        @default(0)
-  taxExempt  Decimal        @default(0) // làm thêm giờ được miễn thuế
-  deduction  Decimal        @default(0) // giảm trừ bản thân và người phụ thuộc
-  paidDays   Decimal? // null = kỳ này không chấm công
-  taxMode    PayrollTaxMode @default(LUY_TIEN)
+  id            String         @id @default(uuid())
+  runId         String
+  run           PayrollRun     @relation(fields: [runId], references: [id], onDelete: Cascade)
+  employeeId    String
+  employee      Employee       @relation(fields: [employeeId], references: [id])
+  center        PayrollCenter // chốt theo lúc tính lương
+  gross         Decimal // tổng thu nhập: lương + phụ cấp + điều chỉnh tháng
+  adjustment    Decimal        @default(0) // thưởng / phụ cấp phát sinh tháng này
+  bhxhEe        Decimal
+  bhytEe        Decimal
+  bhtnEe        Decimal
+  taxable       Decimal // thu nhập tính thuế
+  pit           Decimal // thuế TNCN
+  net           Decimal // thực lĩnh
+  bhxhEr        Decimal
+  bhytEr        Decimal
+  bhtnEr        Decimal
+  kpcd          Decimal
+  timePay       Decimal        @default(0) // lương theo thời gian (đã nhân ngày công)
+  allowance     Decimal        @default(0)
+  piecework     Decimal        @default(0)
+  overtime      Decimal        @default(0)
+  taxExempt     Decimal        @default(0) // làm thêm giờ được miễn thuế
+  deduction     Decimal        @default(0) // giảm trừ bản thân và người phụ thuộc
+  paidDays      Decimal? // null = kỳ này không chấm công
+  insuranceBase Decimal? // lương đóng bảo hiểm trước khi áp trần, 0 = tháng này không đóng; null = bảng lương chốt trước khi có cột này
+  taxMode       PayrollTaxMode @default(LUY_TIEN)
 
   @@index([runId])
 }

@@ -50,6 +50,8 @@ export interface PayrollResult {
   bhxhEe: number; bhytEe: number; bhtnEe: number;
   taxable: number; pit: number; net: number;
   bhxhEr: number; bhytEr: number; bhtnEr: number; kpcd: number;
+  /** Lương đóng bảo hiểm trước khi áp trần; 0 = tháng này không đóng. */
+  insuranceBase: number;
 }
 
 const r0 = (n: number) => Math.round(n);
@@ -73,6 +75,17 @@ export const OT_RATES = { otWeekday: 1.5, otWeekend: 2, otHoliday: 3 } as const;
 /** Không làm và không hưởng lương từ 14 ngày làm việc trong tháng thì tháng đó không đóng bảo hiểm. */
 export const NO_INSURANCE_DAYS = 14;
 
+/** Các khoản bảo hiểm của một mức lương đóng: căn cứ bị chặn trên bởi trần; BHXH và BHYT chung trần, BHTN trần riêng. */
+export function premiums(insurance: number, p: PayrollParams) {
+  const social = Math.min(insurance, p.socialCap);
+  const unemployment = Math.min(insurance, p.unemploymentCap);
+  return {
+    bhxhEe: r0((social * p.bhxhEmployee) / 100), bhytEe: r0((social * p.bhytEmployee) / 100), bhtnEe: r0((unemployment * p.bhtnEmployee) / 100),
+    bhxhEr: r0((social * p.bhxhEmployer) / 100), bhytEr: r0((social * p.bhytEmployer) / 100), bhtnEr: r0((unemployment * p.bhtnEmployer) / 100),
+    kpcd: r0((social * p.kpcd) / 100),
+  };
+}
+
 export function computePayroll(e: PayrollInput, p: PayrollParams): PayrollResult {
   const a = e.attended;
   const share = (days: number) => (a ? Math.min(1, days / a.standardDays) : 1);
@@ -89,17 +102,12 @@ export function computePayroll(e: PayrollInput, p: PayrollParams): PayrollResult
   if (e.taxMode === 'KHAU_TRU') {
     const taxable = Math.max(0, gross - taxExempt);
     const pit = taxable >= p.flatTaxThreshold ? r0((taxable * p.flatTaxRate) / 100) : 0;
-    return { ...parts, deduction: 0, bhxhEe: 0, bhytEe: 0, bhtnEe: 0, taxable, pit, net: gross - pit, bhxhEr: 0, bhytEr: 0, bhtnEr: 0, kpcd: 0 };
+    return { ...parts, deduction: 0, bhxhEe: 0, bhytEe: 0, bhtnEe: 0, taxable, pit, net: gross - pit, bhxhEr: 0, bhytEr: 0, bhtnEr: 0, kpcd: 0, insuranceBase: 0 };
   }
 
-  // Căn cứ đóng bảo hiểm bị chặn trên bởi trần; BHXH và BHYT chung trần, BHTN trần riêng.
   const insurance = (a?.unpaidDays ?? 0) >= NO_INSURANCE_DAYS ? 0 : (e.insuranceSalary ?? e.baseSalary);
-  const socialBase = Math.min(insurance, p.socialCap);
-  const unemploymentBase = Math.min(insurance, p.unemploymentCap);
-
-  const bhxhEe = r0((socialBase * p.bhxhEmployee) / 100);
-  const bhytEe = r0((socialBase * p.bhytEmployee) / 100);
-  const bhtnEe = r0((unemploymentBase * p.bhtnEmployee) / 100);
+  const cover = premiums(insurance, p);
+  const { bhxhEe, bhytEe, bhtnEe } = cover;
   const eeTotal = bhxhEe + bhytEe + bhtnEe;
 
   const deduction = p.personalDeduction + e.dependents * p.dependentDeduction;
@@ -107,11 +115,7 @@ export function computePayroll(e: PayrollInput, p: PayrollParams): PayrollResult
   const pit = progressiveTax(taxable, p.brackets);
 
   return {
-    ...parts, deduction, bhxhEe, bhytEe, bhtnEe, taxable, pit, net: gross - eeTotal - pit,
-    bhxhEr: r0((socialBase * p.bhxhEmployer) / 100),
-    bhytEr: r0((socialBase * p.bhytEmployer) / 100),
-    bhtnEr: r0((unemploymentBase * p.bhtnEmployer) / 100),
-    kpcd: r0((socialBase * p.kpcd) / 100),
+    ...parts, ...cover, deduction, taxable, pit, net: gross - eeTotal - pit, insuranceBase: insurance,
   };
 }
 

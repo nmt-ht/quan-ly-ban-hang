@@ -68,7 +68,7 @@ const RULES: [RegExp, string[]][] = [
   [/^\/thiet-lap\/nhat-ky$/, ['audit.view']],
 
   [/^\/ke-toan\/but-toan$/, ['accounting.manual']],
-  [/^\/ke-toan\/(nhan-vien|luong|cham-cong)$/, ['accounting.payroll']],
+  [/^\/ke-toan\/(nhan-vien|luong|cham-cong|bao-hiem)$/, ['accounting.payroll']],
   [/^\/ke-toan(\/|$)/, ['accounting.view']],
 ];
 

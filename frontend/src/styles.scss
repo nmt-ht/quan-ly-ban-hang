@@ -2194,6 +2194,11 @@ table[data-freeze='3'][data-scrolled] > #{$fz-rows} > :nth-child(3) {
   padding: 0 var(--space-2xs);
 }
 
+// Chọn tháng trong bảng nhập: hai hộp cạnh nhau, chia đều 100% thì cắt mất "Tháng 12".
+.line-table app-month-picker select {
+  width: auto;
+}
+
 .totals-bar {
   display: flex;
   justify-content: flex-end;

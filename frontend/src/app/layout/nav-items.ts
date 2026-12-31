@@ -93,6 +93,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { section: 'Nhân sự và lương', label: 'Nhân viên', path: '/ke-toan/nhan-vien', icon: 'user' },
     { section: 'Nhân sự và lương', label: 'Chấm công, lương khoán', path: '/ke-toan/cham-cong', icon: 'calendar' },
     { section: 'Nhân sự và lương', label: 'Bảng lương', path: '/ke-toan/luong', icon: 'money-out' },
+    { section: 'Nhân sự và lương', label: 'Kê khai bảo hiểm', path: '/ke-toan/bao-hiem', icon: 'voucher' },
     { section: 'Thiết lập sổ', label: 'Hệ thống tài khoản', path: '/ke-toan/tai-khoan', icon: 'folder' },
     { section: 'Thiết lập sổ', label: 'Số dư đầu kỳ', path: '/ke-toan/so-du-dau-ky', icon: 'calendar' },
     { section: 'Thiết lập sổ', label: 'Tính giá xuất kho', path: '/ke-toan/tinh-gia-xuat-kho', icon: 'stock' },

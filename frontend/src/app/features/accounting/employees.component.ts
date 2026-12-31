@@ -19,7 +19,7 @@ export const CENTER_LABEL: Record<PayrollCenterKey, string> = {
 };
 
 function blank(): EmployeeInput & { insuranceSalary: number | null } {
-  return { name: '', center: 'QUAN_LY', baseSalary: 0, allowance: 0, insuranceSalary: null, dependents: 0, payType: 'THANG', taxMode: 'LUY_TIEN', taxCode: '', bankName: '', bankAccount: '' };
+  return { name: '', center: 'QUAN_LY', baseSalary: 0, allowance: 0, insuranceSalary: null, dependents: 0, payType: 'THANG', taxMode: 'LUY_TIEN', taxCode: '', bankName: '', bankAccount: '', socialNo: '', birthDate: '', jobTitle: '', workplace: '', laborContract: null, contractDate: '', clinic: '' };
 }
 
 /** /ke-toan/nhan-vien — danh sách nhân viên hưởng lương. */
@@ -98,6 +98,19 @@ function blank(): EmployeeInput & { insuranceSalary: number | null } {
             <label for="nv-acc">Số tài khoản</label>
             <input id="nv-acc" type="text" maxlength="40" class="num" [(ngModel)]="form.bankAccount" />
           </div>
+        </div>
+
+        <h3 class="form-section-title">Hồ sơ tham gia bảo hiểm</h3>
+        <p class="hint">Dùng cho danh sách D02-LT ở màn Kê khai bảo hiểm. Lao động thời vụ không cần điền.</p>
+        <div class="form-grid-3">
+          <div class="field"><label for="nv-bhxh">Mã số BHXH hoặc số định danh</label><input id="nv-bhxh" type="text" maxlength="20" inputmode="numeric" class="num" [(ngModel)]="form.socialNo" /></div>
+          <div class="field"><label for="nv-birth">Ngày sinh</label><input id="nv-birth" appDate [max]="today" [(ngModel)]="form.birthDate" /></div>
+          <div class="field"><label for="nv-job">Chức vụ, chức danh nghề</label><input id="nv-job" type="text" maxlength="160" placeholder="VD: Công nhân may" [(ngModel)]="form.jobTitle" /></div>
+          <div class="field"><label for="nv-place">Nơi làm việc</label><input id="nv-place" type="text" maxlength="200" placeholder="Xã, phường; tỉnh, thành phố" [(ngModel)]="form.workplace" /></div>
+          <div class="field"><label for="nv-contract">Loại hợp đồng</label>
+            <select id="nv-contract" [(ngModel)]="form.laborContract"><option [ngValue]="null">Chưa ghi</option><option value="KHONG_THOI_HAN">Không xác định thời hạn</option><option value="CO_THOI_HAN">Xác định thời hạn</option><option value="KHAC">Thoả thuận khác</option></select></div>
+          <div class="field"><label for="nv-cdate">Hợp đồng có hiệu lực từ</label><input id="nv-cdate" appDate [(ngModel)]="form.contractDate" /></div>
+          <div class="field"><label for="nv-clinic">Nơi khám chữa bệnh ban đầu</label><input id="nv-clinic" type="text" maxlength="200" [(ngModel)]="form.clinic" /></div>
         </div>
 
         <h3 class="form-section-title">Người phụ thuộc giảm trừ thuế</h3>
@@ -195,7 +208,8 @@ export class AccountingEmployeesComponent {
 
   edit(e: EmployeeView) {
     this.editingId.set(e.id);
-    this.form = { name: e.name, center: e.center, baseSalary: e.baseSalary, allowance: e.allowance, insuranceSalary: e.insuranceSalary ?? null, dependents: e.dependents, payType: e.payType, taxMode: e.taxMode, taxCode: e.taxCode ?? '', bankName: e.bankName ?? '', bankAccount: e.bankAccount ?? '' };
+    this.form = { name: e.name, center: e.center, baseSalary: e.baseSalary, allowance: e.allowance, insuranceSalary: e.insuranceSalary ?? null, dependents: e.dependents, payType: e.payType, taxMode: e.taxMode, taxCode: e.taxCode ?? '', bankName: e.bankName ?? '', bankAccount: e.bankAccount ?? '',
+      socialNo: e.socialNo ?? '', birthDate: e.birthDate ?? '', jobTitle: e.jobTitle ?? '', workplace: e.workplace ?? '', laborContract: e.laborContract ?? null, contractDate: e.contractDate ?? '', clinic: e.clinic ?? '' };
     this.dependents.set(e.dependentList.map((d) => ({ ...d, toMonth: d.toMonth ?? null })));
     this.showForm.set(true);
   }
@@ -207,6 +221,7 @@ export class AccountingEmployeesComponent {
       allowance: Number(this.form.allowance) || 0, dependents: Number(this.form.dependents) || 0,
       insuranceSalary: String(this.form.insuranceSalary ?? '') === '' ? null : Number(this.form.insuranceSalary),
       payType: this.form.payType, taxMode: this.form.taxMode, taxCode: this.form.taxCode, bankName: this.form.bankName, bankAccount: this.form.bankAccount,
+      socialNo: this.form.socialNo, birthDate: this.form.birthDate, jobTitle: this.form.jobTitle, workplace: this.form.workplace, laborContract: this.form.laborContract, contractDate: this.form.contractDate, clinic: this.form.clinic,
       dependentList: this.dependents().map((d) => ({ ...d, taxCode: d.taxCode.trim() })),
     };
     try {

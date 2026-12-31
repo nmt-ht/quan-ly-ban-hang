@@ -63,6 +63,7 @@ export const cellColumn = (r: BookRow, i: number): number => r.cells.slice(0, i)
   template: `
     <app-print-document [formNo]="formNo()" [formNote]="formNote()" [date]="date()" [title]="title()" [sub]="sub()" [landscape]="landscape()" [pageBreak]="pageBreak()" [signers]="signers()">
       @if (sub2()) { <p class="pd-sub">{{ sub2() }}</p> }
+      <ng-content select="[bookMeta]" />
       <table class="pd-table pd-book" [class.pd-dense]="dense()">
         <thead>
           <tr>
@@ -83,7 +84,7 @@ export const cellColumn = (r: BookRow, i: number): number => r.cells.slice(0, i)
           }
         </tbody>
       </table>
-      <p class="pd-note">Sổ này có … trang, đánh số từ trang 01 đến trang … · Ngày mở sổ: …</p>
+      @if (bookNote()) { <p class="pd-note">Sổ này có … trang, đánh số từ trang 01 đến trang … · Ngày mở sổ: …</p> }
     </app-print-document>
   `,
 })
@@ -99,6 +100,8 @@ export class BookPrintComponent {
   readonly landscape = input(true);
   /** Sổ từ 13 cột: chữ nhỏ hơn để vừa khổ A4 ngang. */
   readonly dense = input(false);
+  /** Dòng "Sổ này có … trang"; tờ khai không phải sổ thì tắt. */
+  readonly bookNote = input(true);
   /** Còn sổ nữa in sau sổ này: sang trang mới. */
   readonly pageBreak = input(false);
   readonly columns = input.required<BookColumn[]>();

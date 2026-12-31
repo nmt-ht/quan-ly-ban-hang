@@ -3,7 +3,7 @@ import {
 } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsPositive, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
-import { DependentRelation, OvertimeTax, PayType, PayrollCenter, PayrollTaxMode, Prisma } from '@prisma/client';
+import { DependentRelation, LaborContract, OvertimeTax, PayType, PayrollCenter, PayrollTaxMode, Prisma } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
 import { CurrentUser, RequirePermissions } from '../../auth/permissions.decorator.js';
@@ -15,7 +15,7 @@ import { fromDay, toDay, vnDay } from '../../common/text.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { vnd } from '../../audit/audit.diff.js';
 import { LedgerService } from './ledger.service.js';
-import { CENTER_ACCOUNT, DEFAULT_BRACKETS, PayrollParams, TaxBracket, computePayroll } from './payroll.rules.js';
+import { CENTER_ACCOUNT, DEFAULT_BRACKETS, PayrollParams, TaxBracket, computePayroll, premiums } from './payroll.rules.js';
 import { attendance } from './timesheet.rules.js';
 import { PIT_WAIVER, monthsInYear, settlePit } from './pit-year.rules.js';
 
@@ -47,7 +47,33 @@ export class PitAuthorizationDto {
   @IsBoolean() authorized!: boolean;
 }
 
-export class EmployeeDto {
+/** Thông tin tham gia bảo hiểm; "" xoá giá trị đang ghi, không gửi là giữ nguyên. */
+class InsuranceProfileDto {
+  @IsOptional() @IsString() @MaxLength(20) socialNo?: string;
+  @IsOptional() @Matches(/^(\d{4}-\d{2}-\d{2})?$/, { message: 'Ngày sinh phải có dạng YYYY-MM-DD' }) birthDate?: string;
+  @IsOptional() @IsString() @MaxLength(160) jobTitle?: string;
+  @IsOptional() @IsString() @MaxLength(200) workplace?: string;
+  @IsOptional() @IsEnum(LaborContract) laborContract?: LaborContract | null;
+  @IsOptional() @Matches(/^(\d{4}-\d{2}-\d{2})?$/, { message: 'Ngày hợp đồng phải có dạng YYYY-MM-DD' }) contractDate?: string;
+  @IsOptional() @IsString() @MaxLength(200) clinic?: string;
+}
+
+const PROFILE_TEXT = ['socialNo', 'jobTitle', 'workplace', 'clinic'] as const;
+function profileData(dto: InsuranceProfileDto) {
+  const day = (v: string | undefined, label: string) => {
+    if (!v) return v === undefined ? undefined : null;
+    const d = fromDay(v)!;
+    if (Number.isNaN(d.getTime()) || toDay(d) !== v) throw new BadRequestException(`${label} không đúng.`);
+    return d;
+  };
+  if (dto.birthDate && dto.birthDate > vnDay()) throw new BadRequestException('Ngày sinh không đúng.');
+  return {
+    ...Object.fromEntries(PROFILE_TEXT.flatMap((k) => (dto[k] === undefined ? [] : [[k, dto[k].trim() || null]]))) as { [K in (typeof PROFILE_TEXT)[number]]?: string | null },
+    birthDate: day(dto.birthDate, 'Ngày sinh'), contractDate: day(dto.contractDate, 'Ngày hợp đồng'), laborContract: dto.laborContract,
+  };
+}
+
+export class EmployeeDto extends InsuranceProfileDto {
   @Text(120) name!: string;
   @IsIn(CENTERS as unknown as string[]) center!: PayrollCenter;
   @IsNumber() @Min(0) baseSalary!: number;
@@ -63,7 +89,7 @@ export class EmployeeDto {
   @IsOptional() @IsArray() @ArrayMaxSize(30) @ValidateNested({ each: true }) @Type(() => DependentDto) dependentList?: DependentDto[];
 }
 
-export class EmployeeUpdateDto {
+export class EmployeeUpdateDto extends InsuranceProfileDto {
   @IsOptional() @Text(120) name?: string;
   @IsOptional() @IsIn(CENTERS as unknown as string[]) center?: PayrollCenter;
   @IsOptional() @IsNumber() @Min(0) baseSalary?: number;
@@ -154,7 +180,7 @@ export class PayrollService {
     return row ?? db.payrollSettings.upsert({ where: { effectiveFrom: FIRST_PERIOD }, update: {}, create: { effectiveFrom: FIRST_PERIOD, brackets: DEFAULT_BRACKETS as unknown as Prisma.InputJsonValue } });
   }
 
-  private async loadParams(db: Db, period: string): Promise<PayrollParams & { effectiveFrom: string }> {
+  async loadParams(db: Db, period: string): Promise<PayrollParams & { effectiveFrom: string }> {
     const s = await this.settingsRow(db, period);
     return {
       effectiveFrom: s.effectiveFrom,
@@ -243,6 +269,7 @@ export class PayrollService {
       id: e.id, code: e.code, name: e.name, center: e.center, baseSalary: num(e.baseSalary), allowance: num(e.allowance),
       insuranceSalary: e.insuranceSalary ? num(e.insuranceSalary) : null, dependents: this.dependentsAt(e, vnDay().slice(0, 7)), isActive: e.isActive, note: e.note,
       payType: e.payType, taxMode: e.taxMode, taxCode: e.taxCode, bankName: e.bankName, bankAccount: e.bankAccount,
+      socialNo: e.socialNo, birthDate: toDay(e.birthDate), jobTitle: e.jobTitle, workplace: e.workplace, laborContract: e.laborContract, contractDate: toDay(e.contractDate), clinic: e.clinic,
       dependentList: e.dependentList.map((d) => ({ name: d.name, birthDate: toDay(d.birthDate)!, taxCode: d.taxCode, relation: d.relation, fromMonth: d.fromMonth, toMonth: d.toMonth })),
     };
   }
@@ -258,7 +285,7 @@ export class PayrollService {
         data: {
           code, name: dto.name, center: dto.center, baseSalary: dto.baseSalary, allowance: dto.allowance ?? 0,
           insuranceSalary: dto.insuranceSalary ?? null, dependents: dto.dependents ?? 0, note: dto.note ?? null,
-          payType: dto.payType, taxMode: dto.taxMode, taxCode: dto.taxCode ?? null, bankName: dto.bankName ?? null, bankAccount: dto.bankAccount ?? null,
+          payType: dto.payType, taxMode: dto.taxMode, taxCode: dto.taxCode ?? null, bankName: dto.bankName ?? null, bankAccount: dto.bankAccount ?? null, ...profileData(dto),
         },
       });
       await this.audit.log(tx, { action: 'employee.create', entityType: 'Employee', entityId: e.id, entityCode: code, summary: `Thêm nhân viên ${code} ${dto.name}` });
@@ -272,7 +299,7 @@ export class PayrollService {
       const cur = await tx.employee.findUnique({ where: { id } });
       if (!cur) throw new NotFoundException('Không tìm thấy nhân viên.');
       if (dependentList) await this.saveDependents(tx, id, dependentList);
-      const e = await tx.employee.update({ where: { id }, include: { dependentList: true }, data: { ...dto, ...(dto.taxCode !== undefined && { taxCode: dto.taxCode || null }), ...(dto.bankName !== undefined && { bankName: dto.bankName || null }), ...(dto.bankAccount !== undefined && { bankAccount: dto.bankAccount || null }) } });
+      const e = await tx.employee.update({ where: { id }, include: { dependentList: true }, data: { ...dto, ...profileData(dto), ...(dto.taxCode !== undefined && { taxCode: dto.taxCode || null }), ...(dto.bankName !== undefined && { bankName: dto.bankName || null }), ...(dto.bankAccount !== undefined && { bankAccount: dto.bankAccount || null }) } });
       await this.audit.log(tx, { action: 'employee.update', entityType: 'Employee', entityId: id, entityCode: cur.code, summary: `Sửa nhân viên ${cur.code} ${cur.name}` });
       return this.employeeView(e);
     });
@@ -304,6 +331,34 @@ export class PayrollService {
       return { employeeId: e.id, code: e.code, name: e.name, center: e.center, taxMode: e.taxMode, paidDays: attended?.paidDays ?? null, missingTimesheet: !!sheet && !l, adjustment, ...r };
     });
     return rows;
+  }
+
+  /** Mức lương đóng bảo hiểm của từng người trong một tháng: theo bảng lương đã chốt, chưa chốt thì tính thử. */
+  async insuranceBases(db: Db, period: string): Promise<{ hasRun: boolean; bases: Map<string, number> }> {
+    const run = await db.payrollRun.findUnique({ where: { period }, select: { id: true } });
+    const bases = run ? (await this.insuranceHistory(db, period, period))[0].bases : new Map((await this.compute(db, period)).map((r) => [r.employeeId, r.insuranceBase]));
+    return { hasRun: !!run, bases };
+  }
+
+  /** Mức đóng các tháng đã chốt lương trong khoảng, mới nhất trước. Bảng lương cũ chưa ghi mức đóng: suy từ BHXH đã trừ. */
+  async insuranceHistory(db: Db, from: string, to: string): Promise<{ period: string; bases: Map<string, number> }[]> {
+    const runs = await db.payrollRun.findMany({
+      where: { period: { gte: from, lte: to } }, orderBy: { period: 'desc' },
+      select: { period: true, lines: { select: { employeeId: true, insuranceBase: true, bhxhEe: true, employee: { select: { baseSalary: true, insuranceSalary: true } } } } },
+    });
+    return Promise.all(runs.map(async (r) => {
+      const p = await this.loadParams(db, r.period);
+      return {
+        period: r.period,
+        bases: new Map(r.lines.map((l) => {
+          if (l.insuranceBase) return [l.employeeId, num(l.insuranceBase)];
+          const paid = num(l.bhxhEe);
+          const current = num(l.employee.insuranceSalary ?? l.employee.baseSalary);
+          // Mức hiện tại cho đúng số đã trừ (kể cả khi chạm trần) thì lấy mức đó, khỏi lệch do làm tròn.
+          return [l.employeeId, !paid || !p.bhxhEmployee ? 0 : premiums(current, p).bhxhEe === paid ? current : Math.round((paid * 100) / p.bhxhEmployee)];
+        })),
+      };
+    }));
   }
 
   private totals(rows: { gross: number; net: number; pit: number; bhxhEe: number; bhytEe: number; bhtnEe: number; bhxhEr: number; bhytEr: number; bhtnEr: number; kpcd: number }[]) {
@@ -340,7 +395,7 @@ export class PayrollService {
               employeeId: r.employeeId, center: r.center, gross: r.gross, adjustment: r.adjustment,
               bhxhEe: r.bhxhEe, bhytEe: r.bhytEe, bhtnEe: r.bhtnEe, taxable: r.taxable, pit: r.pit, net: r.net,
               bhxhEr: r.bhxhEr, bhytEr: r.bhytEr, bhtnEr: r.bhtnEr, kpcd: r.kpcd, timePay: r.timePay, allowance: r.allowance, piecework: r.piecework,
-              overtime: r.overtime, taxExempt: r.taxExempt, deduction: r.deduction, paidDays: r.paidDays, taxMode: r.taxMode,
+              overtime: r.overtime, taxExempt: r.taxExempt, deduction: r.deduction, paidDays: r.paidDays, taxMode: r.taxMode, insuranceBase: r.insuranceBase,
             })),
           },
         },
