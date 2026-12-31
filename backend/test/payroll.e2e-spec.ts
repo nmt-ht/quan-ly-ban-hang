@@ -129,9 +129,41 @@ describe('Lương nâng cao (e2e)', () => {
     await get('payroll/pit?from=2019-04&to=2019-01').expect(400);
     const r = (await get('payroll/pit?from=2019-01&to=2019-03').expect(200)).body;
     expect(r.periods).toEqual([P]);
-    expect(r.total).toEqual({ people: 3, income: 34_400_000, taxExempt: 750_000, pit: 708_500, withheldPeople: 2, withheldIncome: 29_400_000 });
+    expect(r.total).toEqual({ people: 3, income: 34_400_000, taxExempt: 750_000, pit: 708_500, withheldPeople: 2, withheldIncome: 29_400_000, withheldTaxable: 11_170_000 });
     expect(r.contract).toMatchObject({ people: 2, pit: 408_500 });
     expect(r.casual).toMatchObject({ people: 1, income: 3_000_000, pit: 300_000 });
     expect(r.rows[2]).toMatchObject({ taxCode: '8001', months: 1 });
+  });
+
+  it('người phụ thuộc: kê danh sách thì bảng lương đếm theo tháng, một người không giảm trừ ở hai nơi', async () => {
+    const child = { name: 'Con An', birthDate: '2015-02-01', taxCode: '079215000001', relation: 'CON', fromMonth: '2019-05', toMonth: '2019-06' };
+    const put = (key: string, dependentList: object[]) => qa.manager.patch(`/api/accounting/employees/${id[key]}`, { dependentList });
+    await put('office', [{ ...child, taxCode: '123' }]).expect(400);
+    await put('office', [{ ...child, birthDate: '2015-02-30' }]).expect(400);
+    await put('office', [{ ...child, toMonth: '2019-04' }]).expect(400);
+    await put('office', [child, { ...child, fromMonth: '2019-06', toMonth: null }]).expect(400);
+    expect((await put('office', [child]).expect(200)).body.dependentList).toEqual([child]);
+    await put('piece', [{ ...child, fromMonth: '2019-06', toMonth: null }]).expect(409);
+    await put('piece', [{ ...child, fromMonth: '2019-07', toMonth: null }]).expect(200);
+    await put('piece', []).expect(200);
+    await qa.manager.patch(`/api/accounting/employees/${id.office}`, { note: 'x' }).expect(200); // không gửi danh sách thì giữ nguyên
+    const deduction = async (period: string) => (await post('payroll/preview', { period }).expect(200)).body.rows[0].deduction;
+    expect([await deduction('2019-04'), await deduction('2019-05'), await deduction('2019-07')]).toEqual([15_500_000, 21_700_000, 15_500_000]);
+  });
+
+  it('quyết toán năm: uỷ quyền thì giảm trừ đủ 12 tháng và ra số thừa, không uỷ quyền chỉ liệt kê', async () => {
+    await qa.sale.get('/api/accounting/payroll/pit-year/2019').expect(403);
+    const y = (await get('payroll/pit-year/2019').expect(200)).body;
+    expect(y).toMatchObject({ people: 3 });
+    expect(y.missingPeriods).toHaveLength(11);
+    expect(y.contract[0]).toMatchObject({ income: 26_400_000, withheld: 408_500, authorized: false, taxable: 8_170_000, due: 0, overpaid: 0 });
+    expect(y.casual).toEqual([expect.objectContaining({ income: 3_000_000, withheld: 300_000 })]);
+    await post('payroll/pit-year/2019/authorizations', { employeeIds: ['khong-co'], authorized: true }).expect(404);
+    const a = (await post('payroll/pit-year/2019/authorizations', { employeeIds: [id.office], authorized: true }).expect(200)).body;
+    expect(a.contract[0]).toMatchObject({ authorized: true, deduction: 12 * 15_500_000 + 2 * 6_200_000, taxable: 0, due: 0, overpaid: 408_500, missingDependents: false });
+    expect(a.contract[0].dependents).toEqual([expect.objectContaining({ taxCode: '079215000001', months: 2, from: '2019-05', to: '2019-06' })]);
+    const off = (await post('payroll/pit-year/2019/authorizations', { employeeIds: [id.office], authorized: false }).expect(200)).body;
+    expect(off.contract[0].authorized).toBe(false);
+    expect((await get('payroll/pit-year/2018').expect(200)).body.contract).toEqual([]);
   });
 });

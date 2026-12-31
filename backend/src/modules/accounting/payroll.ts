@@ -1,9 +1,9 @@
 import {
-  BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, Injectable, NotFoundException, Param, Patch, Post, Query, UseGuards,
+  BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpStatus, Injectable, NotFoundException, Param, ParseIntPipe, Patch, Post, Query, UseGuards,
 } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsPositive, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
-import { OvertimeTax, PayType, PayrollCenter, PayrollTaxMode, Prisma } from '@prisma/client';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsPositive, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { DependentRelation, OvertimeTax, PayType, PayrollCenter, PayrollTaxMode, Prisma } from '@prisma/client';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { PermissionsGuard } from '../../auth/permissions.guard.js';
 import { CurrentUser, RequirePermissions } from '../../auth/permissions.decorator.js';
@@ -17,6 +17,7 @@ import { vnd } from '../../audit/audit.diff.js';
 import { LedgerService } from './ledger.service.js';
 import { CENTER_ACCOUNT, DEFAULT_BRACKETS, PayrollParams, TaxBracket, computePayroll } from './payroll.rules.js';
 import { attendance } from './timesheet.rules.js';
+import { PIT_WAIVER, monthsInYear, settlePit } from './pit-year.rules.js';
 
 type Db = Prisma.TransactionClient | PrismaService;
 const num = (d: Prisma.Decimal | null | undefined) => (d ? d.toNumber() : 0);
@@ -32,6 +33,20 @@ function monthEnd(period: string): string {
 }
 
 // ---------- DTOs ----------
+export class DependentDto {
+  @Text(120) name!: string;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Nhập ngày sinh người phụ thuộc' }) birthDate!: string;
+  @Matches(/^(\d{10}|\d{12})$/, { message: 'Mã số thuế hoặc số định danh người phụ thuộc phải có 10 hoặc 12 chữ số' }) taxCode!: string;
+  @IsEnum(DependentRelation) relation!: DependentRelation;
+  @Matches(PERIOD, { message: 'Chọn tháng bắt đầu giảm trừ' }) fromMonth!: string;
+  @IsOptional() @Matches(PERIOD, { message: 'Tháng kết thúc giảm trừ phải có dạng YYYY-MM' }) toMonth?: string | null;
+}
+
+export class PitAuthorizationDto {
+  @IsArray() @ArrayMaxSize(5000) @IsString({ each: true }) employeeIds!: string[];
+  @IsBoolean() authorized!: boolean;
+}
+
 export class EmployeeDto {
   @Text(120) name!: string;
   @IsIn(CENTERS as unknown as string[]) center!: PayrollCenter;
@@ -45,6 +60,7 @@ export class EmployeeDto {
   @IsOptional() @OptionalText(120) bankName?: string;
   @IsOptional() @OptionalText(40) bankAccount?: string;
   @IsOptional() @OptionalText(300) note?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(30) @ValidateNested({ each: true }) @Type(() => DependentDto) dependentList?: DependentDto[];
 }
 
 export class EmployeeUpdateDto {
@@ -62,6 +78,8 @@ export class EmployeeUpdateDto {
   @IsOptional() @IsString() @MaxLength(120) bankName?: string;
   @IsOptional() @IsString() @MaxLength(40) bankAccount?: string;
   @IsOptional() @OptionalText(300) note?: string;
+  /** Gửi thì thay cả danh sách; không gửi là giữ nguyên. */
+  @IsOptional() @IsArray() @ArrayMaxSize(30) @ValidateNested({ each: true }) @Type(() => DependentDto) dependentList?: DependentDto[];
 }
 
 export class BracketDto {
@@ -195,16 +213,42 @@ export class PayrollService {
   }
 
   // ---------- Nhân viên ----------
-  private employeeView(e: Prisma.EmployeeGetPayload<object>) {
+  /** Số người phụ thuộc của một tháng: theo danh sách đã kê, chưa kê ai thì lấy số nhập tay. */
+  private dependentsAt(e: { dependents: number; dependentList: { fromMonth: string; toMonth: string | null }[] }, period: string) {
+    return e.dependentList.length ? e.dependentList.filter((d) => d.fromMonth <= period && (!d.toMonth || d.toMonth >= period)).length : e.dependents;
+  }
+
+  /** Thay danh sách người phụ thuộc. Mỗi người chỉ được giảm trừ cho một người nộp thuế trong cùng tháng. */
+  private async saveDependents(tx: Prisma.TransactionClient, employeeId: string, list: DependentDto[]) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('employee-dependents'))`;
+    const overlap = (a: { fromMonth: string; toMonth?: string | null }, b: { fromMonth: string; toMonth?: string | null }) =>
+      a.fromMonth <= (b.toMonth ?? '9999-12') && b.fromMonth <= (a.toMonth ?? '9999-12');
+    for (const [i, d] of list.entries()) {
+      const born = fromDay(d.birthDate)!;
+      if (Number.isNaN(born.getTime()) || toDay(born) !== d.birthDate || d.birthDate > vnDay()) throw new BadRequestException(`Ngày sinh của ${d.name} không đúng.`);
+      if (d.toMonth && d.toMonth < d.fromMonth) throw new BadRequestException(`Tháng kết thúc giảm trừ của ${d.name} trước tháng bắt đầu.`);
+      if (list.slice(0, i).some((x) => x.taxCode === d.taxCode && overlap(x, d))) throw new BadRequestException(`${d.name} được kê hai lần trong cùng thời gian.`);
+    }
+    const others = await tx.employeeDependent.findMany({ where: { taxCode: { in: list.map((d) => d.taxCode) }, employeeId: { not: employeeId } }, include: { employee: { select: { code: true, name: true } } } });
+    for (const o of others) {
+      const d = list.find((x) => x.taxCode === o.taxCode && overlap(x, o));
+      if (d) throw new ConflictException(`${d.name} (${d.taxCode}) đang được ${o.employee.code} ${o.employee.name} đăng ký giảm trừ trong cùng thời gian.`);
+    }
+    await tx.employeeDependent.deleteMany({ where: { employeeId } });
+    await tx.employeeDependent.createMany({ data: list.map((d) => ({ employeeId, name: d.name, birthDate: fromDay(d.birthDate)!, taxCode: d.taxCode, relation: d.relation, fromMonth: d.fromMonth, toMonth: d.toMonth || null })) });
+  }
+
+  private employeeView(e: Prisma.EmployeeGetPayload<{ include: { dependentList: true } }>) {
     return {
       id: e.id, code: e.code, name: e.name, center: e.center, baseSalary: num(e.baseSalary), allowance: num(e.allowance),
-      insuranceSalary: e.insuranceSalary ? num(e.insuranceSalary) : null, dependents: e.dependents, isActive: e.isActive, note: e.note,
+      insuranceSalary: e.insuranceSalary ? num(e.insuranceSalary) : null, dependents: this.dependentsAt(e, vnDay().slice(0, 7)), isActive: e.isActive, note: e.note,
       payType: e.payType, taxMode: e.taxMode, taxCode: e.taxCode, bankName: e.bankName, bankAccount: e.bankAccount,
+      dependentList: e.dependentList.map((d) => ({ name: d.name, birthDate: toDay(d.birthDate)!, taxCode: d.taxCode, relation: d.relation, fromMonth: d.fromMonth, toMonth: d.toMonth })),
     };
   }
 
   async employees() {
-    return (await this.prisma.employee.findMany({ orderBy: { code: 'asc' } })).map((e) => this.employeeView(e));
+    return (await this.prisma.employee.findMany({ orderBy: { code: 'asc' }, include: { dependentList: { orderBy: { birthDate: 'asc' } } } })).map((e) => this.employeeView(e));
   }
 
   async createEmployee(dto: EmployeeDto) {
@@ -218,15 +262,17 @@ export class PayrollService {
         },
       });
       await this.audit.log(tx, { action: 'employee.create', entityType: 'Employee', entityId: e.id, entityCode: code, summary: `Thêm nhân viên ${code} ${dto.name}` });
-      return this.employeeView(e);
+      if (dto.dependentList?.length) await this.saveDependents(tx, e.id, dto.dependentList);
+      return this.employeeView(await tx.employee.findUniqueOrThrow({ where: { id: e.id }, include: { dependentList: true } }));
     });
   }
 
-  async updateEmployee(id: string, dto: EmployeeUpdateDto) {
+  async updateEmployee(id: string, { dependentList, ...dto }: EmployeeUpdateDto) {
     return this.prisma.$transaction(async (tx) => {
       const cur = await tx.employee.findUnique({ where: { id } });
       if (!cur) throw new NotFoundException('Không tìm thấy nhân viên.');
-      const e = await tx.employee.update({ where: { id }, data: { ...dto, ...(dto.taxCode !== undefined && { taxCode: dto.taxCode || null }), ...(dto.bankName !== undefined && { bankName: dto.bankName || null }), ...(dto.bankAccount !== undefined && { bankAccount: dto.bankAccount || null }) } });
+      if (dependentList) await this.saveDependents(tx, id, dependentList);
+      const e = await tx.employee.update({ where: { id }, include: { dependentList: true }, data: { ...dto, ...(dto.taxCode !== undefined && { taxCode: dto.taxCode || null }), ...(dto.bankName !== undefined && { bankName: dto.bankName || null }), ...(dto.bankAccount !== undefined && { bankAccount: dto.bankAccount || null }) } });
       await this.audit.log(tx, { action: 'employee.update', entityType: 'Employee', entityId: id, entityCode: cur.code, summary: `Sửa nhân viên ${cur.code} ${cur.name}` });
       return this.employeeView(e);
     });
@@ -243,7 +289,7 @@ export class PayrollService {
     ]);
     const lines = new Map((sheet?.lines ?? []).map((l) => [l.employeeId, l]));
     const piecework = new Map(pieces.map((p) => [p.employeeId, num(p._sum.amount)]));
-    const employees = await db.employee.findMany({ where: { OR: [{ isActive: true }, { id: { in: [...lines.keys(), ...piecework.keys()] } }] }, orderBy: { code: 'asc' } });
+    const employees = await db.employee.findMany({ where: { OR: [{ isActive: true }, { id: { in: [...lines.keys(), ...piecework.keys()] } }] }, orderBy: { code: 'asc' }, include: { dependentList: true } });
     const rows = employees.map((e) => {
       const adjustment = adj.get(e.id) ?? 0;
       const l = lines.get(e.id);
@@ -252,7 +298,7 @@ export class PayrollService {
       } : null;
       const r = computePayroll({
         baseSalary: num(e.baseSalary), allowance: num(e.allowance), insuranceSalary: e.insuranceSalary ? num(e.insuranceSalary) : null,
-        dependents: e.dependents, adjustment, payType: e.payType, taxMode: e.taxMode, piecework: piecework.get(e.id) ?? 0, attended,
+        dependents: this.dependentsAt(e, period), adjustment, payType: e.payType, taxMode: e.taxMode, piecework: piecework.get(e.id) ?? 0, attended,
       }, params);
       // missingTimesheet: kỳ này có chấm công nhưng nhân viên chưa có dòng, đang tính đủ lương.
       return { employeeId: e.id, code: e.code, name: e.name, center: e.center, taxMode: e.taxMode, paidDays: attended?.paidDays ?? null, missingTimesheet: !!sheet && !l, adjustment, ...r };
@@ -394,12 +440,60 @@ export class PayrollService {
       return {
         people: new Set(list.map((r) => r.employeeId)).size, income: s((r) => r.gross - r.taxExempt), taxExempt: s((r) => r.taxExempt), pit: s((r) => r.pit),
         withheldPeople: new Set(withheld.map((r) => r.employeeId)).size, withheldIncome: withheld.reduce((t, r) => t + r.gross - r.taxExempt, 0),
+        withheldTaxable: withheld.reduce((t, r) => t + r.taxable, 0),
       };
     };
     return {
       from, to, periods: runs.map((r) => r.period), rows,
       contract: side(rows.filter((r) => r.taxMode === 'LUY_TIEN')), casual: side(rows.filter((r) => r.taxMode === 'KHAU_TRU')), total: side(rows),
     };
+  }
+
+  /** Quyết toán thuế TNCN cả năm (05/QTT-TNCN): từng người có hợp đồng, người thời vụ và người phụ thuộc được giảm trừ. */
+  async pitYear(year: number) {
+    if (year < 2000 || year > 2100) throw new BadRequestException('Chọn năm quyết toán.');
+    const [data, params, granted] = await Promise.all([
+      this.pit(`${year}-01`, `${year}-12`), this.loadParams(this.prisma, `${year}-12`),
+      this.prisma.pitAuthorization.findMany({ where: { year }, select: { employeeId: true } }),
+    ]);
+    const authorized = new Set(granted.map((g) => g.employeeId));
+    const staff = new Map((await this.prisma.employee.findMany({
+      where: { id: { in: data.rows.map((r) => r.employeeId) } }, select: { id: true, dependents: true, dependentList: { orderBy: { birthDate: 'asc' } } },
+    })).map((e) => [e.id, e]));
+    const contract = data.rows.filter((r) => r.taxMode === 'LUY_TIEN').map((r) => {
+      const e = staff.get(r.employeeId)!;
+      const dependents = e.dependentList.flatMap((d) => {
+        const m = monthsInYear(d.fromMonth, d.toMonth, year);
+        return m.months ? [{ name: d.name, birthDate: toDay(d.birthDate)!, taxCode: d.taxCode, relation: d.relation, ...m }] : [];
+      });
+      const income = r.gross - r.taxExempt;
+      const isAuthorized = authorized.has(r.employeeId);
+      return {
+        employeeId: r.employeeId, code: r.code, name: r.name, taxCode: r.taxCode, months: r.months, income, taxExempt: r.taxExempt, insurance: r.insurance, withheld: r.pit,
+        authorized: isAuthorized, dependents,
+        // Bảng lương đã trừ người phụ thuộc theo số nhập tay, chưa có tên để kê ở phụ lục 05-3.
+        missingDependents: !e.dependentList.length && e.dependents > 0,
+        ...settlePit({ income, insurance: r.insurance, withheld: r.pit, monthlyDeduction: r.deduction, authorized: isAuthorized, dependentMonths: dependents.reduce((s, d) => s + d.months, 0) }, params),
+      };
+    });
+    const casual = data.rows.filter((r) => r.taxMode === 'KHAU_TRU').map((r) => ({
+      employeeId: r.employeeId, code: r.code, name: r.name, taxCode: r.taxCode, months: r.months, income: r.gross - r.taxExempt, taxExempt: r.taxExempt, withheld: r.pit,
+    }));
+    const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+    return { year, waiver: PIT_WAIVER, people: data.total.people, missingPeriods: months.filter((m) => !data.periods.includes(m)), contract, casual };
+  }
+
+  async setPitAuthorization(year: number, dto: PitAuthorizationDto) {
+    const ids = [...new Set(dto.employeeIds)];
+    await this.prisma.$transaction(async (tx) => {
+      const known = await tx.employee.findMany({ where: { id: { in: ids } }, select: { code: true, name: true } });
+      if (known.length !== ids.length) throw new NotFoundException('Không tìm thấy nhân viên.');
+      if (dto.authorized) await tx.pitAuthorization.createMany({ data: ids.map((employeeId) => ({ year, employeeId })), skipDuplicates: true });
+      else await tx.pitAuthorization.deleteMany({ where: { year, employeeId: { in: ids } } });
+      const who = known.length > 3 ? `${known.length} nhân viên` : known.map((e) => `${e.code} ${e.name}`).join(', ');
+      await this.audit.log(tx, { action: 'payroll.pit_authorize', entityType: 'PitAuthorization', entityId: String(year), summary: `${dto.authorized ? 'Ghi nhận' : 'Bỏ'} uỷ quyền quyết toán thuế TNCN năm ${year}: ${who}` });
+    });
+    return this.pitYear(year);
   }
 
   /** Huỷ bảng lương để tính lại: đảo bút toán đã ghi, xoá bảng lương (nhật ký hoạt động vẫn giữ dấu vết). */
@@ -493,6 +587,19 @@ export class PayrollController {
   @Get('pit')
   pit(@Query('from') from = '', @Query('to') to = '') {
     return this.svc.pit(from, to);
+  }
+
+  @RequirePermissions('accounting.payroll')
+  @Get('pit-year/:year')
+  pitYear(@Param('year', ParseIntPipe) year: number) {
+    return this.svc.pitYear(year);
+  }
+
+  @RequirePermissions('accounting.payroll')
+  @Post('pit-year/:year/authorizations')
+  @HttpCode(HttpStatus.OK)
+  setPitAuthorization(@Param('year', ParseIntPipe) year: number, @Body() dto: PitAuthorizationDto) {
+    return this.svc.setPitAuthorization(year, dto);
   }
 
   @RequirePermissions('accounting.payroll')

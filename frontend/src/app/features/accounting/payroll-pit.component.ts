@@ -1,5 +1,5 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { errorText } from '../../core/api/api.service';
 import { PitRow, PitView } from '../../core/models/payroll.models';
@@ -9,7 +9,11 @@ import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { DataTableColumn, DataTableComponent } from '../../shared/data-table/data-table.component';
 import { downloadWorkbook, exportFileName } from '../../shared/excel.util';
 import { formatVnd } from '../../shared/format.util';
+import { HtkkExportDialogComponent } from '../../shared/htkk/htkk-export-dialog.component';
+import { HtkkPeriod } from '../../shared/htkk/htkk-xml';
+import { pitReturnFile } from '../../shared/htkk/pit-return.xml';
 import { isoDay } from '../../shared/period';
+import { PayrollPitYearComponent } from './payroll-pit-year.component';
 
 /** Kỳ kê khai: cả năm, bốn quý, mười hai tháng → khoảng tháng. */
 export const pitRange = (year: number, part: string): { from: string; to: string } => {
@@ -18,6 +22,13 @@ export const pitRange = (year: number, part: string): { from: string; to: string
   const n = Number(part.slice(1));
   return part.startsWith('Q') ? { from: m(n * 3 - 2), to: m(n * 3) } : { from: m(n), to: m(n) };
 };
+
+/** Kỳ của tờ khai 05/KK-TNCN: một tháng hoặc một quý. */
+export function pitPeriod(year: number, part: string): HtkkPeriod {
+  const { from, to } = pitRange(year, part);
+  const last = new Date(year, Number(to.slice(5)), 0).getDate();
+  return { kind: part.startsWith('Q') ? 'Q' : 'M', n: Number(part.slice(1)), year, from: `${from}-01`, to: `${to}-${last}` };
+}
 
 const LINES: { label: string; key: 'people' | 'income' | 'taxExempt' | 'withheldPeople' | 'withheldIncome' | 'pit'; count?: boolean }[] = [
   { label: 'Số người được trả thu nhập', key: 'people', count: true }, { label: 'Tổng thu nhập chịu thuế đã trả', key: 'income' }, { label: 'Thu nhập làm thêm giờ được miễn thuế', key: 'taxExempt' },
@@ -28,7 +39,7 @@ const LINES: { label: string; key: 'people' | 'income' | 'taxExempt' | 'withheld
 @Component({
   selector: 'app-payroll-pit',
   standalone: true,
-  imports: [DataTableComponent, FormsModule, NavIconComponent],
+  imports: [DataTableComponent, FormsModule, HtkkExportDialogComponent, NavIconComponent, PayrollPitYearComponent],
   template: `
     <div class="filters-bar">
       <select aria-label="Kỳ kê khai" [ngModel]="part()" (ngModelChange)="part.set($event); load()">
@@ -38,9 +49,10 @@ const LINES: { label: string; key: 'people' | 'income' | 'taxExempt' | 'withheld
       </select>
       <select aria-label="Năm kê khai" [ngModel]="year()" (ngModelChange)="year.set(+$event); load()">@for (y of years; track y) { <option [value]="y">{{ y }}</option> }</select>
       <button type="button" class="btn" [disabled]="!data()?.rows?.length" (click)="exportXlsx()"><app-nav-icon name="download" />Xuất Excel</button>
+      @if (part() !== 'Y') { <button type="button" class="btn" [disabled]="!data()?.rows?.length" (click)="exportXml()"><app-nav-icon name="download" />Xuất 05/KK-TNCN cho HTKK</button> }
     </div>
     @if (data(); as d) {
-      <p class="hint">{{ d.periods.length ? 'Lấy từ bảng lương đã chốt tháng ' + periodText() + '.' : 'Chưa chốt bảng lương nào trong kỳ này.' }} Đối chiếu tên chỉ tiêu với mẫu tờ khai đang có hiệu lực trên phần mềm thuế trước khi nộp.</p>
+      <p class="hint">{{ d.periods.length ? 'Lấy từ bảng lương đã chốt tháng ' + periodText() + '.' : 'Chưa chốt bảng lương nào trong kỳ này.' }} Kế toán kiểm tra lại trong HTKK trước khi nộp.</p>
       @if (d.rows.length) {
         <div class="rp-surface book-wrap">
           <table class="line-table book-table">
@@ -49,13 +61,16 @@ const LINES: { label: string; key: 'people' | 'income' | 'taxExempt' | 'withheld
           </table>
         </div>
       }
+      @if (part() === 'Y') { <app-payroll-pit-year [year]="year()" /> }
       <app-data-table [columns]="columns" [rows]="d.rows" emptyTitle="Chưa có số liệu" emptyHint="Chốt bảng lương các tháng trong kỳ kê khai để có số ở đây." />
     }
+    <app-htkk-export-dialog />
   `,
 })
 export class PayrollPitComponent {
   private readonly svc = inject(AccountingService);
   private readonly toast = inject(ToastService);
+  private readonly htkk = viewChild.required(HtkkExportDialogComponent);
   readonly lines = LINES;
   readonly months = Array.from({ length: 12 }, (_, i) => i + 1);
   private readonly now = isoDay(new Date());
@@ -89,6 +104,12 @@ export class PayrollPitComponent {
       const d = await this.svc.payrollPit(from, to);
       if (seq === this.seq) this.data.set(d);
     } catch (e) { this.toast.error(errorText(e)); }
+  }
+
+  exportXml() {
+    const d = this.data()!;
+    const period = pitPeriod(this.year(), this.part());
+    void this.htkk().open(`Xuất 05/KK-TNCN ${period.kind === 'Q' ? 'quý' : 'tháng'} ${period.n}/${period.year} cho HTKK`, (taxpayer, today) => pitReturnFile(d, period, taxpayer, today));
   }
 
   async exportXlsx() {

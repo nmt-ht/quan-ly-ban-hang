@@ -544,11 +544,45 @@ model Employee {
   note            String?
   createdAt       DateTime       @default(now())
 
-  payrollLines    PayrollLine[]
-  advances        Advance[]
-  timesheetLines  TimesheetLine[]
-  piecework       PieceworkEntry[]
-  payrollPayments PayrollPaymentLine[]
+  payrollLines      PayrollLine[]
+  advances          Advance[]
+  timesheetLines    TimesheetLine[]
+  piecework         PieceworkEntry[]
+  payrollPayments   PayrollPaymentLine[]
+  dependentList     EmployeeDependent[]
+  pitAuthorizations PitAuthorization[]
+}
+
+// Người phụ thuộc đã đăng ký giảm trừ. Có danh sách thì bảng lương đếm theo từng tháng, thay cho số Employee.dependents nhập tay.
+model EmployeeDependent {
+  id         String            @id @default(uuid())
+  employeeId String
+  employee   Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  name       String
+  birthDate  DateTime          @db.Date
+  taxCode    String // mã số thuế hoặc số định danh
+  relation   DependentRelation
+  fromMonth  String // YYYY-MM
+  toMonth    String? // YYYY-MM; null = còn giảm trừ
+
+  @@index([employeeId])
+  @@index([taxCode])
+}
+
+enum DependentRelation {
+  CON
+  VO_CHONG
+  CHA_ME
+  KHAC
+}
+
+// Nhân viên uỷ quyền cho công ty quyết toán thuế TNCN thay trong một năm.
+model PitAuthorization {
+  year       Int
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@id([year, employeeId])
 }
 
 // THANG: lương tháng theo ngày công. KHOAN: hưởng theo sản lượng (PieceworkEntry); baseSalary chỉ để đóng bảo hiểm, trả ngày phép, lễ.

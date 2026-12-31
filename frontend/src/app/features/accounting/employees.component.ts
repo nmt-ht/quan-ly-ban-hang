@@ -3,10 +3,13 @@ import { Component, TemplateRef, computed, inject, signal, viewChild } from '@an
 import { FormsModule } from '@angular/forms';
 import { AccountingService, EmployeeInput } from '../../core/services/accounting.service';
 import { errorText } from '../../core/api/api.service';
-import { EmployeeView, PayrollCenterKey } from '../../core/models/domain.models';
+import { DependentView, EmployeeView, PayrollCenterKey } from '../../core/models/domain.models';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { DataTableColumn, DataTableComponent } from '../../shared/data-table/data-table.component';
 import { formatVnd } from '../../shared/format.util';
+import { DateInputDirective } from '../../shared/date-input/date-input.directive';
+import { MonthPickerComponent } from '../../shared/month-picker/month-picker.component';
+import { isoDay } from '../../shared/period';
 import { MoneyInputDirective } from '../../shared/money-input.directive';
 import { newestFirst } from '../../shared/column-sort';
 import { ToastService } from '../../core/services/toast.service';
@@ -23,7 +26,7 @@ function blank(): EmployeeInput & { insuranceSalary: number | null } {
 @Component({
   selector: 'app-accounting-employees',
   standalone: true,
-  imports: [FormsModule, NavIconComponent, DataTableComponent, MoneyInputDirective],
+  imports: [FormsModule, NavIconComponent, DataTableComponent, MoneyInputDirective, DateInputDirective, MonthPickerComponent],
   template: `
     <div class="page-header">
       <div>
@@ -80,7 +83,8 @@ function blank(): EmployeeInput & { insuranceSalary: number | null } {
           </div>
           <div class="field">
             <label for="nv-dep">Người phụ thuộc</label>
-            <input id="nv-dep" type="number" min="0" class="num" [(ngModel)]="form.dependents" />
+            <input id="nv-dep" type="number" min="0" class="num" [disabled]="dependents().length > 0" [(ngModel)]="form.dependents" />
+            @if (dependents().length) { <span class="hint">Đếm theo danh sách bên dưới.</span> }
           </div>
           <div class="field">
             <label for="nv-tax">Mã số thuế cá nhân</label>
@@ -95,6 +99,30 @@ function blank(): EmployeeInput & { insuranceSalary: number | null } {
             <input id="nv-acc" type="text" maxlength="40" class="num" [(ngModel)]="form.bankAccount" />
           </div>
         </div>
+
+        <h3 class="form-section-title">Người phụ thuộc giảm trừ thuế</h3>
+        <p class="hint">Tờ khai quyết toán năm cần tên từng người. Có danh sách thì bảng lương mỗi tháng tự đếm theo thời gian giảm trừ.</p>
+        @for (d of dependents(); track d; let i = $index) {
+          <fieldset class="form-grid-3 dep-row">
+            <legend class="visually-hidden">Người phụ thuộc {{ i + 1 }}</legend>
+            <div class="field"><label [for]="'dep-name-' + i">Họ tên <span class="required-mark">*</span></label><input [id]="'dep-name-' + i" type="text" maxlength="120" [(ngModel)]="d.name" /></div>
+            <div class="field"><label [for]="'dep-birth-' + i">Ngày sinh <span class="required-mark">*</span></label><input [id]="'dep-birth-' + i" appDate [(ngModel)]="d.birthDate" [max]="today" /></div>
+            <div class="field"><label [for]="'dep-tax-' + i">Mã số thuế hoặc số định danh <span class="required-mark">*</span></label><input [id]="'dep-tax-' + i" type="text" inputmode="numeric" maxlength="12" class="num" [(ngModel)]="d.taxCode" /></div>
+            <div class="field"><label [for]="'dep-rel-' + i">Quan hệ</label>
+              <select [id]="'dep-rel-' + i" [(ngModel)]="d.relation"><option value="CON">Con</option><option value="VO_CHONG">Vợ/chồng</option><option value="CHA_ME">Cha/mẹ</option><option value="KHAC">Khác</option></select>
+            </div>
+            <div class="field"><label [for]="'dep-from-' + i">Giảm trừ từ tháng</label><app-month-picker [inputId]="'dep-from-' + i" ariaLabel="Từ tháng" [value]="d.fromMonth" (valueChange)="d.fromMonth = $event" /></div>
+            <div class="field">
+              <label [for]="'dep-to-' + i">Đến hết tháng</label>
+              @if (d.toMonth) {
+                <span class="dep-to"><app-month-picker [inputId]="'dep-to-' + i" ariaLabel="Đến tháng" [value]="d.toMonth" (valueChange)="d.toMonth = $event" />
+                  <button type="button" class="btn" (click)="d.toMonth = null">Bỏ</button></span>
+              } @else { <button type="button" class="btn" [id]="'dep-to-' + i" (click)="d.toMonth = month">Còn giảm trừ. Đặt tháng cuối</button> }
+            </div>
+            <div class="toolbar span-2"><button type="button" class="btn" (click)="removeDependent(i)"><app-nav-icon name="trash" />Bỏ người này</button></div>
+          </fieldset>
+        }
+        <button type="button" class="btn" (click)="addDependent()"><app-nav-icon name="plus" />Thêm người phụ thuộc</button>
       </section>
 
       <div class="form-actions-bar">
@@ -116,7 +144,7 @@ function blank(): EmployeeInput & { insuranceSalary: number | null } {
       </span>
     </ng-template>
   `,
-  styles: [`.money-field { text-align: right; }`],
+  styles: [`.money-field { text-align: right; } .dep-row { border: 0; border-bottom: var(--rule-hair) solid var(--color-rule); margin: 0 0 var(--space-sm); padding: 0 0 var(--space-sm); min-width: 0; } .dep-to { display: flex; flex-wrap: wrap; gap: var(--space-2xs); }`],
 })
 export class AccountingEmployeesComponent {
   protected readonly toast = inject(ToastService);
@@ -128,6 +156,9 @@ export class AccountingEmployeesComponent {
   readonly money = formatVnd;
   readonly centers = (Object.keys(CENTER_LABEL) as PayrollCenterKey[]).map((key) => ({ key, label: CENTER_LABEL[key] }));
   form = blank();
+  readonly dependents = signal<DependentView[]>([]);
+  readonly today = isoDay(new Date());
+  readonly month = this.today.slice(0, 7);
   private readonly rowActionsRef = viewChild<TemplateRef<{ $implicit: EmployeeView }>>('rowActionsTpl');
   readonly rowActions = computed(() => this.rowActionsRef());
 
@@ -151,12 +182,21 @@ export class AccountingEmployeesComponent {
 
   openForm() {
     if (this.showForm()) { this.showForm.set(false); return; }
-    this.editingId.set(null); this.form = blank(); this.showForm.set(true);
+    this.editingId.set(null); this.form = blank(); this.dependents.set([]); this.showForm.set(true);
+  }
+
+  addDependent() {
+    this.dependents.update((l) => [...l, { name: '', birthDate: '', taxCode: '', relation: 'CON', fromMonth: `${this.today.slice(0, 4)}-01`, toMonth: null }]);
+  }
+
+  removeDependent(i: number) {
+    this.dependents.update((l) => l.filter((_, k) => k !== i));
   }
 
   edit(e: EmployeeView) {
     this.editingId.set(e.id);
     this.form = { name: e.name, center: e.center, baseSalary: e.baseSalary, allowance: e.allowance, insuranceSalary: e.insuranceSalary ?? null, dependents: e.dependents, payType: e.payType, taxMode: e.taxMode, taxCode: e.taxCode ?? '', bankName: e.bankName ?? '', bankAccount: e.bankAccount ?? '' };
+    this.dependents.set(e.dependentList.map((d) => ({ ...d, toMonth: d.toMonth ?? null })));
     this.showForm.set(true);
   }
 
@@ -167,6 +207,7 @@ export class AccountingEmployeesComponent {
       allowance: Number(this.form.allowance) || 0, dependents: Number(this.form.dependents) || 0,
       insuranceSalary: String(this.form.insuranceSalary ?? '') === '' ? null : Number(this.form.insuranceSalary),
       payType: this.form.payType, taxMode: this.form.taxMode, taxCode: this.form.taxCode, bankName: this.form.bankName, bankAccount: this.form.bankAccount,
+      dependentList: this.dependents().map((d) => ({ ...d, taxCode: d.taxCode.trim() })),
     };
     try {
       const id = this.editingId();

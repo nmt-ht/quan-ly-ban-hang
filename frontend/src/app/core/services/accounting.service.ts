@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { ApiService } from '../api/api.service';
 import {
-  Account, AccountKind, BalanceSheetView, EmployeeView, FixedAssetView, IncomeStatementView, JournalEntryView, LedgerView, OpeningBalancesView,
+  Account, AccountKind, BalanceSheetView, DependentView, EmployeeView, FixedAssetView, IncomeStatementView, JournalEntryView, LedgerView, OpeningBalancesView,
   PayrollCenterKey, PayrollParamsView, PayrollSettingsVersion, PayrollRunSummary, PayrollSheetView, PrepaidItemView, ProductionCostRow, TrialBalanceView,
 } from '../models/domain.models';
 import {
@@ -17,6 +17,7 @@ import { FinancialNotesView, FinancialPositionView, IncomeStatementTt133View, Jo
 export interface EmployeeInput {
   name: string; center: PayrollCenterKey; baseSalary: number; allowance?: number; insuranceSalary?: number | null; dependents?: number; note?: string;
   payType?: 'THANG' | 'KHOAN'; taxMode?: 'LUY_TIEN' | 'KHAU_TRU'; taxCode?: string; bankName?: string; bankAccount?: string;
+  dependentList?: DependentView[];
 }
 
 export interface ProductionCostInput {
@@ -28,7 +29,7 @@ export interface PrepaidItemInput { name: string; cost: number; startDate: strin
 /** Tài sản cố định và công cụ dụng cụ dùng chung mẫu kiểm kê, điều chuyển; mỗi loại một đường dẫn. */
 export type AssetKind = 'asset' | 'tool';
 
-import { PayrollDue, PayrollPaymentInput, PayrollPaymentView, PieceworkInput, PieceworkRow, PieceworkView, PitView, TimesheetInput, TimesheetView } from '../models/payroll.models';
+import { PayrollDue, PayrollPaymentInput, PayrollPaymentView, PieceworkInput, PieceworkRow, PieceworkView, PitView, PitYearView, TimesheetInput, TimesheetView } from '../models/payroll.models';
 import { AssetAdjustmentInput, AssetAdjustmentView, AssetBookRow, AssetCountInput, AssetCountView, AssetTransferInput, AssetTransferView } from '../models/asset.models';
 
 export interface FixedAssetInput { name: string; cost: number; usageStartDate: string; usefulLifeMonths: number; openingAccumulated?: number; expenseAccount?: string; department?: string; note?: string }
@@ -356,6 +357,14 @@ export class AccountingService {
 
   payrollPit(from: string, to: string) {
     return this.api.get<PitView>('/accounting/payroll/pit?' + new URLSearchParams({ from, to }).toString());
+  }
+
+  pitYear(year: number) {
+    return this.api.get<PitYearView>('/accounting/payroll/pit-year/' + year);
+  }
+
+  setPitAuthorization(year: number, employeeIds: string[], authorized: boolean) {
+    return this.api.post<PitYearView>(`/accounting/payroll/pit-year/${year}/authorizations`, { employeeIds, authorized });
   }
 
   productionCosts() {

@@ -763,6 +763,13 @@ export interface EmployeeView {
   id: string; code: string; name: string; center: PayrollCenterKey; baseSalary: number; allowance: number;
   insuranceSalary?: number; dependents: number; isActive: boolean; note?: string;
   payType: 'THANG' | 'KHOAN'; taxMode: 'LUY_TIEN' | 'KHAU_TRU'; taxCode?: string; bankName?: string; bankAccount?: string;
+  /** Có danh sách thì `dependents` là số người đang giảm trừ trong tháng này. */
+  dependentList: DependentView[];
+}
+export interface DependentView {
+  name: string; birthDate: string; taxCode: string; relation: 'CON' | 'VO_CHONG' | 'CHA_ME' | 'KHAC';
+  /** YYYY-MM; toMonth trống = còn giảm trừ. */
+  fromMonth: string; toMonth?: string | null;
 }
 /** upTo vắng = bậc cuối, không giới hạn (API bỏ giá trị null). */
 export interface TaxBracketView { upTo?: number | null; rate: number }
