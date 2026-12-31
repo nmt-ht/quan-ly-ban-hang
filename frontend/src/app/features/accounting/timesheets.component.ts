@@ -132,7 +132,8 @@ export const paidDays = (marks: AttendanceMark[]): number => marks.reduce((s, m)
     }
 
     <ng-template #pieceActionsTpl let-r>
-      <button type="button" class="icon-action" [attr.aria-label]="'Xoá ' + r.description + ' của ' + r.employeeName" title="Xoá" (click)="removePiece(r)"><app-nav-icon name="trash" /></button>
+      @if (r.fromStep) { <span class="hint" title="Xoá ở phần Công đoạn của lệnh sản xuất">Từ công đoạn</span> } @else {
+      <button type="button" class="icon-action" [attr.aria-label]="'Xoá ' + r.description + ' của ' + r.employeeName" title="Xoá" (click)="removePiece(r)"><app-nav-icon name="trash" /></button> }
     </ng-template>
   `,
   styles: [`

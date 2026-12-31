@@ -18,6 +18,7 @@ const RULES: [RegExp, string[]][] = [
   [/^\/kho\/phieu\/lap\/transfer$/, ['stock.transfer']],
   [/^\/kho\/phieu\/lap\/adjust$/, ['stock.adjust', 'stock.stocktake']],
   [/^\/kho\/phieu(\/|$)/, ['stock.view']],
+  [/^\/san-xuat\/quy-trinh$/, ['bom.view']],
   [/^\/san-xuat(\/|$)/, ['production.view']],
 
   [/^\/nha-cung-cap\/them$/, ['supplier.create']],

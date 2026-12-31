@@ -17,6 +17,11 @@ import { MARKS, daysIn, defaultMarks } from './timesheet.rules.js';
 
 type Tx = Prisma.TransactionClient;
 
+/** Tháng đã chốt bảng lương thì công và lương khoán của tháng đó đứng yên. */
+export async function assertPayrollOpen(tx: Tx, period: string): Promise<void> {
+  if (await tx.payrollRun.findUnique({ where: { period }, select: { id: true } })) throw new BadRequestException(`Kỳ ${period} đã chốt bảng lương: huỷ bảng lương trước khi sửa công, lương khoán.`);
+}
+
 export class TimesheetLineDto {
   @Text(60) employeeId!: string;
   @IsArray() @ArrayMaxSize(31) marks!: string[];
@@ -39,20 +44,16 @@ export class PieceworkDto {
   @OptionalText(60) productionOrderId?: string;
 }
 
-const PIECE = { employee: { select: { code: true, name: true } }, productionOrder: { select: { code: true } } } as const satisfies Prisma.PieceworkEntryInclude;
+const PIECE = { employee: { select: { code: true, name: true } }, productionOrder: { select: { code: true } }, stepEntry: { select: { id: true } } } as const satisfies Prisma.PieceworkEntryInclude;
 const pieceToApi = (p: Prisma.PieceworkEntryGetPayload<{ include: typeof PIECE }>) => ({
   id: p.id, date: toDay(p.date)!, employeeId: p.employeeId, employeeCode: p.employee.code, employeeName: p.employee.name, description: p.description,
-  quantity: p.quantity.toNumber(), unitPrice: p.unitPrice.toNumber(), amount: p.amount.toNumber(), productionOrderId: p.productionOrderId, orderCode: p.productionOrder?.code ?? null, createdBy: p.createdByName,
+  quantity: p.quantity.toNumber(), unitPrice: p.unitPrice.toNumber(), amount: p.amount.toNumber(), productionOrderId: p.productionOrderId, orderCode: p.productionOrder?.code ?? null, fromStep: !!p.stepEntry, createdBy: p.createdByName,
 });
 
 /** Chấm công tháng và lương khoán: đầu vào của bảng lương. Kỳ đã chốt lương thì chỉ xem. */
 @Injectable()
 export class TimesheetsService {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
-
-  private async assertUnpaid(tx: Tx, period: string) {
-    if (await tx.payrollRun.findUnique({ where: { period }, select: { id: true } })) throw new BadRequestException(`Kỳ ${period} đã chốt bảng lương: huỷ bảng lương trước khi sửa công, lương khoán.`);
-  }
 
   private checkPeriod(period: string) {
     if (!PERIOD.test(period)) throw new BadRequestException('Tháng chấm công phải có dạng YYYY-MM.');
@@ -91,7 +92,7 @@ export class TimesheetsService {
       }
     }
     await this.prisma.$transaction(async (tx) => {
-      await this.assertUnpaid(tx, period);
+      await assertPayrollOpen(tx, period);
       if ((await tx.employee.count({ where: { id: { in: dto.lines.map((l) => l.employeeId) } } })) !== dto.lines.length) throw new BadRequestException('Có nhân viên không tồn tại trong bảng công.');
       const head = { standardDays: dto.standardDays, updatedBy: user.name };
       await tx.timesheet.upsert({ where: { period }, update: head, create: { period, ...head } });
@@ -106,7 +107,7 @@ export class TimesheetsService {
   async clear(period: string) {
     this.checkPeriod(period);
     await this.prisma.$transaction(async (tx) => {
-      await this.assertUnpaid(tx, period);
+      await assertPayrollOpen(tx, period);
       if (!(await tx.timesheet.deleteMany({ where: { period } })).count) throw new NotFoundException('Tháng này chưa có bảng công.');
       await this.audit.log(tx, { action: 'timesheet.clear', entityType: 'Timesheet', entityId: period, entityCode: period, summary: `Xoá bảng chấm công ${period}` });
     });
@@ -126,7 +127,7 @@ export class TimesheetsService {
   async addPiece(dto: PieceworkDto, user: AuthUser) {
     return this.prisma.$transaction(async (tx) => {
       const day = await documentDay(tx, dto.date, 'Lương khoán');
-      await this.assertUnpaid(tx, day.slice(0, 7));
+      await assertPayrollOpen(tx, day.slice(0, 7));
       const e = await tx.employee.findUnique({ where: { id: dto.employeeId } });
       if (!e || !e.isActive) throw new BadRequestException('Chọn nhân viên đang làm việc.');
       const order = dto.productionOrderId ? await tx.productionOrder.findUnique({ where: { id: dto.productionOrderId }, select: { code: true, status: true } }) : null;
@@ -146,7 +147,8 @@ export class TimesheetsService {
     return this.prisma.$transaction(async (tx) => {
       const p = await tx.pieceworkEntry.findUnique({ where: { id }, include: PIECE });
       if (!p) throw new NotFoundException('Không tìm thấy dòng lương khoán.');
-      await this.assertUnpaid(tx, toDay(p.date)!.slice(0, 7));
+      await assertPayrollOpen(tx, toDay(p.date)!.slice(0, 7));
+      if (p.stepEntry) throw new BadRequestException(`Dòng này sinh từ sản lượng công đoạn của lệnh ${p.productionOrder?.code ?? ''}: xoá ở lệnh sản xuất.`);
       await tx.pieceworkEntry.delete({ where: { id } });
       await this.audit.log(tx, { action: 'piecework.delete', entityType: 'PieceworkEntry', entityId: id, entityCode: p.employee.code, summary: `Xoá lương khoán ${p.employee.code} ${p.employee.name}: ${p.description}, ${vnd(p.amount)}` });
       return { ok: true };

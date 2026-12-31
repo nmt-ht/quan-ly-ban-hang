@@ -1950,6 +1950,7 @@ textarea {
 // TỔNG CỘNG row and the sideways scrollbar are always in view (frozen Mã / Tên come from appFrozenCols).
 // Header / footer cells sit above the scrolling body; frozen ones above both (--fz-z, see frozen columns).
 .rp-grid {
+  position: relative; // giữ nhãn .visually-hidden trong khung cuộn, không để nó kéo rộng cả trang
   max-height: max(22rem, calc(100dvh - 8rem));
   overflow: auto;
   scrollbar-width: thin;

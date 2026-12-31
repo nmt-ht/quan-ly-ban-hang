@@ -1,5 +1,5 @@
 import { ConfirmService } from '../../../shared/confirm/confirm.service';
-import { Component, computed, effect, inject, untracked } from '@angular/core';
+import { Component, computed, effect, inject, untracked, viewChild } from '@angular/core';
 import { NgClass } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -22,6 +22,7 @@ import { StatusStepsComponent } from '../../../shared/status-steps/status-steps.
 import { AllowedLinkDirective } from '../../../shared/allowed-link.directive';
 import { AuditHistoryComponent } from '../../../shared/audit/audit-history.component';
 import { FrozenColsDirective } from '../../../shared/frozen-cols.directive';
+import { OrderStepsComponent } from '../order-steps.component';
 import { ToastService } from '../../../core/services/toast.service';
 
 // Xuất vật tư happens before nhập thành phẩm on the same day.
@@ -31,7 +32,7 @@ const STEP: Record<string, number> = { XUAT: 0, NHAP: 1, CHUYEN: 2, KIEM_KE: 3 }
 @Component({
   selector: 'app-production-order-detail',
   standalone: true,
-  imports: [FrozenColsDirective, StatusStepsComponent, NgClass, FormsModule, RouterLink, AllowedLinkDirective, NavIconComponent, CopyButtonComponent, AuditHistoryComponent],
+  imports: [OrderStepsComponent, FrozenColsDirective, StatusStepsComponent, NgClass, FormsModule, RouterLink, AllowedLinkDirective, NavIconComponent, CopyButtonComponent, AuditHistoryComponent],
   templateUrl: './production-order-detail.component.html',
   styleUrls: ['../../../shared/voucher/voucher.scss', './production-order-detail.component.scss'],
 })
@@ -55,6 +56,7 @@ export class ProductionOrderDetailComponent {
 
   private readonly id = toSignal(this.route.paramMap.pipe(map((p) => p.get('id') ?? '')), { initialValue: this.route.snapshot.paramMap.get('id') ?? '' });
 
+  private readonly stepsPart = viewChild(OrderStepsComponent);
   readonly steps = computed(() => productionSteps(this.lsx()?.status ?? 'HUY'));
   readonly lsx = computed(() => this.data.productionOrders().find((x) => x.id === this.id()));
   readonly product = computed(() => this.data.products().find((p) => p.id === this.lsx()?.productId));
@@ -154,14 +156,16 @@ export class ProductionOrderDetailComponent {
     const x = this.lsx();
     if (!x) return;
     const unit = this.product()?.baseUnit ?? '';
+    // Có ghi công đoạn thì số đạt của công đoạn cuối là số nghiệm thu gợi ý.
+    const finished = this.stepsPart()?.finished();
     let received: { code: string }[] = [];
     let qty = 0;
     const done = await this.dialogs.form({
       title: `Hoàn tất ${x.code}?`, message: 'Nhập số thành phẩm đạt để nhập Kho thành phẩm.',
       confirmLabel: 'Hoàn tất và nhập kho', cancelLabel: 'Để sau', tone: 'primary',
       fields: [
-        { key: 'qty', label: `Số thực làm được (${unit})`, type: 'number', required: true, value: String(x.quantity),
-          hint: `Số lệnh là ${x.quantity.toLocaleString('vi-VN')}. Ít hơn thì phần hỏng tính vào giá thành; đơn bán có thể cần lập lệnh bổ sung.` },
+        { key: 'qty', label: `Số thực làm được (${unit})`, type: 'number', required: true, value: String(finished ?? x.quantity),
+          hint: `Số lệnh là ${x.quantity.toLocaleString('vi-VN')}${finished === undefined ? '' : `, công đoạn cuối đã đạt ${finished.toLocaleString('vi-VN')}`}. Ít hơn thì phần hỏng tính vào giá thành; đơn bán có thể cần lập lệnh bổ sung.` },
         { key: 'date', label: 'Ngày nghiệm thu', type: 'date', required: true, value: this.today, min: x.startDate ?? undefined, max: this.today },
       ],
       run: async (v) => {

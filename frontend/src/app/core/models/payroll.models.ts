@@ -12,7 +12,7 @@ export interface TimesheetView { period: string; days: number; saved: boolean; l
 export interface TimesheetInput { standardDays: number; lines: Pick<TimesheetLineView, 'employeeId' | 'marks' | 'otWeekday' | 'otWeekend' | 'otHoliday'>[] }
 
 export interface PieceworkInput { employeeId: string; date: string; description: string; quantity: number; unitPrice: number; productionOrderId?: string }
-export interface PieceworkRow extends PieceworkInput { id: string; employeeCode: string; employeeName: string; amount: number; orderCode?: string; createdBy: string }
+export interface PieceworkRow extends PieceworkInput { id: string; employeeCode: string; employeeName: string; amount: number; orderCode?: string; fromStep: boolean; createdBy: string }
 export interface PieceworkView { period: string; locked: boolean; rows: PieceworkRow[]; orders: { id: string; code: string; productName: string }[] }
 
 export type PayrollPaymentKind = 'LUONG' | 'BAO_HIEM' | 'THUE_TNCN';

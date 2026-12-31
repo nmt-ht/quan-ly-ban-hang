@@ -250,6 +250,7 @@ model Product {
   images                ProductImage[]
   stockLevels           StockLevel[]
   bomLines              BomLine[]              @relation("BomFinishedProduct")
+  steps                 ProductStep[]
   bomComponentOf        BomLine[]              @relation("BomComponent")
   assemblies            Assembly[]             @relation("AssemblyProduct")
   assemblyParts         AssemblyLine[]         @relation("AssemblyPart")
@@ -514,8 +515,59 @@ model ProductionOrder {
   warehouseVouchers WarehouseVoucher[]
   costs             ProductionCost[]
   piecework         PieceworkEntry[]
+  steps             ProductionStep[]
 
   @@index([sourceOrderId])
+}
+
+// Quy trình sản xuất của một thành phẩm: các công đoạn theo thứ tự. Lập lệnh thì chép sang ProductionStep như định mức.
+model ProductStep {
+  id        String  @id @default(uuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  name      String
+  team      String? // tổ, bộ phận làm
+  days      Int     @default(0) // số ngày dự kiến, để tính hạn
+  unitPrice Decimal @default(0) // đơn giá khoán cho 1 ĐVT chính
+  sortOrder Int     @default(0)
+
+  @@index([productId])
+}
+
+model ProductionStep {
+  id        String          @id @default(uuid())
+  orderId   String
+  order     ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  name      String
+  team      String?
+  days      Int             @default(0)
+  unitPrice Decimal         @default(0)
+  sortOrder Int             @default(0)
+
+  entries ProductionStepEntry[]
+
+  @@index([orderId])
+}
+
+// Một lần ghi sản lượng ở một công đoạn. Người làm hưởng khoán thì kèm một PieceworkEntry, xoá cùng lúc.
+model ProductionStepEntry {
+  id            String          @id @default(uuid())
+  stepId        String
+  step          ProductionStep  @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  date          DateTime        @db.Date
+  quantity      Decimal // đạt
+  scrap         Decimal         @default(0)
+  employeeId    String?
+  employee      Employee?       @relation(fields: [employeeId], references: [id])
+  note          String?
+  pieceworkId   String?         @unique
+  piecework     PieceworkEntry? @relation(fields: [pieceworkId], references: [id])
+  createdById   String
+  createdByName String
+  createdAt     DateTime        @default(now())
+
+  @@index([stepId])
+  @@index([date])
 }
 
 // Bộ phận của nhân viên — quyết định TK chi phí lương: quản lý → 642, bán hàng → 641, sản xuất trực tiếp → 154.
@@ -551,6 +603,7 @@ model Employee {
   payrollPayments   PayrollPaymentLine[]
   dependentList     EmployeeDependent[]
   pitAuthorizations PitAuthorization[]
+  stepEntries       ProductionStepEntry[]
 }
 
 // Người phụ thuộc đã đăng ký giảm trừ. Có danh sách thì bảng lương đếm theo từng tháng, thay cho số Employee.dependents nhập tay.
@@ -630,19 +683,20 @@ model TimesheetLine {
 
 // Lương khoán: một dòng sản lượng của nhân viên. Gắn lệnh sản xuất thì là nhân công trực tiếp của lệnh khi tính giá thành.
 model PieceworkEntry {
-  id                String           @id @default(uuid())
-  date              DateTime         @db.Date
+  id                String               @id @default(uuid())
+  date              DateTime             @db.Date
   employeeId        String
-  employee          Employee         @relation(fields: [employeeId], references: [id])
+  employee          Employee             @relation(fields: [employeeId], references: [id])
   description       String
   quantity          Decimal
   unitPrice         Decimal
   amount            Decimal
   productionOrderId String?
-  productionOrder   ProductionOrder? @relation(fields: [productionOrderId], references: [id])
+  productionOrder   ProductionOrder?     @relation(fields: [productionOrderId], references: [id])
   createdById       String
   createdByName     String
-  createdAt         DateTime         @default(now())
+  createdAt         DateTime             @default(now())
+  stepEntry         ProductionStepEntry?
 
   @@index([date])
   @@index([productionOrderId])
