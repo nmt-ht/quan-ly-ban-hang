@@ -278,6 +278,7 @@
           </div>
         </section>
       }
+      @case ('ho-tro') { <app-ticket-panel [customerId]="c.id" /> }
       @case ('nhat-ky') {
         <section class="card history-card"><app-audit-history entityType="Customer" [entityId]="c.id" [code]="c.code" /></section>
       }

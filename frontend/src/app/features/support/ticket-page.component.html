@@ -1,0 +1,152 @@
+@if (failed()) {
+  <div class="card empty-state"><h3>Không mở được yêu cầu</h3><p>Đường dẫn không đúng hoặc chưa tải được. Thử lại từ danh sách.</p><a class="btn" routerLink="/ho-tro">Về danh sách yêu cầu</a></div>
+} @else if (editable() || ticket()) {
+  @let d = draft();
+  <div class="voucher">
+    <header class="voucher-bar">
+      <a class="icon-action" routerLink="/ho-tro" aria-label="Về danh sách yêu cầu" title="Về danh sách"><app-nav-icon name="arrow-left" /></a>
+      <h1>{{ mode() === 'create' ? 'Lập yêu cầu hỗ trợ' : mode() === 'edit' ? 'Sửa yêu cầu' : 'Yêu cầu' }} <span class="num">{{ ticket()?.code }}</span></h1>
+      @if (ticket(); as t) {
+        @if (!editable()) { <app-copy-button [text]="t.code" label="mã yêu cầu" /> }
+        <span class="badge" [ngClass]="statusClass(t.status)">{{ statusLabel[t.status] }}</span>
+        @if (t.urgent) { <span class="badge text-danger">Gấp</span> }
+        @if (late()) { <span class="badge text-danger">Quá hạn</span> }
+      }
+    </header>
+
+    @if (editable()) {
+      <section class="card voucher-head tk-head">
+        <div class="head-fields">
+          <div class="field span-2">
+            <label for="tk-customer">Khách hàng <span class="required-mark">*</span></label>
+            <app-search-select inputId="tk-customer" [options]="customers()" [value]="d.customerId" (valueChange)="pickCustomer($event)" placeholder="Chọn khách hàng" [invalid]="attempted() && !d.customerId" />
+          </div>
+          <div class="field"><label for="tk-contact">Người liên hệ</label><input id="tk-contact" type="text" maxlength="120" [ngModel]="d.contactName" (ngModelChange)="patch({ contactName: $event })" /></div>
+          <div class="field"><label for="tk-phone">Điện thoại</label><input id="tk-phone" type="tel" class="num" maxlength="30" [ngModel]="d.contactPhone" (ngModelChange)="patch({ contactPhone: $event })" /></div>
+
+          <div class="field span-2">
+            <label for="tk-purchase">Hàng khách đã nhận</label>
+            <app-search-select inputId="tk-purchase" [options]="purchaseOptions()" [value]="purchaseValue()" (valueChange)="pickPurchase($event)" emptyLabel="Không theo đơn nào" [placeholder]="d.customerId ? 'Không theo đơn nào' : 'Chọn khách hàng trước'" searchPlaceholder="Tìm mã đơn, mặt hàng" />
+          </div>
+          @if (!d.orderId) {
+            <div class="field span-2">
+              <label for="tk-product">Mặt hàng</label>
+              <app-search-select inputId="tk-product" [options]="products()" [value]="d.productId ?? ''" (valueChange)="patch({ productId: $event || undefined, quantity: $event ? d.quantity : undefined })" emptyLabel="Không rõ" placeholder="Không rõ" />
+            </div>
+          }
+          @if (d.productId) {
+            <div class="field"><label for="tk-qty">Số lượng</label><input id="tk-qty" type="number" class="num" min="0" step="any" [ngModel]="d.quantity" (ngModelChange)="patch({ quantity: $event || undefined })" /></div>
+            <div class="field"><label for="tk-serial">Serial</label><input id="tk-serial" type="text" class="num" maxlength="80" [ngModel]="d.serial" (ngModelChange)="patch({ serial: $event })" /></div>
+            <div class="field">
+              <label for="tk-warranty">Bảo hành đến</label>
+              <input id="tk-warranty" appDate [ngModel]="d.warrantyUntil ?? ''" (ngModelChange)="patch({ warrantyUntil: $event || undefined })" />
+              <span class="hint" [class.text-danger]="warranty().expired && !!d.warrantyUntil">{{ d.warrantyUntil ? warranty().text : d.orderId ? 'Để trống thì tính theo ngày giao và số tháng bảo hành của mặt hàng' : 'Không theo đơn thì ghi theo phiếu bảo hành của khách' }}</span>
+            </div>
+          }
+
+          <div class="field"><label for="tk-kind">Loại yêu cầu</label>
+            <select id="tk-kind" [ngModel]="d.kind" (ngModelChange)="patch({ kind: $event })">@for (k of kinds; track k[0]) { <option [value]="k[0]">{{ k[1] }}</option> }</select></div>
+          <div class="field span-2"><label for="tk-title">Nội dung <span class="required-mark">*</span></label>
+            <input id="tk-title" type="text" maxlength="200" placeholder="Khung bị bong góc, in sai màu…" [ngModel]="d.title" (ngModelChange)="patch({ title: $event })" [attr.aria-invalid]="attempted() && !d.title.trim() ? 'true' : null" /></div>
+          <div class="field span-2"><label for="tk-assignee">Người phụ trách</label>
+            <app-search-select inputId="tk-assignee" [options]="assignees()" [value]="d.assignee ?? ''" (valueChange)="patch({ assignee: $event || undefined })" emptyLabel="Chưa giao ai" placeholder="Chưa giao ai" /></div>
+
+          <div class="field"><label for="tk-received">Ngày tiếp nhận <span class="required-mark">*</span></label><input id="tk-received" appDate [max]="today" [ngModel]="d.receivedDate" (ngModelChange)="patch({ receivedDate: $event })" /></div>
+          <div class="field"><label for="tk-due">Hạn xử lý</label><input id="tk-due" appDate [min]="d.receivedDate" [ngModel]="d.dueDate ?? ''" (ngModelChange)="patch({ dueDate: $event || undefined })" /></div>
+          <div class="field span-2"><label for="tk-desc">Mô tả</label><textarea id="tk-desc" rows="3" maxlength="3000" [ngModel]="d.description" (ngModelChange)="patch({ description: $event })"></textarea></div>
+          <div class="field"><label for="tk-in">Nhận hàng của khách</label><input id="tk-in" appDate [max]="today" [ngModel]="d.goodsInDate ?? ''" (ngModelChange)="patch({ goodsInDate: $event || undefined })" /><span class="hint">Khi khách gửi hàng lại để sửa</span></div>
+          <div class="field"><label for="tk-out">Trả hàng cho khách</label><input id="tk-out" appDate [min]="d.goodsInDate ?? ''" [max]="today" [ngModel]="d.goodsOutDate ?? ''" (ngModelChange)="patch({ goodsOutDate: $event || undefined })" /></div>
+          <div class="field"><label class="check-line"><input type="checkbox" [ngModel]="d.urgent" (ngModelChange)="patch({ urgent: $event })" /> Gấp, xếp lên đầu danh sách</label></div>
+        </div>
+      </section>
+    } @else if (ticket(); as t) {
+      <section class="card">
+        <h2 class="tk-title">{{ t.title }}</h2>
+        <dl class="tk-facts">
+          @if (t.description) { <div class="wide"><dt>Mô tả</dt><dd class="tk-desc">{{ t.description }}</dd></div> }
+          <div><dt>Khách hàng</dt><dd><span class="num">{{ t.customerCode }}</span> {{ t.customerName }}</dd></div>
+          <div><dt>Liên hệ</dt><dd>{{ t.contactName }} @if (t.contactPhone) { <a class="code-link num" [href]="'tel:' + t.contactPhone">{{ t.contactPhone }}</a> } @else if (!t.contactName) { — }</dd></div>
+          <div><dt>Người phụ trách</dt><dd>{{ t.assigneeName ?? 'Chưa giao ai' }}</dd></div>
+          <div><dt>Mặt hàng</dt><dd>@if (t.productId) { <span class="num">{{ t.productCode }}</span> {{ t.productName }}<small class="tk-sub num">{{ t.quantity ? n(t.quantity) + ' ' + t.unit : '' }}{{ t.quantity && t.serial ? ', ' : '' }}{{ t.serial ? 'serial ' + t.serial : '' }}</small> } @else { — }</dd></div>
+          <div><dt>Đơn hàng</dt><dd>@if (t.canOpenOrder) { <a class="code-link num" [routerLink]="['/don-hang', t.orderId]">{{ t.orderCode }}</a> } @else { <span class="num">{{ t.orderCode ?? '—' }}</span> }
+            @for (x of t.documents; track x.code) { <small class="tk-sub num">{{ x.kind === 'TRA_HANG' ? 'Trả hàng' : 'Giảm giá' }} {{ x.code }}, {{ day(x.date) }}</small> }</dd></div>
+          <div><dt>Bảo hành</dt><dd [class.text-danger]="warranty().expired && !!t.warrantyUntil">{{ t.productId ? warranty().text : '—' }}</dd></div>
+          <div><dt>Loại</dt><dd>{{ kindLabel[t.kind] }}</dd></div>
+          <div><dt>Tiếp nhận</dt><dd class="num">{{ day(t.receivedDate) }}</dd></div>
+          <div><dt>Hạn xử lý</dt><dd class="num" [class.text-danger]="late()">{{ t.dueDate ? day(t.dueDate) : '—' }}</dd></div>
+          @if (t.goodsInDate) {
+            <div><dt>Nhận hàng của khách</dt><dd class="num">{{ day(t.goodsInDate) }}</dd></div>
+            <div><dt>Trả hàng cho khách</dt><dd class="num">{{ t.goodsOutDate ? day(t.goodsOutDate) : open() ? 'Đang giữ' : '—' }}</dd></div>
+          }
+          @if (t.result) { <div class="wide"><dt>Kết quả, xong ngày {{ day(t.closedDate!) }}</dt><dd class="tk-desc"><strong>{{ resultLabel[t.result] }}.</strong> {{ t.resolution }}</dd></div> }
+          @if (t.cancelReason) { <div class="wide"><dt>Huỷ ngày {{ day(t.closedDate!) }}</dt><dd>{{ t.cancelReason }}</dd></div> }
+        </dl>
+      </section>
+
+      <section class="card" aria-labelledby="tk-progress">
+        <h2 class="tk-title" id="tk-progress">Tiến độ</h2>
+        @if (t.canNote) {
+          <form class="field tk-note-form" (ngSubmit)="addNote()">
+            <textarea name="note" rows="2" maxlength="3000" aria-label="Ghi tiến độ" placeholder="Đã gọi khách, đã đặt linh kiện…" [ngModel]="noteText()" (ngModelChange)="noteText.set($event)"></textarea>
+            <div class="tk-note-row">
+              <select name="status" aria-label="Đổi trạng thái" [ngModel]="noteStatus()" (ngModelChange)="noteStatus.set($event)">
+                <option value="">{{ t.status === 'MOI' ? 'Chuyển sang Đang xử lý' : 'Giữ trạng thái ' + statusLabel[t.status] }}</option>
+                @if (t.status !== 'DANG_XU_LY' && t.status !== 'MOI') { <option value="DANG_XU_LY">Chuyển sang Đang xử lý</option> }
+                @if (t.status !== 'CHO_KHACH') { <option value="CHO_KHACH">Chuyển sang Chờ khách</option> }
+              </select>
+              <button type="submit" class="btn" [disabled]="saving() || !noteText().trim()">Ghi tiến độ</button>
+            </div>
+          </form>
+        }
+        <ul class="tk-notes">
+          @for (x of t.notes.slice().reverse(); track x.id) {
+            <li><small class="tk-sub"><span class="num">{{ x.at | date: 'dd/MM/yyyy HH:mm' }}</span> · {{ x.byName }}{{ x.status ? ' · ' + statusLabel[x.status] : '' }}</small><p>{{ x.text }}</p></li>
+          }
+          <li><small class="tk-sub"><span class="num">{{ t.createdAt | date: 'dd/MM/yyyy HH:mm' }}</span> · {{ t.createdByName }}</small><p>Lập yêu cầu</p></li>
+        </ul>
+      </section>
+      <section class="card history-card"><app-audit-history entityType="SupportTicket" [entityId]="t.id" [code]="t.code" /></section>
+    }
+
+    <footer class="voucher-actions">
+      <div class="actions-left"><p class="actions-hint" [class.text-danger]="attempted() && issues().length" role="status">@if (editable()) { {{ attempted() ? issues()[0] ?? '' : '' }} }</p></div>
+      <div class="toolbar">
+        @if (editable()) {
+          <button type="button" class="btn" (click)="cancelEditing()">Huỷ</button>
+          <button type="button" class="btn btn-primary" [disabled]="saving() || (attempted() && issues().length > 0)" (click)="save()">{{ mode() === 'edit' ? 'Lưu thay đổi' : 'Lập yêu cầu' }}</button>
+        } @else if (ticket(); as t) {
+          @if (t.goodsInDate) { <app-print-menu kind="support-ticket" label="In phiếu tiếp nhận" [papers]="['A5', 'A4', 'K80']" /> }
+          @if (canManage) {
+            @if (open()) {
+              <button type="button" class="btn btn-danger-ghost" (click)="cancel()">Huỷ yêu cầu</button>
+              <a class="btn" [routerLink]="['/ho-tro', t.id, 'sua']"><app-nav-icon name="pencil" />Sửa</a>
+              @if (holding()) { <button type="button" class="btn" (click)="giveBack()">Đã trả hàng cho khách</button> }
+              <button type="button" class="btn btn-primary" (click)="close()"><app-nav-icon name="check" />Đóng yêu cầu</button>
+            } @else {
+              <button type="button" class="btn" (click)="reopen()"><app-nav-icon name="refresh" />Mở lại</button>
+            }
+          }
+        }
+      </div>
+    </footer>
+  </div>
+
+  @if (!editable() && ticket()?.goodsInDate) {
+    @let t = ticket()!;
+    <app-print-document title="PHIẾU TIẾP NHẬN HÀNG" [no]="t.code" [date]="t.goodsInDate!" [signers]="[{ role: 'Khách hàng', k80: true }, { role: 'Người nhận hàng', k80: true }]">
+      <dl pdMeta class="pd-meta">
+        <div class="wide"><dt>Khách hàng</dt><dd>{{ t.customerName }} ({{ t.customerCode }})</dd></div>
+        <div [class.pd-empty]="!t.contactName"><dt>Người liên hệ</dt><dd>{{ t.contactName || '—' }}</dd></div>
+        <div [class.pd-empty]="!t.contactPhone"><dt>Điện thoại</dt><dd>{{ t.contactPhone || '—' }}</dd></div>
+        <div [class.pd-empty]="!t.orderCode"><dt>Đơn hàng</dt><dd>{{ t.orderCode || '—' }}</dd></div>
+        <div [class.pd-empty]="!t.dueDate"><dt>Hẹn xong</dt><dd>{{ t.dueDate ? day(t.dueDate) : '—' }}</dd></div>
+      </dl>
+      <table class="pd-table">
+        <thead><tr><th>Mặt hàng</th><th class="nw">Số lượng</th><th>Serial</th></tr></thead>
+        <tbody><tr><td>{{ t.productCode ? t.productCode + ' · ' + t.productName : '—' }}</td><td class="r">{{ t.quantity ? n(t.quantity) + ' ' + t.unit : '—' }}</td><td>{{ t.serial || '—' }}</td></tr></tbody>
+      </table>
+      <p>Tình trạng: {{ t.title }}@if (t.description) {. {{ t.description }} }</p>
+      @if (t.warrantyUntil) { <p>{{ warranty().text }}</p> }
+    </app-print-document>
+  }
+}

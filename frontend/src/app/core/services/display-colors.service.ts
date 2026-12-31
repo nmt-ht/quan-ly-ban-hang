@@ -5,7 +5,7 @@ import { AuthService } from './auth.service';
 import { ApiService, errorText } from '../api/api.service';
 import {
   DELIVERY_TRIP_STATUS_LABEL, PRODUCT_TYPE_LABEL, PRODUCTION_ORDER_STATUS_LABEL, PURCHASE_ORDER_STATUS_LABEL,
-  CONTRACT_STATUS_LABEL, QUOTATION_STATUS_LABEL, SALES_ORDER_STATUS_LABEL,
+  CONTRACT_STATUS_LABEL, TICKET_STATUS_LABEL, QUOTATION_STATUS_LABEL, SALES_ORDER_STATUS_LABEL,
 } from '../../shared/status-labels';
 
 export type { TagColor } from '../models/domain.models';
@@ -93,6 +93,12 @@ export const TAG_GROUPS: TagGroup[] = [
     label: 'Trạng thái báo giá',
     hint: 'Cột Trạng thái của Báo giá.',
     items: items(QUOTATION_STATUS_LABEL, { MOI: 240, HET_HAN: 65, DA_CHOT: 150, HUY: 'neutral' }),
+  },
+  {
+    id: 'ticket',
+    label: 'Trạng thái yêu cầu hỗ trợ',
+    hint: 'Cột Trạng thái của Hỗ trợ, bảo hành.',
+    items: items(TICKET_STATUS_LABEL, { MOI: 240, DANG_XU_LY: 95, CHO_KHACH: 65, DA_XONG: 150, HUY: 'neutral' }),
   },
   {
     id: 'contract',

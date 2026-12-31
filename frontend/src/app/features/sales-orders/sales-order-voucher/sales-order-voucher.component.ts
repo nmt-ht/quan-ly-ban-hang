@@ -227,6 +227,7 @@ export class SalesOrderVoucherComponent implements HasUnsavedChanges {
 
   // ---------- gửi email: phiếu xuất kho bán hàng + PDF ----------
   private readonly emailDlg = viewChild<EmailComposeComponent>('emailDlg');
+  readonly canTicket = computed(() => this.auth.can('ticket.manage') && this.order()?.status !== 'HUY' && !!this.order()?.lines.some((l) => (l.receivedQuantity ?? 0) > 0));
   readonly canEmail = computed(() => this.auth.can('email.send'));
 
   email(): void {

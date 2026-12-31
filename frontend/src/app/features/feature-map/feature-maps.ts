@@ -54,6 +54,7 @@ export const FEATURE_MAPS: FeatureMap[] = [
       n('bl', 'Bán lẻ tại quầy', 'Khách lẻ: chọn hàng, thu tiền, xuất kho ngay', '/ban-le', 'store', 2, 2),
       n('ck', 'Chuyến giao hàng', 'Gom đơn, xuất kho, tài xế, chốt giao', '/giao-hang', 'truck', 3, 0),
       n('xe', 'Danh mục xe', 'Xe của công ty, chi phí chuyến', '/xe', 'car', 3, 1),
+      n('ht', 'Hỗ trợ, bảo hành', 'Khách báo hỏng, khiếu nại, ai xử lý', '/ho-tro', 'shield', 3, 3),
       n('hdb', 'Hoá đơn bán ra', 'Ghi nhận số hoá đơn từ cổng', '/hoa-don-ban', 'receipt', 4, 0),
       n('cn', 'Công nợ phải thu', 'Khách còn nợ bao nhiêu, theo đợt giao', '/cong-no/khach-hang', 'ledger-in', 4, 1),
       n('nn', 'Nhắc nợ', 'Gửi nhắc, kèm mã VietQR', '/cong-no/nhac-no', 'bell', 4, 2),
@@ -65,7 +66,7 @@ export const FEATURE_MAPS: FeatureMap[] = [
       { from: 'bg', to: 'dh', label: 'Lập đơn' }, { from: 'hd', to: 'dh', label: 'Theo HĐ' },
       { from: 'dh', to: 'sx', label: 'Thành phẩm' }, { from: 'dh', to: 'ck' }, { from: 'sx', to: 'ck' }, { from: 'xe', to: 'ck' },
       { from: 'gia', to: 'bl' }, { from: 'bl', to: 'hdb' }, { from: 'bl', to: 'thu', label: 'Thu ngay' },
-      { from: 'ck', to: 'hdb' }, { from: 'ck', to: 'cn', label: 'Đã giao' }, { from: 'cn', to: 'nn' }, { from: 'nn', to: 'kht' }, { from: 'cn', to: 'thu', label: 'Thu' },
+      { from: 'ck', to: 'hdb' }, { from: 'dh', to: 'ht' }, { from: 'bl', to: 'ht' }, { from: 'ck', to: 'cn', label: 'Đã giao' }, { from: 'cn', to: 'nn' }, { from: 'nn', to: 'kht' }, { from: 'cn', to: 'thu', label: 'Thu' },
     ],
   },
   {

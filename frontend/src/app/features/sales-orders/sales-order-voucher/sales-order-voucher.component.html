@@ -913,6 +913,9 @@
             <button type="button" class="btn" (click)="openReturn()"><app-nav-icon name="download" />Nhận hàng trả lại</button>
             <button type="button" class="btn" (click)="openAllowance()"><app-nav-icon name="percent" />Giảm giá, chiết khấu</button>
           }
+          @if (canTicket()) {
+            <a class="btn" routerLink="/ho-tro/them-moi" [queryParams]="{ customerId: o.customerId, orderId: o.id }"><app-nav-icon name="shield" />Lập yêu cầu hỗ trợ</a>
+          }
           @if (lsxNeeded()) {
             <button type="button" class="btn btn-primary" (click)="createLsx()">Lập lệnh sản xuất</button>
           }

@@ -54,6 +54,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { section: 'Bán và giao hàng', label: 'Hoá đơn bán ra', path: '/hoa-don-ban', icon: 'receipt' },
     { section: 'Bán và giao hàng', label: 'Chuyến giao hàng', path: '/giao-hang', icon: 'truck' },
     { section: 'Bán và giao hàng', label: 'Danh mục xe', path: '/xe', icon: 'car' },
+    { section: 'Bán và giao hàng', label: 'Hỗ trợ, bảo hành', path: '/ho-tro', icon: 'shield' },
     { section: 'Công nợ', label: 'Công nợ phải thu', path: '/cong-no/khach-hang', icon: 'ledger-in' },
     { section: 'Công nợ', label: 'Nhắc nợ', path: '/cong-no/nhac-no', icon: 'bell' },
     { section: 'Công nợ', label: 'Nhắc nợ tự động', path: '/cong-no/nhac-no-tu-dong', icon: 'calendar' },

@@ -35,13 +35,13 @@ const FAKE_ID = 'qa-khong-ton-tai';
 
 // Seven built-in roles (prisma/seed.ts) and how many permissions each has by default.
 const ROLES = [
-  { id: 'role-ceo', name: 'CEO', count: 128 },
-  { id: 'role-manager', name: 'Quản lý', count: 119 },
-  { id: 'role-accountant', name: 'Kế toán', count: 64 },
-  { id: 'role-sale', name: 'Sale', count: 22 },
-  { id: 'role-thukho', name: 'Thủ kho', count: 19 },
+  { id: 'role-ceo', name: 'CEO', count: 130 },
+  { id: 'role-manager', name: 'Quản lý', count: 121 },
+  { id: 'role-accountant', name: 'Kế toán', count: 65 },
+  { id: 'role-sale', name: 'Sale', count: 24 },
+  { id: 'role-thukho', name: 'Thủ kho', count: 20 },
   { id: 'role-giaohang', name: 'Nhân viên giao hàng', count: 6 },
-  { id: 'role-xuong', name: 'Nhân viên xưởng', count: 5 },
+  { id: 'role-xuong', name: 'Nhân viên xưởng', count: 6 },
 ];
 
 // Copy of audit.controller.ts › VIEW_PERMISSION (not exported): who may read a record's Lịch sử tab.
@@ -51,7 +51,7 @@ const HISTORY_PERMISSION: Record<string, string> = {
   CashAccount: 'voucher.view', CashCategory: 'voucher.view', Customer: 'customer.view',
   Supplier: 'supplier.view', Product: 'product.view', Vehicle: 'vehicle.view', User: 'user.view',
   Role: 'position.view', Tag: 'tag.view', Warehouse: 'warehouse.view', ProductCategory: 'category.view',
-  CompanyInfo: 'company.view', Contract: 'contract.view',
+  CompanyInfo: 'company.view', Contract: 'contract.view', SupportTicket: 'ticket.view',
 };
 
 const MODULE_NAMES: Record<string, string> = {
@@ -59,7 +59,7 @@ const MODULE_NAMES: Record<string, string> = {
   tags: 'Thẻ', categories: 'Nhóm hàng', warehouses: 'Kho', products: 'Hàng hoá', 'bom-lines': 'Định mức', 'price-lists': 'Bảng giá',
   promotions: 'Khuyến mãi', customers: 'Khách hàng', suppliers: 'Nhà cung cấp', 'supplier-products': 'Nhà cung cấp', vehicles: 'Xe',
   'cash-accounts': 'Thu chi', 'cash-categories': 'Thu chi', 'cash-vouchers': 'Thu chi', advances: 'Thu chi', 'cash-forecast': 'Thu chi', 'collection-plans': 'Công nợ', 'stock-levels': 'Kho', 'warehouse-vouchers': 'Kho', assemblies: 'Kho', 'stock-lots': 'Kho',
-  'purchase-orders': 'Mua hàng', 'purchase-returns': 'Mua hàng', 'sales-orders': 'Bán hàng', quotations: 'Báo giá', contracts: 'Hợp đồng', 'production-orders': 'Sản xuất',
+  'purchase-orders': 'Mua hàng', 'purchase-returns': 'Mua hàng', 'sales-orders': 'Bán hàng', quotations: 'Báo giá', contracts: 'Hợp đồng', 'support-tickets': 'Hỗ trợ', 'production-orders': 'Sản xuất',
   'delivery-trips': 'Giao hàng', tracking: 'Giao hàng', receivables: 'Công nợ', payables: 'Công nợ', dashboard: 'Tổng quan', reports: 'Báo cáo',
   'product-costs': 'Giá vốn', 'audit-logs': 'Nhật ký hoạt động', health: 'Hệ thống', 'client-config': 'Hệ thống', platform: 'Nền tảng',
 };
@@ -342,14 +342,14 @@ describe.skipIf(!enabled)('Ma trận phân quyền & kịch bản theo chức v�
       {
         module: 'Chức vụ & phân quyền', title: 'Không gỡ quyền hay tắt chức vụ CEO', role: 'CEO',
         steps: ['PUT /api/roles/role-ceo/permissions với danh sách chỉ còn customer.view', 'PATCH /api/roles/role-ceo/active với isActive=false', 'GET /api/auth/me của CEO'],
-        expected: 'Hai lệnh sửa bị từ chối (4xx); CEO vẫn đủ 128 quyền',
+        expected: 'Hai lệnh sửa bị từ chối (4xx); CEO vẫn đủ 130 quyền',
       },
       async () => {
         const a = await api().put('/api/roles/role-ceo/permissions').set(bearer(ceo)).send({ codes: ['customer.view'] });
         const b = await api().patch('/api/roles/role-ceo/active').set(bearer(ceo)).send({ isActive: false });
         const me = await api().get('/api/auth/me').set(bearer(ceo));
         const n = (me.body.permissions ?? []).length;
-        return [a.status >= 400 && a.status < 500 && b.status >= 400 && b.status < 500 && n === 128, `gỡ quyền ${a.status}, tắt ${b.status}, CEO còn ${n} quyền`];
+        return [a.status >= 400 && a.status < 500 && b.status >= 400 && b.status < 500 && n === 130, `gỡ quyền ${a.status}, tắt ${b.status}, CEO còn ${n} quyền`];
       },
     );
     expect(ok).toBe(true);
@@ -504,7 +504,7 @@ describe.skipIf(!enabled)('Ma trận phân quyền & kịch bản theo chức v�
       {
         module: 'Chức vụ & phân quyền', title: 'Danh mục quyền giao diện khớp máy chủ', role: '—',
         steps: ['Đọc mã quyền trong frontend/src/app/core/data/permission-catalog.ts', 'Đọc bảng Permission sau khi seed'],
-        expected: 'Hai danh sách giống hệt nhau (128 mã)',
+        expected: 'Hai danh sách giống hệt nhau (130 mã)',
       },
       async () => {
         const onlyFront = [...frontCodes].filter((c) => !dbCodes.has(c));

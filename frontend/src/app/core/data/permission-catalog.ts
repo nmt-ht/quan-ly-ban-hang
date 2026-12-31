@@ -125,6 +125,10 @@ export const PERMISSION_MODULES: PermissionModule[] = [
     { code: 'contract.update', label: 'Sửa hợp đồng' },
     { code: 'contract.close', label: 'Thanh lý, huỷ hợp đồng' },
   ]},
+  { key: 'ticket', label: 'Hỗ trợ, bảo hành', permissions: [
+    { code: 'ticket.view', label: 'Xem yêu cầu hỗ trợ, bảo hành' },
+    { code: 'ticket.manage', label: 'Lập và xử lý yêu cầu hỗ trợ, bảo hành' },
+  ]},
   { key: 'vehicle', label: 'Xe', permissions: [
     { code: 'vehicle.view', label: 'Xem danh mục xe' },
     { code: 'vehicle.create', label: 'Thêm xe' },

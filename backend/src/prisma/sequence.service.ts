@@ -14,7 +14,7 @@ const SOURCES: [prefix: string, table: string][] = [
   ['TLM', 'PurchaseReturn'], ['BT', 'JournalEntry'], ['TS', 'FixedAsset'], ['CC', 'PrepaidItem'], ['NV', 'Employee'],
   ['HM', 'PurchaseBill'], ['HDB', 'Contract'], ['HDM', 'Contract'], ['CT', 'CashTransfer'], ['KQ', 'CashCount'], ['TU', 'Advance'], ['KTN', 'CollectionPlan'], ['DTS', 'AssetTransfer'], ['KTS', 'AssetCount'], ['TG', 'FxDifference'],
   ['DCC', 'ToolTransfer'], ['KCC', 'ToolCount'], ['KU', 'Loan'], ['DTN', 'DeferredRevenue'], ['TNK', 'PurchaseBill'],
-  ['LR', 'Assembly'], ['TD', 'Assembly'], ['DGT', 'AssetAdjustment'], ['CA', 'RetailShift'],
+  ['LR', 'Assembly'], ['TD', 'Assembly'], ['DGT', 'AssetAdjustment'], ['CA', 'RetailShift'], ['YC', 'SupportTicket'],
 ];
 
 /** Mã chứng từ: prefix + 7 digits (DH0000027), handed out atomically in Postgres. */

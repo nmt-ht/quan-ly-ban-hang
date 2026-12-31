@@ -1,3 +1,4 @@
+import { TicketStatus } from '../core/models/ticket.models';
 import {
   CustomerType, DeliveryTripStatus, ProductionOrderStatus, ProductType, PurchaseOrderStatus, QuotationStatus, SalesOrderStatus, TrackMode,
 } from '../core/models/domain.models';
@@ -54,6 +55,15 @@ export const CONTRACT_STATUS_LABEL: Record<ContractStatus, string> = {
   HUY: 'Đã huỷ',
 };
 export const contractStatusClass = (s: ContractStatus) => tagClass('contract', s);
+
+export const TICKET_STATUS_LABEL: Record<TicketStatus, string> = {
+  MOI: 'Mới',
+  DANG_XU_LY: 'Đang xử lý',
+  CHO_KHACH: 'Chờ khách',
+  DA_XONG: 'Đã xong',
+  HUY: 'Đã huỷ',
+};
+export const ticketStatusClass = (s: TicketStatus) => tagClass('ticket', s);
 
 export const SALES_ORDER_STATUS_LABEL: Record<SalesOrderStatus, string> = {
   CHO_SAN_XUAT: 'Chờ sản xuất',

@@ -53,6 +53,9 @@ model User {
   quotationsAsRep   Quotation[]         @relation("QuotationRep")
   contractsOwned    Contract[]          @relation("ContractOwner")
   contractsCreated  Contract[]          @relation("ContractCreatedBy")
+  ticketsAssigned   SupportTicket[]     @relation("TicketAssignee")
+  ticketsCreated    SupportTicket[]     @relation("TicketCreatedBy")
+  ticketNotes       SupportTicketNote[]
   promotions        Promotion[]         @relation("PromotionCreatedBy")
   debtReminders     DebtReminder[]      @relation("DebtReminderCreatedBy")
   einvoices         EInvoice[]          @relation("EInvoiceCreatedBy")
@@ -263,6 +266,7 @@ model Product {
   warehouseVoucherLines WarehouseVoucherLine[]
   productionOrders      ProductionOrder[]
   tripLoads             DeliveryTripLoad[]
+  supportTickets        SupportTicket[]
 }
 
 // × / ÷ change quantity (1 bó = 12 cái); + / − keep 1:1 quantity and shift the price.
@@ -1302,6 +1306,7 @@ model Customer {
   collections  CollectionPlanLine[]
 
   deferredRevenues DeferredRevenue[]
+  supportTickets   SupportTicket[]
 }
 
 // Địa chỉ giao hàng của khách.
@@ -1396,6 +1401,7 @@ model SalesOrder {
   einvoices          EInvoice[]
   proofs             DeliveryProof[]
   trackingLink       OrderTrackingLink?
+  supportTickets     SupportTicket[]
 
   @@index([customerId])
   @@index([orderDate])
@@ -3236,4 +3242,85 @@ model BudgetLine {
   amount      Decimal
 
   @@unique([year, accountCode, month])
+}
+
+enum TicketKind {
+  BAO_HANH
+  SUA_CHUA
+  KHIEU_NAI
+  HOI_DAP
+}
+
+enum TicketStatus {
+  MOI
+  DANG_XU_LY
+  CHO_KHACH
+  DA_XONG
+  HUY
+}
+
+enum TicketResult {
+  DA_SUA
+  DOI_HANG
+  TRA_HANG
+  GIAM_GIA
+  HUONG_DAN
+  TU_CHOI
+}
+
+// Yêu cầu hỗ trợ, bảo hành sau bán (YC…). Chỉ theo dõi công việc: không ghi sổ, không động kho.
+model SupportTicket {
+  id            String        @id @default(uuid())
+  code          String        @unique
+  kind          TicketKind
+  status        TicketStatus  @default(MOI)
+  urgent        Boolean       @default(false)
+  title         String
+  description   String?
+  customerId    String
+  customer      Customer      @relation(fields: [customerId], references: [id])
+  contactName   String?
+  contactPhone  String?
+  orderId       String?
+  order         SalesOrder?   @relation(fields: [orderId], references: [id])
+  productId     String?
+  product       Product?      @relation(fields: [productId], references: [id])
+  quantity      Decimal? // theo ĐVT chính
+  serial        String?
+  receivedDate  DateTime      @db.Date
+  dueDate       DateTime?     @db.Date
+  warrantyUntil DateTime?     @db.Date // chốt lúc lập: đổi số tháng bảo hành của mặt hàng sau này không đổi yêu cầu cũ
+  goodsInDate   DateTime?     @db.Date // ngày nhận hàng của khách về sửa; không phải tồn kho
+  goodsOutDate  DateTime?     @db.Date // ngày trả lại khách
+  assigneeId    String?
+  assignee      User?         @relation("TicketAssignee", fields: [assigneeId], references: [id])
+  result        TicketResult?
+  resolution    String?
+  closedDate    DateTime?     @db.Date
+  cancelReason  String?
+  createdById   String
+  createdBy     User          @relation("TicketCreatedBy", fields: [createdById], references: [id])
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @default(now()) @updatedAt
+
+  notes SupportTicketNote[]
+
+  @@index([status, dueDate])
+  @@index([customerId])
+  @@index([orderId])
+  @@index([productId])
+}
+
+// Trao đổi và đổi trạng thái của một yêu cầu, theo thời gian; chỉ thêm, không sửa.
+model SupportTicketNote {
+  id       String        @id @default(uuid())
+  ticketId String
+  ticket   SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  at       DateTime      @default(now())
+  byId     String
+  by       User          @relation(fields: [byId], references: [id])
+  text     String
+  status   TicketStatus? // trạng thái chuyển sang cùng lúc
+
+  @@index([ticketId, at])
 }

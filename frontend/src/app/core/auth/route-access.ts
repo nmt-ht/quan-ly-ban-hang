@@ -42,6 +42,8 @@ const RULES: [RegExp, string[]][] = [
   [/^\/bao-gia\/them-moi$/, ['quote.create']],
   [/^\/bao-gia\/[^/]+\/sua$/, ['quote.update']],
   [/^\/bao-gia(\/|$)/, ['quote.view']],
+  [/^\/ho-tro\/(them-moi|[^/]+\/sua)$/, ['ticket.manage']],
+  [/^\/ho-tro(\/|$)/, ['ticket.view']],
   [/^\/hop-dong\/[^/]+\/them-moi$/, ['contract.create']],
   [/^\/hop-dong\/chi-tiet\/[^/]+\/sua$/, ['contract.update']],
   [/^\/hop-dong(\/|$)/, ['contract.view']],

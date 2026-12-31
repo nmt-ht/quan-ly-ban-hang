@@ -47,6 +47,8 @@ export interface AlertInput {
   lots?: { expired: number; soon: number } | null;
   /** Các khoản chi năm nay vượt dự toán luỹ kế (null = người dùng không xem kế toán). */
   budget?: { names: string[]; over: number } | null;
+  /** Yêu cầu hỗ trợ đang mở: quá hạn xử lý, và chưa có người phụ trách (null = người dùng không xem yêu cầu). */
+  tickets?: { late: number; unassigned: number } | null;
 }
 
 const DAY = 86_400_000;
@@ -201,6 +203,19 @@ export function alerts(i: AlertInput): Alert[] {
         });
       }
     }
+  }
+
+  if (i.tickets?.late) {
+    out.push({
+      key: 'ticket-late', level: 'bad', area: 'sell', title: `${i.tickets.late} yêu cầu hỗ trợ quá hạn xử lý`,
+      detail: 'Khách đang chờ: xử lý xong, hoặc hẹn lại khách rồi đổi hạn.', to: '/ho-tro', query: { loc: 'tre' }, cta: 'Xem yêu cầu', sig: `ticket-late:${i.tickets.late}`,
+    });
+  }
+  if (i.tickets?.unassigned) {
+    out.push({
+      key: 'ticket-new', level: 'warn', area: 'sell', title: `${i.tickets.unassigned} yêu cầu hỗ trợ chưa có người phụ trách`,
+      detail: 'Giao cho một người để khách có đầu mối liên hệ.', to: '/ho-tro', query: { loc: 'chua-giao' }, cta: 'Xem yêu cầu', sig: `ticket-new:${i.tickets.unassigned}`,
+    });
   }
 
   if (i.uninvoiced?.count) {

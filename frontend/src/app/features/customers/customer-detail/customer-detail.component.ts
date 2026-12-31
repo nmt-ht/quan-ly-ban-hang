@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
+import { AuthService } from '../../../core/services/auth.service';
 import { DataStore } from '../../../core/services/data-store.service';
 import { DebtEntry, DebtService } from '../../../core/services/debt.service';
 import { CustomerAddress, SalesOrder } from '../../../core/models/domain.models';
@@ -17,6 +18,7 @@ import {
 import { deliveredPercent } from '../../sales-orders/sales-order.rules';
 import { tagStyle } from '../../../shared/tag-colors';
 import { PHONE_PATTERN, creditLabel } from '../customer.rules';
+import { TicketPanelComponent } from '../../support/ticket-panel.component';
 import { CustomerService } from '../customer.service';
 import { AllowedLinkDirective } from '../../../shared/allowed-link.directive';
 import { errorText } from '../../../core/api/api.service';
@@ -25,12 +27,12 @@ import { FrozenColsDirective } from '../../../shared/frozen-cols.directive';
 import { SalesOrderService } from '../../sales-orders/sales-order.service';
 import { ToastService } from '../../../core/services/toast.service';
 
-export type CustomerTab = 'chung' | 'dia-chi' | 'don-hang' | 'cong-no' | 'nhat-ky';
+export type CustomerTab = 'chung' | 'dia-chi' | 'don-hang' | 'cong-no' | 'ho-tro' | 'nhat-ky';
 
 @Component({
   selector: 'app-customer-detail',
   standalone: true,
-  imports: [FrozenColsDirective, NgClass, FormsModule, RouterLink, AllowedLinkDirective, NavIconComponent, CopyButtonComponent, AuditHistoryComponent],
+  imports: [FrozenColsDirective, NgClass, FormsModule, RouterLink, AllowedLinkDirective, NavIconComponent, CopyButtonComponent, AuditHistoryComponent, TicketPanelComponent],
   templateUrl: './customer-detail.component.html',
   styleUrls: ['../../suppliers/supplier-detail/supplier-detail.component.scss', './customer-detail.component.scss'],
 })
@@ -39,6 +41,7 @@ export class CustomerDetailComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   readonly data = inject(DataStore);
+  private readonly auth = inject(AuthService);
   private readonly debt = inject(DebtService);
   private readonly svc = inject(CustomerService);
   private readonly salesOrders = inject(SalesOrderService);
@@ -97,6 +100,7 @@ export class CustomerDetailComponent {
     { id: 'dia-chi' as CustomerTab, label: 'Địa chỉ giao hàng', count: this.customer()?.addresses?.length ?? 0 },
     { id: 'don-hang' as CustomerTab, label: 'Chứng từ bán hàng', count: this.orders().length },
     { id: 'cong-no' as CustomerTab, label: 'Sổ công nợ' },
+    ...(this.auth.can('ticket.view') ? [{ id: 'ho-tro' as CustomerTab, label: 'Hỗ trợ, bảo hành' }] : []),
     { id: 'nhat-ky' as CustomerTab, label: 'Nhật ký' },
   ]);
 

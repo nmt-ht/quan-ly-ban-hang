@@ -123,6 +123,10 @@ export const PERMISSION_MODULES: { key: string; permissions: { code: string; lab
     { code: 'quote.update', label: 'Sửa báo giá' },
     { code: 'quote.cancel', label: 'Huỷ báo giá' },
   ]},
+  { key: 'ticket', permissions: [
+    { code: 'ticket.view', label: 'Xem yêu cầu hỗ trợ, bảo hành' },
+    { code: 'ticket.manage', label: 'Lập và xử lý yêu cầu hỗ trợ, bảo hành' },
+  ]},
   { key: 'vehicle', permissions: [
     { code: 'vehicle.view', label: 'Xem danh mục xe' },
     { code: 'vehicle.create', label: 'Thêm xe' },

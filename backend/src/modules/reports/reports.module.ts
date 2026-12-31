@@ -121,7 +121,7 @@ export class AlertsService {
   async list(user: AuthUser) {
     const can = (p: string) => user.permissions.includes(p);
     const today = isoDay();
-    const [lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget, lots, unadjusted] = await Promise.all([
+    const [lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget, lots, unadjusted, tickets] = await Promise.all([
       can('order.view') ? this.sales.lateOrderCount(user, today) : null,
       can('debt.view') ? Promise.all([this.receivables.rows(today), this.payables.rows(today)]).then(([receivables, payables]) => ({ receivables, payables })) : null,
       can('voucher.view') ? this.cashAccounts.findAll() : null,
@@ -134,8 +134,17 @@ export class AlertsService {
       can('accounting.view') ? this.budget.alert() : null,
       can('stock.view') ? this.stockLots.expiring(today, isoDay(new Date(Date.parse(`${today}T00:00:00Z`) + EXPIRY_SOON_DAYS * 86_400_000))) : null,
       can('einvoice.view') ? this.unadjusted(user, today) : null,
+      can('ticket.view') ? this.tickets(today) : null,
     ]);
-    return alerts({ today, lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget, lots, unadjusted });
+    return alerts({ today, lateOrders, debt, cashAccounts, belowMin, draftPurchases, openQuotes, uninvoiced, openContracts, loans, budget, lots, unadjusted, tickets });
+  }
+
+  private async tickets(today: string) {
+    const open = { status: { notIn: ['DA_XONG' as const, 'HUY' as const] } };
+    const [late, unassigned] = await Promise.all([
+      this.prisma.supportTicket.count({ where: { ...open, dueDate: { lt: fromDay(today)! } } }), this.prisma.supportTicket.count({ where: { ...open, assigneeId: null } }),
+    ]);
+    return { late, unassigned };
   }
 
   private async unadjusted(user: AuthUser, today: string) {

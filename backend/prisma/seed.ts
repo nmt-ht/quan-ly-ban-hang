@@ -13,7 +13,7 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: proc
 
 // Default grants of the 7 built-in roles. Keep identical to the frontend's
 // features/settings/roles-permissions/role.rules.ts (same ids, same codes):
-// CEO 128 · Quản lý 119 · Kế toán 64 · Sale 22 · Thủ kho 19 · NV giao hàng 6 · NV xưởng 5.
+// CEO 130 · Quản lý 121 · Kế toán 65 · Sale 24 · Thủ kho 20 · NV giao hàng 6 · NV xưởng 6.
 const WITHOUT_ADMIN = [
   'user.create', 'user.update', 'user.delete', 'user.reset_password',
   'position.create', 'position.update', 'position.delete', 'position.assign_permission',
@@ -26,7 +26,7 @@ const ACCOUNTANT = [
   'supplier.view', 'supplier.create', 'supplier.update', 'supplier.manage_product',
   'stock.view', 'stock.view_value',
   'purchase.view', 'purchase.create', 'purchase.update', 'purchase.approve', 'purchase.cancel', 'purchase.return', 'period.lock',
-  'order.view', 'order.view_all', 'order.return', 'quote.view', 'contract.view', 'contract.create', 'contract.update', 'contract.close', 'vehicle.view', 'vehicle.manage_cost', 'trip.view', 'production.view',
+  'order.view', 'order.view_all', 'order.return', 'quote.view', 'contract.view', 'contract.create', 'contract.update', 'contract.close', 'ticket.view', 'vehicle.view', 'vehicle.manage_cost', 'trip.view', 'production.view',
   'debt.view', 'debt.settle', 'debt.adjust', 'debt.remind',
   'voucher.view', 'voucher.create_receipt', 'voucher.create_payment', 'voucher.cancel', 'voucher.manage_category', 'voucher.manage_account',
   'report.dashboard', 'report.sales', 'report.stock', 'report.purchase', 'report.debt', 'report.cashflow', 'report.production', 'report.delivery',
@@ -36,16 +36,16 @@ const ACCOUNTANT = [
 const SALE = [
   'customer.view', 'customer.create', 'customer.update', 'customer.delete',
   'order.view', 'order.create', 'order.update', 'order.cancel', 'order.update_price',
-  'quote.view', 'quote.create', 'quote.update', 'quote.cancel', 'contract.view',
+  'quote.view', 'quote.create', 'quote.update', 'quote.cancel', 'contract.view', 'ticket.view', 'ticket.manage',
   'product.view', 'stock.view', 'tag.view', 'production.view', 'trip.view', 'report.dashboard', 'report.sales', 'einvoice.view',
 ];
 const STOREKEEPER = [
   'warehouse.view', 'category.view', 'product.view', 'bom.view', 'supplier.view', 'order.view',
   'stock.view', 'stock.import', 'stock.export', 'stock.transfer', 'stock.adjust', 'stock.cancel', 'stock.stocktake',
-  'purchase.view', 'purchase.receive', 'production.view', 'trip.view', 'trip.ship', 'trip.return',
+  'purchase.view', 'purchase.receive', 'production.view', 'trip.view', 'trip.ship', 'trip.return', 'ticket.view',
 ];
 const DELIVERY = ['order.view', 'customer.view', 'product.view', 'vehicle.view', 'trip.view', 'trip.deliver'];
-const WORKSHOP = ['production.view', 'production.update_progress', 'bom.view', 'product.view', 'stock.view'];
+const WORKSHOP = ['production.view', 'production.update_progress', 'bom.view', 'product.view', 'stock.view', 'ticket.view'];
 
 const ROLES: { id: string; name: string; description: string; isSystem?: boolean; codes: string[] }[] = [
   { id: 'role-ceo', name: 'CEO', description: 'Toàn quyền hệ thống. Chức vụ hệ thống — không xoá, không gỡ quyền được.', isSystem: true, codes: ALL_PERMISSION_CODES },
