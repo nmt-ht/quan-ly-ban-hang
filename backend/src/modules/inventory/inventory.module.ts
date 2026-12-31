@@ -14,6 +14,7 @@ import { InventoryService, withoutLinePrices } from './inventory.service.js';
 import { StocktakeService } from './stocktake.js';
 import { LotPickDto, StockLotsController, StockLotsService } from './stock-lots.js';
 import { AssembliesController, AssembliesService } from './assemblies.js';
+import { OpeningStockController, OpeningStockService } from './opening-stock.js';
 import { WarehouseVoucherPageQuery } from './warehouse-voucher-page.js';
 
 export class VoucherLineDto {
@@ -140,8 +141,8 @@ export class InventoryController {
 
 @Module({
   imports: [AccountingModule],
-  controllers: [InventoryController, AssembliesController, StockLotsController],
-  providers: [InventoryService, StocktakeService, AssembliesService, StockLotsService],
+  controllers: [OpeningStockController, InventoryController, AssembliesController, StockLotsController],
+  providers: [InventoryService, OpeningStockService, StocktakeService, AssembliesService, StockLotsService],
   exports: [InventoryService, StockLotsService],
 })
 export class InventoryModule {}

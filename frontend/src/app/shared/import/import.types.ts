@@ -7,6 +7,8 @@ export interface ImportRowResult {
   code?: string;
   name?: string;
   changes?: string[];
+  /** Dòng này sẽ ghi gì (tồn kho đầu kỳ, giá). */
+  detail?: string;
   errors: string[];
 }
 
@@ -17,6 +19,7 @@ export interface ImportResult {
   updated: number;
   unchanged: number;
   failed: number;
+  summary?: string;
 }
 
 export const IMPORT_ACTION_LABEL: Record<ImportAction, string> = {

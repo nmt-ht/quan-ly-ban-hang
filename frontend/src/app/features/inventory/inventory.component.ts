@@ -1,5 +1,6 @@
 import { Component, afterNextRender, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { DataStore } from '../../core/services/data-store.service';
 import { CostService } from '../../core/services/cost.service';
@@ -19,6 +20,13 @@ import { lineRemaining } from '../sales-orders/sales-order.rules';
 import { lineRemaining as poLineRemaining } from '../purchase-orders/purchase-order.rules';
 import { AllowedLinkDirective } from '../../shared/allowed-link.directive';
 import { ReorderDialogComponent } from './reorder-dialog/reorder-dialog.component';
+import { ToastService } from '../../core/services/toast.service';
+import { AuthService } from '../../core/services/auth.service';
+import { CatalogLoader } from '../../core/api/catalog-loader.service';
+import { DateInputDirective } from '../../shared/date-input/date-input.directive';
+import { ExcelImportDialogComponent } from '../../shared/import/excel-import-dialog.component';
+import { isoDay } from '../../shared/period';
+import { openingDay, openingStockConfig } from './opening-stock-import';
 import { reorderLines } from './reorder.rules';
 
 type Sort = 'created' | 'name' | 'code' | 'qty-desc' | 'qty-asc' | 'value';
@@ -51,13 +59,36 @@ const r4 = (n: number) => Math.round(n * 10000) / 10000;
   standalone: true,
   imports: [
     CommonModule, RouterLink, AllowedLinkDirective, DataTableComponent, FilterMultiSelectComponent, PaginationComponent, NavIconComponent,
-    ListTabsComponent, ListRailComponent, ReorderDialogComponent,
+    ListTabsComponent, ListRailComponent, ReorderDialogComponent, ExcelImportDialogComponent, DateInputDirective, FormsModule,
   ],
   templateUrl: './inventory.component.html',
 })
 export class InventoryComponent {
   readonly data = inject(DataStore);
   readonly cost = inject(CostService);
+
+  private readonly auth = inject(AuthService);
+  private readonly toast = inject(ToastService);
+  private readonly loader = inject(CatalogLoader);
+
+  // ---------- Nhập tồn kho đầu kỳ ----------
+  readonly canImport = computed(() => this.auth.can('stock.import') && this.auth.can('stock.import_price'));
+  readonly today = isoDay(new Date());
+  readonly openingDate = signal('');
+  readonly openingParams = computed(() => ({ date: this.openingDate() }));
+  readonly openingConfig = computed(() => openingStockConfig(this.data));
+  private readonly openingDialog = viewChild(ExcelImportDialogComponent);
+
+  openOpeningImport(): void {
+    this.openingDate.set(openingDay(this.data.companyInfo().ledgerStartDate, this.today));
+    this.openingDialog()?.open();
+  }
+
+  async onOpeningImported(message: string): Promise<void> {
+    this.toast.success(message);
+    await this.loader.loadInventory();
+    this.data.products.update((list) => [...list]); // giá vốn bình quân đổi theo: CostService đọc lại khi danh mục đổi
+  }
 
   private readonly query = inject(ActivatedRoute).snapshot.queryParamMap;
   readonly search = signal('');

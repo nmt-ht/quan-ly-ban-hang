@@ -55,6 +55,11 @@ export class PricingService {
     return l;
   }
 
+  /** Đọc lại sau khi nhập giá từ Excel. */
+  async reloadLists(): Promise<void> {
+    this.data.priceLists.set(await this.api.get<PriceList[]>('/price-lists'));
+  }
+
   async savePromotion(id: string | null, d: PromotionDraft): Promise<Promotion> {
     return this.keep(id ? await this.api.put<Promotion>(`/promotions/${id}`, d) : await this.api.post<Promotion>('/promotions', d));
   }

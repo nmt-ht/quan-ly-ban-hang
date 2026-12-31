@@ -11,6 +11,7 @@ import { PermissionsGuard } from '../../auth/permissions.guard.js';
 import { CurrentUser, RequirePermissions } from '../../auth/permissions.decorator.js';
 import type { AuthUser } from '../../auth/auth.service.js';
 import { OptionalDay, OptionalText, Text } from '../../common/dto.js';
+import { ImportDto, ImportResult, RowError, UnchangedRow, cellNumber, cellText, fold, runImport } from '../../common/import.js';
 import { fromDay, toDay } from '../../common/text.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceService } from '../../prisma/sequence.service.js';
@@ -133,6 +134,48 @@ export class PriceListsService {
       return listToApi(await this.get(tx, id));
     });
   }
+
+  /** Nhập giá từ Excel vào một bảng giá: thêm hoặc đổi giá các dòng có trong file, mặt hàng khác giữ nguyên. */
+  async import(id: string, dto: ImportDto): Promise<ImportResult> {
+    const list = await this.get(this.prisma, id);
+    const products = await this.prisma.product.findMany({ select: { id: true, code: true, name: true, baseUnit: true, unitConversions: { select: { unitName: true } } } });
+    const byCode = new Map(products.map((p) => [p.code.toUpperCase(), p]));
+    const seen = new Map<string, number>();
+    const changes: string[] = [];
+    return runImport(this.prisma, dto, async (tx, r) => {
+      const code = cellText(r.cells.code).toUpperCase(), unit = cellText(r.cells.unit);
+      if (!code) throw new RowError(['thiếu Mã hàng']);
+      const p = byCode.get(code);
+      if (!p) throw new RowError([`không có mặt hàng mã ${code}`]);
+      const price = cellNumber(r.cells.price);
+      if (price === null) throw new UnchangedRow(p.code, p.name);
+      const errors: string[] = [];
+      const own = unit && fold(unit) !== fold(p.baseUnit) ? p.unitConversions.find((u) => fold(u.unitName) === fold(unit)) : undefined;
+      if (unit && fold(unit) !== fold(p.baseUnit) && !own) errors.push(`${p.code} không có ĐVT "${unit}"`);
+      if (!(price >= 0)) errors.push('Giá phải là số không âm');
+      if (errors.length) throw new RowError(errors);
+
+      const unitName = own?.unitName ?? '', key = { priceListId: id, productId: p.id, unitName };
+      const dup = seen.get(`${p.id}|${unitName}`);
+      if (dup) throw new RowError([`${p.code} (${unitName || p.baseUnit}) đã có ở dòng ${dup}`]);
+      // Khoá bảng giá: form Sửa thay cả danh sách giá, không được xen vào giữa lần nhập.
+      await tx.$queryRaw`SELECT "id" FROM "PriceList" WHERE "id" = ${id} FOR UPDATE`;
+      const before = await tx.priceListItem.findUnique({ where: { priceListId_productId_unitName: key } });
+      seen.set(`${p.id}|${unitName}`, r.row);
+      if (before?.price.toNumber() === price) throw new UnchangedRow(p.code, p.name);
+      await tx.priceListItem.upsert({ where: { priceListId_productId_unitName: key }, create: { ...key, price }, update: { price } });
+      const detail = `${unitName || p.baseUnit}: ${before ? `${vnd(before.price)} → ` : ''}${vnd(price)}`;
+      changes.push(`${p.code} ${detail}`);
+      return { action: before ? 'update' : 'create', code: p.code, name: p.name, detail };
+    }, async (tx, res) => {
+      if (!changes.length) return;
+      await tx.priceList.update({ where: { id }, data: { updatedAt: new Date() } });
+      await this.audit.log(tx, {
+        action: 'price_list.import', entityType: 'PriceList', entityId: id, entityCode: list.name,
+        summary: `Nhập giá từ Excel vào bảng giá "${list.name}": ${res.created} thêm mới, ${res.updated} cập nhật, ${res.failed} dòng lỗi bỏ qua. ${changes.slice(0, 20).join('; ')}${changes.length > 20 ? '…' : ''}`,
+      });
+    });
+  }
 }
 
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -156,6 +199,13 @@ export class PriceListsController {
   @Put(':id')
   update(@Param('id') id: string, @Body() dto: PriceListDto) {
     return this.lists.update(id, dto);
+  }
+
+  @RequirePermissions('pricelist.manage')
+  @Post(':id/import')
+  @HttpCode(HttpStatus.OK)
+  import(@Param('id') id: string, @Body() dto: ImportDto) {
+    return this.lists.import(id, dto);
   }
 }
 

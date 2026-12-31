@@ -1,4 +1,4 @@
-import { Component, ElementRef, computed, inject, input, output, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { ApiService, errorText } from '../../core/api/api.service';
 import { SheetColumn, downloadWorkbook, headerKey, readSheet } from '../excel.util';
@@ -49,6 +49,8 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 })
 export class ExcelImportDialogComponent {
   readonly config = input.required<ExcelImportConfig>();
+  /** Gửi kèm các dòng (VD ngày của tồn đầu kỳ); đổi thì kiểm tra lại file đang chọn. */
+  readonly params = input<Record<string, unknown>>({});
   readonly imported = output<string>();
 
   private readonly api = inject(ApiService);
@@ -59,12 +61,20 @@ export class ExcelImportDialogComponent {
   readonly busy = signal<'' | 'reading' | 'checking' | 'saving'>('');
   readonly error = signal('');
   readonly preview = signal<ImportResult | null>(null);
+  private checkRun = 0;
   private rows: { row: number; cells: Record<string, Cell> }[] = [];
 
   readonly importable = computed(() => {
     const p = this.preview();
     return p ? p.created + p.updated : 0;
   });
+
+  constructor() {
+    effect(() => {
+      this.params();
+      untracked(() => { if (this.rows.length) void this.check(); });
+    });
+  }
 
   open(): void {
     this.reset();
@@ -89,8 +99,7 @@ export class ExcelImportDialogComponent {
   async onFile(event: Event): Promise<void> {
     const file = (event.target as HTMLInputElement).files?.[0];
     if (!file) return;
-    this.preview.set(null);
-    this.error.set('');
+    this.reset();
     this.fileName.set(file.name);
     if (!/\.xlsx$/i.test(file.name)) {
       this.error.set('Chỉ nhận file .xlsx. Với file .xls hoặc .csv, mở bằng Excel rồi lưu lại dạng .xlsx.');
@@ -120,14 +129,28 @@ export class ExcelImportDialogComponent {
           return [c.key, v instanceof Date ? v.toISOString().slice(0, 10) : (v ?? null)];
         })),
       }));
-      this.busy.set('checking');
-      this.preview.set(await this.send(true));
-    } catch (e) {
-      this.error.set(this.busy() === 'reading'
-        ? 'Không đọc được file. Kiểm tra file có đúng định dạng Excel (.xlsx) và không bị khoá mật khẩu.'
-        : errorText(e));
+    } catch {
+      this.error.set('Không đọc được file. Kiểm tra file có đúng định dạng Excel (.xlsx) và không bị khoá mật khẩu.');
+      return;
     } finally {
       this.busy.set('');
+    }
+    await this.check();
+  }
+
+  /** Chạy thử trên máy chủ; chỉ giữ câu trả lời của lần kiểm tra mới nhất. */
+  private async check(): Promise<void> {
+    const run = ++this.checkRun;
+    this.preview.set(null);
+    this.error.set('');
+    this.busy.set('checking');
+    try {
+      const r = await this.send(true);
+      if (run === this.checkRun) this.preview.set(r);
+    } catch (e) {
+      if (run === this.checkRun) this.error.set(errorText(e));
+    } finally {
+      if (run === this.checkRun) this.busy.set('');
     }
   }
 
@@ -140,7 +163,7 @@ export class ExcelImportDialogComponent {
       let msg = `Đã nhập ${this.config().noun}: ${r.created} thêm mới, ${r.updated} cập nhật`;
       if (r.unchanged) msg += `, ${r.unchanged} không đổi`;
       if (r.failed) msg += `, bỏ qua ${r.failed} dòng lỗi`;
-      this.imported.emit(msg + '.');
+      this.imported.emit(r.summary ? `${msg}. ${r.summary}` : `${msg}.`);
       this.close();
     } catch (e) {
       this.error.set(errorText(e));
@@ -150,10 +173,11 @@ export class ExcelImportDialogComponent {
   }
 
   private send(dryRun: boolean): Promise<ImportResult> {
-    return this.api.post<ImportResult>(this.config().endpoint, { dryRun, rows: this.rows });
+    return this.api.post<ImportResult>(this.config().endpoint, { ...this.params(), dryRun, rows: this.rows });
   }
 
   reset(): void {
+    this.checkRun++;
     this.fileName.set('');
     this.error.set('');
     this.busy.set('');

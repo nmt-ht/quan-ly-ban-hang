@@ -10,6 +10,9 @@
     <button type="button" class="btn" [disabled]="exporting()" (click)="exportExcel()">
       <app-nav-icon name="download" />{{ exporting() ? 'Đang xuất…' : 'Xuất Excel' }}
     </button>
+    @if (canImport()) {
+      <button type="button" class="btn" (click)="openOpeningImport()"><app-nav-icon name="upload" />Nhập tồn đầu kỳ</button>
+    }
     <a class="btn" routerLink="/kho/phieu"><app-nav-icon name="arrows-inout" />Nhập, xuất kho</a>
     @if (toReorder()) {
       <button type="button" class="btn" (click)="openReorder()"><app-nav-icon name="cart" />Gợi ý đơn mua hàng <span class="tab-count num">{{ toReorder() }}</span></button>
@@ -17,6 +20,16 @@
     <a class="btn btn-primary" routerLink="/mua-hang/them"><app-nav-icon name="plus" />Lập đơn mua hàng</a>
   </div>
 </div>
+
+@if (canImport()) {
+  <app-excel-import-dialog [config]="openingConfig()" [params]="openingParams()" (imported)="onOpeningImported($event)">
+    <div class="field">
+      <label for="tk-opening-date">Tồn tính đến hết ngày <span class="required-mark">*</span></label>
+      <input id="tk-opening-date" appDate [max]="today" [ngModel]="openingDate()" (ngModelChange)="openingDate.set($event)" />
+      <span class="hint">Nên là ngày trước ngày bắt đầu ghi sổ kế toán.</span>
+    </div>
+  </app-excel-import-dialog>
+}
 
 <dl class="list-totals">
   <div><dt>Mặt hàng có tồn</dt><dd class="num">{{ totals().items }}</dd></div>

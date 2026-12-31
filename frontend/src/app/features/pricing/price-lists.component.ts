@@ -1,4 +1,4 @@
-import { Component, HostListener, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, computed, inject, signal, viewChild } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -10,6 +10,8 @@ import { ProductPickerComponent } from '../../shared/product-picker/product-pick
 import { formatVnd, foldVi } from '../../shared/format.util';
 import { errorText } from '../../core/api/api.service';
 import { HasUnsavedChanges, isSaveShortcut, warnBeforeUnload } from '../../core/guards/unsaved-changes.guard';
+import { ExcelImportDialogComponent } from '../../shared/import/excel-import-dialog.component';
+import { priceListImportConfig } from './price-list-import';
 import { PricingService } from './pricing.service';
 import { ToastService } from '../../core/services/toast.service';
 
@@ -27,7 +29,7 @@ const newItem = (): ItemDraft => ({ key: crypto.randomUUID(), productId: '', uni
 @Component({
   selector: 'app-price-lists',
   standalone: true,
-  imports: [DecimalPipe, FormsModule, RouterLink, NavIconComponent, MoneyInputDirective, ProductPickerComponent],
+  imports: [DecimalPipe, FormsModule, RouterLink, NavIconComponent, MoneyInputDirective, ProductPickerComponent, ExcelImportDialogComponent],
   templateUrl: './price-lists.component.html',
   styleUrl: './pricing.scss',
 })
@@ -110,6 +112,24 @@ export class PriceListsComponent implements HasUnsavedChanges {
     this.items.set([...(l?.items ?? []).map((x) => ({ key: crypto.randomUUID(), productId: x.productId, unitName: x.unitName, price: x.price })), newItem()]);
     this.filter.set('');
     this.baseline = this.snapshot();
+  }
+
+  // ---------- Nhập giá từ Excel ----------
+  readonly importing = signal<PriceList | null>(null);
+  readonly importConfig = computed(() => {
+    const l = this.importing();
+    return l ? priceListImportConfig(l, this.data.products()) : null;
+  });
+  private readonly importDialog = viewChild(ExcelImportDialogComponent);
+
+  openImport(l: PriceList): void {
+    this.importing.set(l);
+    setTimeout(() => this.importDialog()?.open()); // hộp thoại có sau khi màn hình vẽ lại
+  }
+
+  async onImported(message: string): Promise<void> {
+    this.toast.success(message);
+    await this.svc.reloadLists();
   }
 
   close(): void {

@@ -104,6 +104,10 @@
   </section>
 }
 
+@if (importConfig(); as config) {
+  <app-excel-import-dialog [config]="config" (imported)="onImported($event)" />
+}
+
 <section class="card table-wrap">
   @if (data.priceLists().length) {
     <div class="table-scroll">
@@ -129,6 +133,9 @@
               <td class="pr-row-actions">
                 <button type="button" class="icon-action" (click)="open(l)" [disabled]="editingId() !== null" [attr.aria-label]="'Sửa chính sách giá ' + l.name" title="Sửa">
                   <app-nav-icon name="pencil" />
+                </button>
+                <button type="button" class="icon-action" (click)="openImport(l)" [disabled]="editingId() !== null" [attr.aria-label]="'Nhập giá từ Excel vào ' + l.name" title="Nhập giá từ Excel">
+                  <app-nav-icon name="upload" />
                 </button>
               </td>
             </tr>

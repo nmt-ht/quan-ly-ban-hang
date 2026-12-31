@@ -39,10 +39,11 @@ const PAGE = 200;
             <tr [class.ip-bad]="x.action === 'error'">
               <td class="num ip-row">{{ x.row > 0 ? x.row : '—' }}</td>
               <td><span class="ip-badge" [ngClass]="'ip-' + x.action">{{ label[x.action] }}</span></td>
-              <td class="num">{{ x.action === 'create' && r.dryRun ? '' : (x.code || '') }}</td>
+              <td class="num">{{ x.action === 'create' && r.dryRun && !x.detail ? '' : (x.code || '') }}</td>
               <td>{{ x.name || '' }}</td>
               <td class="ip-detail">
                 @if (x.errors.length) { {{ x.errors.join('; ') }} }
+                @else if (x.detail) { {{ x.detail }} }
                 @else if (x.changes?.length) { Đổi: {{ x.changes!.join(', ') }} }
                 @else if (x.action === 'create' && r.dryRun) { Mã cấp khi nhập }
               </td>

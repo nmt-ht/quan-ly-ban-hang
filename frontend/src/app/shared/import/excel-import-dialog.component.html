@@ -5,6 +5,7 @@
   </header>
 
   <div class="dialog-body">
+    <ng-content />
     <ol class="steps">
       <li>
         <span>Tải file mẫu và điền dữ liệu — xem sheet "Hướng dẫn" trong file.@if (config().sampleRows) { Dòng nền vàng là ví dụ, xoá đi trước khi nhập. }
@@ -37,6 +38,7 @@
 
     @if (preview(); as p) {
       <app-import-preview [result]="p" />
+      @if (p.summary) { <p class="status">{{ p.summary }}</p> }
       @if (p.failed) {
         <p class="status">Dòng lỗi sẽ bị bỏ qua. Sửa trong file rồi chọn lại để kiểm tra lại.</p>
       }

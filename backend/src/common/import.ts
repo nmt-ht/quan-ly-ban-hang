@@ -35,6 +35,8 @@ export interface ImportRowResult {
   name?: string;
   /** Cập nhật: nhãn các trường đổi. */
   changes?: string[];
+  /** Dòng này sẽ ghi gì, khi mã và tên chưa đủ nói. */
+  detail?: string;
   errors: string[];
 }
 
@@ -45,6 +47,8 @@ export interface ImportResult {
   updated: number;
   unchanged: number;
   failed: number;
+  /** Một câu về cả lần nhập, hiện dưới bảng xem trước. */
+  summary?: string;
 }
 
 /** A row the handler refuses, with its reasons. */
