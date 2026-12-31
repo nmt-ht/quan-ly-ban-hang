@@ -5,7 +5,7 @@ import { NO_TEAM, blankStep, byTeam, moveStep, parseCount, stepsPayload } from '
 describe('công đoạn sản xuất', () => {
   it('bỏ dòng trống, giữ mã công đoạn đã có; đơn giá bỏ trống = 0', () => {
     expect(stepsPayload([{ ...blankStep(), id: 'a', name: ' Cắt ', team: 'Tổ 1' }, blankStep(), { ...blankStep(), days: 2 }])).toEqual([
-      { id: 'a', name: 'Cắt', team: 'Tổ 1', days: 0, unitPrice: 0 }, { id: undefined, name: '', team: undefined, days: 2, unitPrice: 0 },
+      { id: 'a', name: 'Cắt', team: 'Tổ 1', days: 0, minutes: 0, unitPrice: 0 }, { id: undefined, name: '', team: undefined, days: 2, minutes: 0, unitPrice: 0 },
     ]);
   });
 

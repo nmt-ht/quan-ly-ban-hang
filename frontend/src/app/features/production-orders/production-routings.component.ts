@@ -37,7 +37,7 @@ import { StepEditorComponent } from './step-editor.component';
               <app-search-select inputId="pr-copy" placeholder="Chọn thành phẩm đã có quy trình…" [options]="others()" value="" (valueChange)="copyFrom($event)" /></div>
           }
           <app-step-editor [steps]="draft()" (stepsChange)="draft.set($event); dirty.set(true)" [unit]="p.baseUnit" />
-          <p class="form-note">Số ngày để tính hạn từng công đoạn kể từ ngày bắt đầu lệnh. Đơn giá khoán trả cho mỗi {{ p.baseUnit }} đạt, chỉ áp dụng cho nhân viên hưởng lương khoán.</p>
+          <p class="form-note">Số ngày để tính hạn từng công đoạn kể từ ngày bắt đầu lệnh. Phút công là thời gian một người làm xong một {{ p.baseUnit }}, để Lịch sản xuất chia việc theo số người của tổ. Đơn giá khoán trả cho mỗi {{ p.baseUnit }} đạt, chỉ áp dụng cho nhân viên hưởng lương khoán.</p>
           <div class="toolbar"><button type="button" class="btn btn-primary" [disabled]="busy() || !dirty()" (click)="save()"><app-nav-icon name="check" />Lưu quy trình</button></div>
         } @else {
           <ol>@for (s of draft(); track $index) { <li>{{ s.name }}{{ s.team ? ', ' + s.team : '' }}{{ s.days ? ', ' + s.days + ' ngày' : '' }}</li> } @empty { <li>Chưa khai quy trình.</li> }</ol>

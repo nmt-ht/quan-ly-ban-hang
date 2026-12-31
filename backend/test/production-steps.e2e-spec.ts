@@ -42,7 +42,7 @@ describe('Công đoạn sản xuất (e2e)', () => {
     await m.put(`production-routings/${productId}`, { steps: [{ name: 'Cắt', days: 1.5 }] }).expect(400);
     await m.put(`production-routings/${productId}`, { steps }).expect(200);
     const mine = (await shop.get('/api/production-routings').expect(200)).body.find((r: any) => r.productId === productId);
-    expect(mine.steps[0]).toEqual({ name: 'Cắt', team: 'Tổ cắt', days: 1 });
+    expect(mine.steps[0]).toEqual({ name: 'Cắt', team: 'Tổ cắt', days: 1, minutes: 0 });
   });
 
   it('lập lệnh chép quy trình; sửa quy trình sau đó không đổi lệnh; chưa bắt đầu thì chưa ghi sản lượng', async () => {

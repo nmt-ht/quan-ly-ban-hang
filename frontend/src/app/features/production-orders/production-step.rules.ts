@@ -1,14 +1,14 @@
 import { BoardRow, RoutingStep, StepDraft } from '../../core/models/production-step.models';
 
-export const blankStep = (): StepDraft => ({ name: '', team: '', days: null, unitPrice: null });
+export const blankStep = (): StepDraft => ({ name: '', team: '', days: null, minutes: null, unitPrice: null });
 
-export const draftOf = (s: RoutingStep & { id?: string }): StepDraft => ({ id: s.id, name: s.name, team: s.team ?? '', days: s.days || null, unitPrice: s.unitPrice ?? null });
+export const draftOf = (s: RoutingStep & { id?: string }): StepDraft => ({ id: s.id, name: s.name, team: s.team ?? '', days: s.days || null, minutes: s.minutes || null, unitPrice: s.unitPrice ?? null });
 
 /** Dòng trống hẳn thì bỏ; dòng có dữ liệu mà thiếu tên thì để máy chủ báo. Ô đơn giá bỏ trống = 0; người không xem được đơn giá thì máy chủ bỏ qua số này. */
 export function stepsPayload(steps: StepDraft[]) {
   return steps
-    .filter((s) => s.name.trim() || s.team.trim() || s.days || s.unitPrice)
-    .map((s) => ({ id: s.id, name: s.name.trim(), team: s.team.trim() || undefined, days: s.days ?? 0, unitPrice: s.unitPrice ?? 0 }));
+    .filter((s) => s.name.trim() || s.team.trim() || s.days || s.minutes || s.unitPrice)
+    .map((s) => ({ id: s.id, name: s.name.trim(), team: s.team.trim() || undefined, days: s.days ?? 0, minutes: s.minutes ?? 0, unitPrice: s.unitPrice ?? 0 }));
 }
 
 /** Đổi chỗ dòng i với dòng trên (−1) hoặc dưới (+1). */

@@ -25,6 +25,8 @@ export class StepDto {
   @Text(120) name!: string;
   @OptionalText(80) team?: string;
   @IsOptional() @IsInt({ message: 'Số ngày phải là số nguyên' }) @Min(0) @Max(365) days?: number;
+  /** Phút công cho 1 ĐVT chính (một người làm); 0 = xếp lịch theo số ngày. */
+  @IsOptional() @IsNumber() @Min(0, { message: 'Phút công không được âm' }) @Max(100_000) minutes?: number;
   /** Đơn giá khoán cho 1 ĐVT chính; bỏ trống ở lệnh = giữ giá cũ. */
   @IsOptional() @IsNumber() @Min(0, { message: 'Đơn giá khoán không được âm' }) unitPrice?: number;
 }
@@ -62,8 +64,8 @@ export class ProductionStepsService {
   async routings(user: AuthUser) {
     const rows = await this.prisma.productStep.findMany({ orderBy: [{ productId: 'asc' }, { sortOrder: 'asc' }] });
     const by = new Map<string, object[]>();
-    for (const { productId, sortOrder: _s, id: _i, unitPrice, ...s } of rows) {
-      by.set(productId, [...(by.get(productId) ?? []), { ...s, ...(seesPay(user) ? { unitPrice: unitPrice.toNumber() } : {}) }]);
+    for (const { productId, sortOrder: _s, id: _i, unitPrice, minutes, ...s } of rows) {
+      by.set(productId, [...(by.get(productId) ?? []), { ...s, minutes: minutes.toNumber(), ...(seesPay(user) ? { unitPrice: unitPrice.toNumber() } : {}) }]);
     }
     return [...by].map(([productId, steps]) => ({ productId, steps }));
   }
@@ -76,7 +78,7 @@ export class ProductionStepsService {
       const before = await tx.productStep.findMany({ where: { productId }, orderBy: { sortOrder: 'asc' } });
       await tx.productStep.deleteMany({ where: { productId } });
       await tx.productStep.createMany({
-        data: dto.steps.map((s, sortOrder) => ({ productId, sortOrder, name: s.name, team: s.team ?? null, days: s.days ?? 0, unitPrice: s.unitPrice ?? 0 })),
+        data: dto.steps.map((s, sortOrder) => ({ productId, sortOrder, name: s.name, team: s.team ?? null, days: s.days ?? 0, minutes: s.minutes ?? 0, unitPrice: s.unitPrice ?? 0 })),
       });
       const names = (l: { name: string }[]) => l.map((s) => s.name).join(' → ') || 'không có';
       await this.audit.log(tx, {
@@ -107,7 +109,7 @@ export class ProductionStepsService {
       await tx.productionStep.deleteMany({ where: { orderId, id: { notIn: [...kept] } } });
       const routing = new Map((await tx.productStep.findMany({ where: { productId: x.productId } })).map((r) => [r.name, r.unitPrice]));
       for (const [sortOrder, s] of dto.steps.entries()) {
-        const data = { sortOrder, name: s.name, team: s.team ?? null, days: s.days ?? 0 };
+        const data = { sortOrder, name: s.name, team: s.team ?? null, days: s.days ?? 0, minutes: s.minutes };
         // Người không xem được đơn giá: công đoạn cũ giữ giá, công đoạn mới lấy giá theo tên trong quy trình; không âm thầm đưa về 0.
         const price = s.unitPrice === undefined || !seesPay(user) ? undefined : s.unitPrice;
         if (s.id) await tx.productionStep.update({ where: { id: s.id }, data: { ...data, unitPrice: price } });
@@ -269,7 +271,7 @@ export class ProductionStepsService {
     return {
       orderId: x.id, showsPay: pay,
       steps: this.progress(x).map((s) => ({
-        id: s.id, name: s.name, team: s.team, days: s.days, done: s.done, scrap: s.scrap, waiting: Math.max(0, s.waiting), dueDate: s.dueDate, ...(pay ? { unitPrice: s.unitPrice.toNumber() } : {}),
+        id: s.id, name: s.name, team: s.team, days: s.days, minutes: s.minutes.toNumber(), done: s.done, scrap: s.scrap, waiting: Math.max(0, s.waiting), dueDate: s.dueDate, ...(pay ? { unitPrice: s.unitPrice.toNumber() } : {}),
         entries: s.entries.map((e) => ({
           id: e.id, date: toDay(e.date)!, quantity: e.quantity.toNumber(), scrap: e.scrap.toNumber(), employeeName: e.employee?.name ?? null, note: e.note, createdBy: e.createdByName,
           ...(pay ? { amount: e.piecework?.amount.toNumber() ?? null } : {}),

@@ -14,7 +14,7 @@ import { blankStep, moveStep } from './production-step.rules';
     <div class="rp-surface rp-grid">
       <table class="line-table book-table">
         <thead><tr>
-          <th scope="col" class="r">#</th><th scope="col">Công đoạn</th><th scope="col">Tổ, bộ phận</th><th scope="col" class="r">Số ngày</th>
+          <th scope="col" class="r">#</th><th scope="col">Công đoạn</th><th scope="col">Tổ, bộ phận</th><th scope="col" class="r">Số ngày</th><th scope="col" class="r">Phút công / {{ unit() }}</th>
           @if (showsPay()) { <th scope="col" class="r">Đơn giá khoán / {{ unit() }}</th> }
           <th scope="col"><span class="visually-hidden">Thao tác</span></th>
         </tr></thead>
@@ -25,6 +25,7 @@ import { blankStep, moveStep } from './production-step.rules';
               <td><input type="text" class="se-name" maxlength="120" placeholder="VD: Cắt" [attr.aria-label]="'Tên công đoạn ' + (i + 1)" [ngModel]="s.name" (ngModelChange)="patch(i, { name: $event })" /></td>
               <td><input type="text" class="se-team" maxlength="80" placeholder="VD: Tổ cắt" [attr.aria-label]="'Tổ của công đoạn ' + (i + 1)" [ngModel]="s.team" (ngModelChange)="patch(i, { team: $event })" /></td>
               <td class="r"><input type="number" min="0" step="1" class="num se-num" placeholder="0" [attr.aria-label]="'Số ngày của công đoạn ' + (i + 1)" [ngModel]="s.days" (ngModelChange)="patch(i, { days: $event })" /></td>
+              <td class="r"><input type="number" min="0" step="any" class="num se-num" placeholder="0" [attr.aria-label]="'Phút công của công đoạn ' + (i + 1)" [ngModel]="s.minutes" (ngModelChange)="patch(i, { minutes: $event })" /></td>
               @if (showsPay()) {
                 <td class="r"><input type="text" appMoney class="num se-price" placeholder="0" [attr.aria-label]="'Đơn giá khoán của công đoạn ' + (i + 1)" [ngModel]="s.unitPrice" (ngModelChange)="patch(i, { unitPrice: $event })" /></td>
               }
@@ -34,7 +35,7 @@ import { blankStep, moveStep } from './production-step.rules';
                 <button type="button" class="icon-action" title="Bỏ" [attr.aria-label]="'Bỏ công đoạn ' + (i + 1)" (click)="remove(i)"><app-nav-icon name="trash" /></button>
               </td>
             </tr>
-          } @empty { <tr><td class="book-none" [attr.colspan]="showsPay() ? 6 : 5">Chưa có công đoạn nào.</td></tr> }
+          } @empty { <tr><td class="book-none" [attr.colspan]="showsPay() ? 7 : 6">Chưa có công đoạn nào.</td></tr> }
         </tbody>
       </table>
     </div>

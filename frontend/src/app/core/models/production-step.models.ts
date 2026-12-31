@@ -1,9 +1,9 @@
 /** Công đoạn sản xuất. Đơn giá và tiền khoán chỉ có khi người xem được phép (showsPay); API bỏ các giá trị null. */
-export interface RoutingStep { name: string; team?: string; days: number; unitPrice?: number }
+export interface RoutingStep { name: string; team?: string; days: number; minutes?: number; unitPrice?: number }
 export interface ProductRouting { productId: string; steps: RoutingStep[] }
 
 /** Một dòng đang sửa trên bảng công đoạn; `id` có khi là công đoạn đã có của lệnh. */
-export interface StepDraft { id?: string; name: string; team: string; days: number | null; unitPrice: number | null }
+export interface StepDraft { id?: string; name: string; team: string; days: number | null; minutes: number | null; unitPrice: number | null }
 
 export interface StepEntryView { id: string; date: string; quantity: number; scrap: number; employeeName?: string; note?: string; createdBy: string; amount?: number }
 export interface OrderStepView extends RoutingStep {

@@ -733,7 +733,7 @@ export class SalesService {
       for (const i of idx) {
         const l = o.lines[i];
         const bom = await tx.bomLine.findMany({ where: { finishedProductId: l.productId }, select: { componentId: true, quantityPerUnit: true } });
-        const steps = await tx.productStep.findMany({ where: { productId: l.productId }, select: { name: true, team: true, days: true, unitPrice: true, sortOrder: true }, orderBy: { sortOrder: 'asc' } });
+        const steps = await tx.productStep.findMany({ where: { productId: l.productId }, select: { name: true, team: true, days: true, minutes: true, unitPrice: true, sortOrder: true }, orderBy: { sortOrder: 'asc' } });
         const x = await tx.productionOrder.create({
           data: {
             code: await this.sequences.nextCode('LSX', tx), sourceOrderId: orderId, productId: l.productId,

@@ -502,6 +502,7 @@ model ProductionOrder {
   quantity         Decimal
   producedQuantity Decimal? // thực nhập kho khi hoàn tất (hàng hỏng làm số này < quantity)
   status           ProductionOrderStatus @default(NHAP)
+  urgent           Boolean               @default(false) // xếp lịch trước các lệnh khác
   bomSnapshot      Json // frozen copy of BomLine[] at creation time
   startDate        DateTime?             @db.Date
   completeDate     DateTime?             @db.Date
@@ -528,6 +529,7 @@ model ProductStep {
   name      String
   team      String? // tổ, bộ phận làm
   days      Int     @default(0) // số ngày dự kiến, để tính hạn
+  minutes   Decimal @default(0) // phút công cho 1 ĐVT chính, để xếp lịch theo năng lực tổ
   unitPrice Decimal @default(0) // đơn giá khoán cho 1 ĐVT chính
   sortOrder Int     @default(0)
 
@@ -541,6 +543,7 @@ model ProductionStep {
   name      String
   team      String?
   days      Int             @default(0)
+  minutes   Decimal         @default(0) // 0 = lấy theo quy trình hiện tại của thành phẩm
   unitPrice Decimal         @default(0)
   sortOrder Int             @default(0)
 
@@ -550,6 +553,23 @@ model ProductionStep {
 }
 
 // Một lần ghi sản lượng ở một công đoạn. Người làm hưởng khoán thì kèm một PieceworkEntry, xoá cùng lúc.
+/// Năng lực một tổ; tên khớp với chữ ghi ở cột Tổ của công đoạn.
+model ProductionTeam {
+  name    String  @id
+  workers Int
+  hours   Decimal // giờ làm mỗi người mỗi ngày
+}
+
+model WorkshopCalendar {
+  id       Int   @id @default(1)
+  workdays Int[] @default([1, 2, 3, 4, 5, 6]) // 1 = thứ Hai … 7 = Chủ nhật
+}
+
+model WorkshopHoliday {
+  date DateTime @id @db.Date
+  name String   @default("")
+}
+
 model ProductionStepEntry {
   id            String          @id @default(uuid())
   stepId        String

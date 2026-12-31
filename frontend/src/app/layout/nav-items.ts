@@ -30,6 +30,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { label: 'Nhập, xuất kho', path: '/kho/phieu', icon: 'arrows-inout' },
     { label: 'Lắp ráp, tháo dỡ', path: '/kho/lap-rap', icon: 'grid' },
     { label: 'Lệnh sản xuất', path: '/san-xuat', icon: 'factory' },
+    { label: 'Lịch sản xuất', path: '/san-xuat/lich', icon: 'calendar' },
     { label: 'Tiến độ công đoạn', path: '/san-xuat/cong-doan', icon: 'table' },
     { label: 'Quy trình sản xuất', path: '/san-xuat/quy-trinh', icon: 'arrows-inout' },
   ]},
