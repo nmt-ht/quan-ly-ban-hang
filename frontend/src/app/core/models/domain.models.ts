@@ -697,6 +697,14 @@ export interface CompanyInfo {
   allowNegativeStock?: boolean;
   /** Kế toán kép: ngày bắt đầu ghi sổ. Chứng từ từ ngày này mới sinh bút toán tự động. Null = chưa bật sổ cái. */
   ledgerStartDate?: string | null;
+  /** Nơi nộp tờ khai thuế, dùng khi xuất file HTKK (mã theo danh mục của HTKK). */
+  taxFiling?: TaxFiling | null;
+}
+
+export interface TaxFiling {
+  wardCode: string;
+  officeCode: string;
+  signer?: string;
 }
 
 // ---------- Kế toán (sổ cái, TT133) ----------

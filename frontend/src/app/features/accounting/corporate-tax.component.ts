@@ -1,6 +1,6 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 import { ConfirmService } from '../../shared/confirm/confirm.service';
-import { Component, computed, inject, signal, effect } from '@angular/core';
+import { Component, computed, inject, signal, effect, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AccountingService } from '../../core/services/accounting.service';
@@ -13,6 +13,8 @@ import { PrintService } from '../../shared/print/print.service';
 import { TaxReturnPrintComponent } from '../../shared/print/tax/tax-return-print.component';
 import { TaxReturnLine } from '../../shared/print/tax/tax-return-line';
 import { citReturnLines } from '../../shared/print/tax/cit-return.rules';
+import { HtkkExportDialogComponent } from '../../shared/htkk/htkk-export-dialog.component';
+import { citReturnFile } from '../../shared/htkk/cit-return.xml';
 import { MoneyInputDirective } from '../../shared/money-input.directive';
 import { NavIconComponent } from '../../layout/nav-icon/nav-icon.component';
 import { ToastService } from '../../core/services/toast.service';
@@ -26,7 +28,7 @@ const PERIODS: { value: CitPeriod; label: string }[] = [
 @Component({
   selector: 'app-accounting-corporate-tax',
   standalone: true,
-  imports: [FormsModule, RouterLink, MoneyInputDirective, NavIconComponent, TaxReturnPrintComponent],
+  imports: [FormsModule, RouterLink, MoneyInputDirective, NavIconComponent, TaxReturnPrintComponent, HtkkExportDialogComponent],
   template: `
    <div class="screen-only">
     <div class="page-header">
@@ -146,7 +148,10 @@ const PERIODS: { value: CitPeriod; label: string }[] = [
                   <td class="r num" [class.amt-neg]="a.taxBooked < 0">{{ money(a.taxBooked) }}</td>
                   <td>{{ a.reversedAt ? 'Đã huỷ' : 'Đang hiệu lực' }}</td>
                   <td class="r">
-                    @if (a.period === 'Y' && !a.reversedAt) { <button type="button" class="btn" [disabled]="printBusy()" (click)="printReturn(a)"><app-nav-icon name="printer" />In tờ khai 03/TNDN</button> }
+                    @if (a.period === 'Y' && !a.reversedAt) {
+                      <button type="button" class="btn" [disabled]="printBusy()" (click)="printReturn(a)"><app-nav-icon name="printer" />In tờ khai 03/TNDN</button>
+                      <button type="button" class="btn" (click)="exportReturn(a)"><app-nav-icon name="download" />Xuất XML</button>
+                    }
                     @if (a.canReverse && canReverse) { <button type="button" class="btn btn-danger-ghost" [disabled]="busy()" (click)="reverse(a.id, a.label)">Huỷ</button> }
                   </td>
                 </tr>
@@ -159,6 +164,8 @@ const PERIODS: { value: CitPeriod; label: string }[] = [
       <p class="subtitle">Đang tải…</p>
     }
    </div>
+
+   <app-htkk-export-dialog />
 
    @if (returnLines(); as lines) {
      <app-tax-return-print formNo="03/TNDN" [formNote]="returnNote" title="TỜ KHAI QUYẾT TOÁN THUẾ THU NHẬP DOANH NGHIỆP"
@@ -215,6 +222,14 @@ export class AccountingCorporateTaxComponent {
     } finally {
       this.printBusy.set(false);
     }
+  }
+
+  private readonly htkk = viewChild.required(HtkkExportDialogComponent);
+
+  exportReturn(a: CitAssessmentRow): void {
+    const year = this.ov()!.year;
+    void this.htkk().open(`Xuất 03/TNDN năm ${year} cho HTKK`, async (taxpayer, today) =>
+      citReturnFile(year, a, await this.svc.incomeStatementTt133(`${year}-01-01`, `${year}-12-31`), taxpayer, today));
   }
 
   constructor() { void this.load(); }

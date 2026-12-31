@@ -1,6 +1,6 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: design.md · designed-as-app */
 import { ConfirmService } from '../../shared/confirm/confirm.service';
-import { Component, computed, inject, signal, effect } from '@angular/core';
+import { Component, computed, inject, signal, effect, viewChild } from '@angular/core';
 import { AccountingService } from '../../core/services/accounting.service';
 import { AuthService } from '../../core/services/auth.service';
 import { errorText } from '../../core/api/api.service';
@@ -12,6 +12,8 @@ import { formatDay, isoDay } from '../../shared/period';
 import { PrintService } from '../../shared/print/print.service';
 import { TaxReturnPrintComponent } from '../../shared/print/tax/tax-return-print.component';
 import { VatReturnLine, vatReturnLines } from '../../shared/print/tax/vat-return.rules';
+import { HtkkExportDialogComponent } from '../../shared/htkk/htkk-export-dialog.component';
+import { vatReturnFile } from '../../shared/htkk/vat-return.xml';
 import { ToastService } from '../../core/services/toast.service';
 
 type Tab = 'tong-hop' | 'ban-ra' | 'mua-vao';
@@ -28,7 +30,7 @@ const KIND_LABEL: Record<string, string> = { ORIGINAL: 'Gốc', ADJUST: 'Điều
 @Component({
   selector: 'app-accounting-vat',
   standalone: true,
-  imports: [NavIconComponent, TaxReturnPrintComponent],
+  imports: [NavIconComponent, TaxReturnPrintComponent, HtkkExportDialogComponent],
   template: `
    <div class="screen-only">
     <div class="page-header">
@@ -40,6 +42,9 @@ const KIND_LABEL: Record<string, string> = { ORIGINAL: 'Gốc', ADJUST: 'Điều
         @if (tab() === 'tong-hop') {
           <button type="button" class="btn" [disabled]="!summary() || printBusy()" (click)="printReturn()">
             <app-nav-icon name="printer" />In tờ khai 01/GTGT
+          </button>
+          <button type="button" class="btn" [disabled]="!summary()" (click)="exportReturn()">
+            <app-nav-icon name="download" />Xuất XML
           </button>
         } @else {
           <button type="button" class="btn" [disabled]="tab() === 'ban-ra' ? !outputs()?.rows?.length : !inputs()?.rows?.length" (click)="tab() === 'ban-ra' ? exportOutputs() : exportInputs()">
@@ -241,6 +246,8 @@ const KIND_LABEL: Record<string, string> = { ORIGINAL: 'Gốc', ADJUST: 'Điều
     }
    </div>
 
+   <app-htkk-export-dialog />
+
    @if (returnLines(); as lines) {
      <app-tax-return-print formNo="01/GTGT" [formNote]="returnNote" title="TỜ KHAI THUẾ GIÁ TRỊ GIA TĂNG" [intro]="returnIntro" [note]="returnFootnote" [lines]="lines" [sub]="periodLabel()" [date]="today" />
    }
@@ -291,6 +298,7 @@ export class AccountingVatComponent {
   /** Các chỉ tiêu tờ khai đang dựng để in (chỉ có trong lúc in). */
   readonly returnLines = signal<VatReturnLine[] | null>(null);
   readonly printBusy = signal(false);
+  private readonly htkk = viewChild.required(HtkkExportDialogComponent);
   readonly periodLabel = computed(() =>
     `Kỳ tính thuế: ${this.kind() === 'thang' ? 'Tháng' : 'Quý'} ${this.n()} năm ${this.year()}`,
   );
@@ -306,6 +314,13 @@ export class AccountingVatComponent {
     } finally {
       this.printBusy.set(false);
     }
+  }
+
+  exportReturn() {
+    const s = this.summary();
+    if (!s) return;
+    const period = { kind: this.kind() === 'thang' ? 'M' : 'Q', n: this.n(), year: this.year(), ...this.range() } as const;
+    void this.htkk().open(`Xuất 01/GTGT ${this.kind() === 'thang' ? 'tháng' : 'quý'} ${this.n()}/${this.year()} cho HTKK`, (taxpayer, today) => vatReturnFile(s, period, taxpayer, today));
   }
 
   setKind(k: 'thang' | 'quy') {

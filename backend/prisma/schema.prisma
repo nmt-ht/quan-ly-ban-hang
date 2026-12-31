@@ -131,6 +131,8 @@ model CompanyInfo {
   ledgerStartDate    DateTime?     @db.Date
   // Cách tính giá xuất kho: bình quân tức thời (mỗi phiếu lấy giá lúc lưu); bình quân cuối kỳ hoặc nhập trước xuất trước (mỗi tháng tính lại một lần).
   costingMethod      CostingMethod @default(TUC_THOI)
+  // Nơi nộp tờ khai thuế, dùng khi xuất file HTKK: { wardCode, officeCode, signer? } (mã theo danh mục của HTKK).
+  taxFiling          Json?
 }
 
 model Tag {

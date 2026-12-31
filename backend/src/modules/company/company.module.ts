@@ -13,6 +13,7 @@ import { StorageService } from '../../storage/storage.service.js';
 import { fromDay, toDay } from '../../common/text.js';
 
 const COMPANY_FIELDS = { name: 'Tên công ty', address: 'Địa chỉ', taxCode: 'Mã số thuế', phone: 'Điện thoại', email: 'Email', website: 'Website' };
+const TAX_FILING_FIELDS = { wardCode: 'Mã phường/xã', officeCode: 'Mã cơ quan thuế', signer: 'Người ký tờ khai' };
 
 export class CompanyDto {
   @Text(200) name!: string;
@@ -30,6 +31,13 @@ export class CompanyDto {
 
 export class StockPolicyDto {
   @IsBoolean() allowNegativeStock!: boolean;
+}
+
+/** Nơi nộp tờ khai thuế ghi vào file HTKK; mã phường/xã và cơ quan thuế theo danh mục của HTKK. */
+export class TaxFilingDto {
+  @Matches(/^\d{7,8}$/, { message: 'Chọn phường/xã nơi đặt trụ sở' }) wardCode!: string;
+  @Matches(/^\d{5}$/, { message: 'Chọn cơ quan thuế nơi nộp' }) officeCode!: string;
+  @OptionalText(100) signer?: string;
 }
 
 export class LockDateDto {
@@ -128,6 +136,18 @@ export class CompanyService {
     return this.get();
   }
 
+  /** Nơi nộp tờ khai thuế và người ký, ghi vào file tờ khai xuất cho HTKK. */
+  async setTaxFiling(dto: TaxFilingDto) {
+    const row = await this.prisma.companyInfo.findUnique({ where: { id: 1 }, select: { taxFiling: true } });
+    const taxFiling = { wardCode: dto.wardCode, officeCode: dto.officeCode, ...(dto.signer ? { signer: dto.signer } : {}) };
+    const changes = diff((row?.taxFiling ?? {}) as Record<string, unknown>, taxFiling, TAX_FILING_FIELDS);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.companyInfo.upsert({ where: { id: 1 }, update: { taxFiling }, create: { id: 1, name: '', taxFiling } });
+      await this.audit.log(tx, { action: 'company.tax_filing', entityType: 'CompanyInfo', entityId: '1', summary: 'Sửa nơi nộp tờ khai thuế', changes });
+    });
+    return this.get();
+  }
+
   /** Logo mới lên kho lưu ảnh (khi có cấu hình) và DB giữ địa chỉ; logo gửi lại y như cũ thì giữ địa chỉ cũ. */
   private async storeLogo(logo: string | undefined, before: string | null): Promise<string | null> {
     if (!logo?.startsWith('data:') || !this.storage.enabled) return logo ?? null;
@@ -180,6 +200,12 @@ export class CompanyController {
   @Put('lock-date')
   setLockDate(@Body() dto: LockDateDto) {
     return this.company.setLockDate(dto.lockDate ?? null);
+  }
+
+  @RequirePermissions('accounting.manual')
+  @Put('tax-filing')
+  setTaxFiling(@Body() dto: TaxFilingDto) {
+    return this.company.setTaxFiling(dto);
   }
 
   // Every signed-in user reads them: the badges on every page use them.

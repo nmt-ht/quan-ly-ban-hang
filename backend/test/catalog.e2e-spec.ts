@@ -175,6 +175,18 @@ describe('Danh mục (e2e)', () => {
     }
   });
 
+  it('nơi nộp tờ khai thuế (file HTKK): cần accounting.manual, kiểm tra mã, lưu cả bộ, đọc cùng thông tin công ty', async () => {
+    const filing = { wardCode: '10129087', officeCode: '10129', signer: 'Nguyễn Văn A' };
+    await storekeeper.put('/api/company/tax-filing', filing).expect(403);
+    await admin.put('/api/company/tax-filing', { ...filing, wardCode: '12' }).expect(400);
+    await admin.put('/api/company/tax-filing', { ...filing, officeCode: 'x' }).expect(400);
+    const before = (await admin.get('/api/company').expect(200)).body;
+    const after = (await admin.put('/api/company/tax-filing', filing).expect(200)).body;
+    expect(after).toEqual({ ...before, taxFiling: filing });
+    // Bỏ người ký thì mất hẳn, không giữ tên cũ.
+    expect((await admin.put('/api/company/tax-filing', { ...filing, signer: ' ' }).expect(200)).body.taxFiling).toEqual({ wardCode: '10129087', officeCode: '10129' });
+  });
+
   it('người dùng: locking and ending sessions revoke tokens at once; the last CEO is protected', async () => {
     const role = (await admin.get('/api/roles').expect(200)).body.find((r: any) => r.id === 'role-sale');
     expect(role.permissionCount).toBe(22);

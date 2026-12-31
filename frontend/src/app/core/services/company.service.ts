@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { CompanyInfo } from '../models/domain.models';
+import { CompanyInfo, TaxFiling } from '../models/domain.models';
 import { DataStore } from './data-store.service';
 import { ApiService } from '../api/api.service';
 
@@ -12,7 +12,7 @@ export class CompanyService {
   readonly info = this.data.companyInfo.asReadonly();
 
   async save(info: CompanyInfo): Promise<void> {
-    const { lockDate: _l, allowNegativeStock: _s, ...body } = info;
+    const { lockDate: _l, allowNegativeStock: _s, taxFiling: _t, ...body } = info;
     this.data.companyInfo.set(await this.api.put<CompanyInfo>('/company', body));
   }
 
@@ -24,5 +24,10 @@ export class CompanyService {
   /** Khoá sổ đến ngày (PUT /company/lock-date, quyền period.lock); null = bỏ khoá sổ. */
   async setLockDate(lockDate: string | null): Promise<void> {
     this.data.companyInfo.set(await this.api.put<CompanyInfo>('/company/lock-date', { lockDate }));
+  }
+
+  /** Nơi nộp tờ khai thuế và người ký (PUT /company/tax-filing, quyền accounting.manual). */
+  async setTaxFiling(filing: TaxFiling): Promise<void> {
+    this.data.companyInfo.set(await this.api.put<CompanyInfo>('/company/tax-filing', filing));
   }
 }
